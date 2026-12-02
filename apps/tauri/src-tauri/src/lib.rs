@@ -39,6 +39,39 @@ async fn gui_ping_node(
         .map_err(safe)
 }
 #[tauri::command]
+async fn gui_approve_endpoint(
+    app: tauri::AppHandle,
+    host: State<'_, Host>,
+    node_id: String,
+    endpoint: String,
+) -> Ipc<()> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let endpoint = pakka_gui_host_core::pairing::origin(&endpoint).map_err(safe)?;
+    if node_id.len() != 27 || !pakka_gui_host_core::pairing::token_chars(&node_id) {
+        return Err(safe(HostError::InvalidInput));
+    }
+    // WebView extensions share the IPC caller. Keep the recipient confirmation in the OS.
+    let (tx, rx) = oneshot::channel();
+    app.dialog()
+        .message(format!(
+            "允许向以下端点发送节点 {node_id} 的设备凭据？\n\n{endpoint}"
+        ))
+        .title("信任新的节点端点")
+        .buttons(MessageDialogButtons::YesNo)
+        .show(move |approved| {
+            let _ = tx.send(approved);
+        });
+    if rx.await != Ok(true) {
+        return Err(safe(HostError::InvalidInput));
+    }
+    host.sessions
+        .lock()
+        .await
+        .approve_endpoint(&node_id, &endpoint)
+        .await
+        .map_err(safe)
+}
+#[tauri::command]
 fn gui_pair_uri_parse(
     host: State<'_, Host>,
     uri: Option<String>,
@@ -192,6 +225,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|_, _, _| {}));
     builder
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             app.manage(Host {
@@ -214,6 +248,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             gui_ping_node,
+            gui_approve_endpoint,
             gui_pair_uri_parse,
             gui_exchange_and_vault_token,
             gui_native_request,

@@ -75,7 +75,7 @@ export function InputActivity({
 }) {
   const key = JSON.stringify([
     "pakka-input-control",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,

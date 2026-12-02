@@ -9,7 +9,10 @@
     "test": "node --test test/*.test.ts"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "@types/node": "^24"
+    "@types/node": "^24",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.11.1"
   }
 }

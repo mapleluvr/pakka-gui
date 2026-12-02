@@ -1,0 +1,412 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { POCKET_MAX_BYTES } from "@pakka/protocol/pocket";
+
+async function load(path) {
+  const bundle = await build({
+    entryPoints: [fileURLToPath(new URL("../src/" + path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: "esm",
+    platform: "browser",
+  });
+  return import(
+    "data:text/javascript;base64," +
+      Buffer.from(bundle.outputFiles[0].text + "\n//# sourceURL=" + path).toString("base64")
+  );
+}
+const nodeId = "node_" + "A".repeat(22);
+const origin = "https://node.test";
+const person = { id: "reader", name: "Reader", role: "admin", resources: "*", active: true };
+function rpcHost() {
+  const calls = [];
+  return {
+    calls,
+    async request(node, method, path, body, identity) {
+      calls.push({ node, method, path, identity });
+      const req = JSON.parse(body),
+        results = {
+          hello: { kind: "hello", sessionId: "s", versions: [3], person, nodeId },
+          capabilities: {
+            kind: "capabilities",
+            capabilities: { services: 7, workbench: 3, extensions: 3, features: [] },
+          },
+          "people.settings": {
+            kind: "people-settings",
+            settings: { version: 0, mode: "personal", canManage: false, devices: [] },
+          },
+          list: { kind: "list", conversations: [] },
+        };
+      return {
+        status: 200,
+        bytes: new TextEncoder().encode(
+          JSON.stringify({
+            ...("api" in req ? { api: req.api } : { version: 3 }),
+            requestId: req.requestId,
+            serverId: "boot",
+            result: results[req.command.op],
+          }),
+        ),
+      };
+    },
+  };
+}
+test("all clients use host RPC after cross-origin hello with immutable binding", async () => {
+  globalThis.location = new URL("https://gui.test");
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const host = rpcHost(),
+    life = new AbortController();
+  try {
+    const { connectPakka } = await load("integrations/pakka/connection.ts");
+    const connection = await connectPakka(origin, life.signal, assert.fail, {
+      nodeId,
+      nodeName: "Node",
+      activeEndpoint: origin,
+      host,
+    });
+    await connection.workbench.request({ op: "list" });
+    await connection.extensions.list().catch(() => {}); // Fixture has no extension result; the bound request must still arrive.
+    assert.deepEqual(
+      host.calls.map((c) => c.path),
+      [
+        "/pakka-webui/rpc",
+        "/pakka-webui/services",
+        "/pakka-webui/services",
+        "/pakka-webui/rpc",
+        "/pakka-webui/extensions/rpc",
+      ],
+    );
+    assert.deepEqual(host.calls[0].identity, { nodeId });
+    for (const c of host.calls.slice(1))
+      assert.deepEqual(c.identity, { nodeId, serverId: "boot", personId: "reader" });
+  } finally {
+    life.abort();
+    delete globalThis.location;
+    delete globalThis.window;
+  }
+});
+test("standalone same-origin handshake keeps cookie CSRF transport", async () => {
+  globalThis.location = new URL(origin);
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const csrf = "c".repeat(43),
+    life = new AbortController(),
+    host = rpcHost();
+  globalThis.document = { cookie: "pakka_csrf=" + csrf };
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    assert.equal(url.origin, origin);
+    assert.equal(init.credentials, "same-origin");
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("X-Pakka-CSRF"), csrf);
+    assert.equal(headers.has("Authorization"), false);
+    const reply = await host.request(undefined, "POST", url.pathname, init.body);
+    return new Response(reply.bytes, { status: reply.status });
+  };
+  try {
+    const { connectPakka } = await load("integrations/pakka/connection.ts");
+    const c = await connectPakka(origin, life.signal, assert.fail);
+    assert.equal(c.nodeId, undefined);
+    assert.equal(c.person.id, person.id);
+    assert.equal(host.calls.length, 3);
+  } finally {
+    life.abort();
+    globalThis.fetch = original;
+    delete globalThis.document;
+    delete globalThis.window;
+    delete globalThis.location;
+  }
+});
+test("original download authenticates before exposing a blob", async () => {
+  const { downloadOriginal } = await load("integrations/pakka/content.ts");
+  let clicked = false,
+    identity;
+  globalThis.document = {
+    createElement() {
+      return {
+        click() {
+          assert.match(this.href, /^blob:/);
+          clicked = true;
+        },
+      };
+    },
+  };
+  const source = {
+    conversation: { kind: "conversation", sessionId: "s", conversationId: "c" },
+    reference: {
+      id: "f".repeat(64),
+      source: "live",
+      revision: "1",
+      path: "/msg",
+      encoding: "text",
+      byteLength: 2,
+      previewComplete: true,
+    },
+    connection: {
+      origin,
+      nodeId,
+      person,
+      serverId: "boot",
+      hostBridge: {
+        async request(node, method, path, body, binding) {
+          assert.equal(body, undefined);
+          assert.equal(node, nodeId);
+          assert.equal(method, "GET");
+          assert.ok(path.includes("?request="));
+          identity = binding;
+          return { status: 200, bytes: encode("ok") };
+        },
+      },
+    },
+  };
+  try {
+    await downloadOriginal(source, "original.txt", new AbortController().signal);
+    assert.deepEqual(identity, { nodeId, personId: "reader", serverId: "boot" });
+    assert.equal(clicked, true);
+  } finally {
+    delete globalThis.document;
+  }
+});
+test("authenticated modpack negotiation, scoped asset fetch, verified cross-node reuse", async () => {
+  const { readModpack, materializeExtension } = await load("integrations/pakka/modpack.ts");
+  const { ContentAddressedBundleStore, MemoryBundleStorage } = await import("@pakka/gui-fleet");
+  const { entry, manifest } = await import("../../../packages/fleet/test/fixtures.ts");
+  const bundles = new ContentAddressedBundleStore(new MemoryBundleStorage());
+  let fetches = 0;
+  for (const [index, id] of [nodeId, "node_" + "B".repeat(22)].entries()) {
+    const doc = {
+      ...manifest([entry(), { ...entry(99), id: "unsupported" }]),
+      nodeId: id,
+      serverId: "boot",
+    };
+    const connection = {
+      origin,
+      nodeId: id,
+      serverId: "boot",
+      person,
+      signal: new AbortController().signal,
+      bundles,
+      extensions: {
+        assetUrl: () =>
+          origin + "/pakka-webui/extensions/assets/example/webui/g1/app/dist/entry.js",
+      },
+      hostBridge: {
+        async request(n, m, p, body, binding) {
+          assert.equal(body, undefined);
+          assert.equal(m, "GET");
+          assert.equal(p, "/pakka-webui/modpack");
+          assert.equal(n, id);
+          assert.deepEqual(binding, { nodeId: id, personId: person.id, serverId: "boot" });
+          return { status: 200, bytes: encode(JSON.stringify(doc)) };
+        },
+        async fetchAsset(n, p, binding) {
+          assert.equal(n, id);
+          assert.ok(p.startsWith("/pakka-webui/"));
+          assert.equal(binding.personId, person.id);
+          fetches++;
+          return { status: 200, bytes: encode("export default 1") };
+        },
+      },
+    };
+    const report = await readModpack(connection);
+    assert.deepEqual(
+      report.negotiation.extensions.map((v) => v.verdict),
+      ["compatible", "degraded-ui-unsupported"],
+    );
+    const blob = await materializeExtension(
+      connection,
+      report,
+      report.manifest.extensions[0],
+      undefined,
+    );
+    assert.equal(await (await fetch(blob.entryUrl)).text(), "export default 1");
+    blob.dispose();
+    await assert.rejects(fetch(blob.entryUrl));
+    assert.equal(report.cacheMisses, 1 - index);
+    assert.equal(report.cacheHits, index);
+  }
+  assert.equal(fetches, 1);
+});
+test("modpack inspector combines live app and conversation scopes and releases closed scopes", async () => {
+  const { ModpackReports } = await load("integrations/pakka/modpack.ts");
+  const { manifest, entry } = await import("../../../packages/fleet/test/fixtures.ts");
+  const doc = manifest([entry(), { ...entry(), id: "book" }]);
+  const snapshots = [],
+    reports = new ModpackReports((report) => snapshots.push(report));
+  const base = {
+    manifest: doc,
+    negotiation: {
+      core: { version: 3, reason: "supported" },
+      extensions: doc.extensions.map((e) => ({ id: e.id, verdict: "compatible" })),
+    },
+    cacheHits: 0,
+    cacheMisses: 1,
+    loadedIds: ["example"],
+    errors: [],
+  };
+  const app = Symbol(),
+    child = Symbol();
+  reports.update(app, base);
+  reports.update(child, { ...base, cacheHits: 1, cacheMisses: 0, loadedIds: ["book"] });
+  assert.deepEqual(snapshots.at(-1).loadedIds, ["example", "book"]);
+  assert.equal(snapshots.at(-1).cacheMisses, 1);
+  assert.equal(snapshots.at(-1).cacheHits, 1);
+  reports.release(child);
+  assert.deepEqual(snapshots.at(-1).loadedIds, ["example"]);
+});
+test("fleet pairing persists only roster metadata, switches atomically, drains OS shares and separates drafts", async () => {
+  const { FleetStore } = await load("features/fleet/fleet-store.ts");
+  const { identity } = await import("../../../packages/fleet/test/fixtures.ts");
+  const p = identity().ping(),
+    q = identity().ping();
+  const storage = new Map(),
+    previews = new Map();
+  const eps = new Map([
+    ["https://a", p],
+    ["https://b", q],
+  ]);
+  const host = {
+    async ping(ep) {
+      return [eps.get(ep), "VerifiedMatch"];
+    },
+    async exchange() {},
+    async shareAck() {},
+    async revoke() {},
+    async parsePairUri(id) {
+      return previews.get(id);
+    },
+    async previewCapture(id) {
+      return previews.get(id);
+    },
+    async shareDrain() {
+      return [
+        { id: "share", text: "capture" },
+        { id: "pair", targetHint: p.nodeId },
+      ];
+    },
+  };
+  const store = new FleetStore(
+    { kind: "browser", host },
+    { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) },
+    async (origin, signal, _expire, node) => ({ origin, signal, nodeId: node.nodeId }),
+  );
+  for (const [ep, ping] of eps) {
+    previews.set("pair", {
+      id: "pair",
+      nodeId: ping.nodeId,
+      fingerprint: ping.fingerprint,
+      endpoints: [ep],
+      name: "Device",
+      token: "never-store",
+    });
+    await store.parsePairUri("pair");
+    await store.confirmPair("pair", ep);
+    assert.equal(store.snapshot().activeConnection.nodeId, ping.nodeId);
+  }
+  assert.ok(!storage.get("pakka.gui.fleet.v1").includes("never-store"));
+  const key = { nodeId: p.nodeId, sessionId: "s", conversationId: "c" };
+  store.workspaces.set(key, { draft: "A", openTabs: [], scrollAnchor: null });
+  assert.equal(store.workspaces.get({ ...key, nodeId: q.nodeId }).draft, "");
+  await store.selectNode(p.nodeId);
+  assert.equal(store.workspaces.get(key).draft, "A");
+  store.publishInboxEvent({ id: "issue", kind: "run-error", title: "error", target: key });
+  assert.equal(store.snapshot().totalUnread, 1);
+  store.markInboxRead(key, "issue");
+  assert.equal(store.snapshot().totalUnread, 0);
+  await store.drain();
+  assert.equal(store.snapshot().pendingPair.id, "pair");
+  assert.equal(store.snapshot().shareItems[0].id, "share");
+  const restored = new FleetStore(
+    { kind: "browser", host },
+    { getItem: (k) => storage.get(k), setItem() {} },
+  );
+  assert.equal(restored.snapshot().nodes.length, 2);
+  store.dispose();
+  restored.dispose();
+});
+test("composer reads and saves text only in an unblocked workspace", async () => {
+  const { composerDraft, saveComposerDraft } = await load("features/fleet/drafts.ts");
+  const { WorkspaceStore } = await import("@pakka/gui-fleet");
+  const store = new WorkspaceStore(),
+    a = { nodeId: "a", sessionId: "s", conversationId: "c" },
+    b = { ...a, nodeId: "b" };
+  saveComposerDraft(store, a, "first", false);
+  assert.equal(composerDraft(store, b, false), "");
+  store.record(a, { requestId: "original", outcome: "unknown" });
+  saveComposerDraft(store, a, "receipt", true);
+  assert.equal(composerDraft(store, a, true), "");
+  assert.equal(store.get(a).draft, "first");
+  assert.equal(store.get(a).pendingReceipts[0].outcome, "unknown");
+  store.resolveReceipt(a, "original");
+  assert.equal(composerDraft(store, a, false), "first");
+});
+const observation = await load("integrations/pakka/observation.ts");
+const encode = (s) => new TextEncoder().encode(s);
+test("SSE decoder handles split UTF-8, CRLF, multiline data and per-frame byte limits", () => {
+  const seen = [];
+  const feed = observation.pocketFrames((value) => seen.push(value));
+  const frame = 'event: pocket\r\ndata: {\r\ndata: "v":"节点"}\r\n\r\n';
+  for (const b of encode(frame + "event: other\ndata: nope\n\n" + frame)) feed(Uint8Array.of(b));
+  assert.deepEqual(seen, [{ v: "节点" }, { v: "节点" }]);
+  assert.throws(() => feed(new Uint8Array(POCKET_MAX_BYTES + 1)), /容量/);
+});
+test("observeConversation uses identity-bound host stream and reports an unexpected close once", async () => {
+  let calls = 0,
+    lost = 0;
+  const target = { sessionId: "s", conversationId: "c", key: "k", incarnation: "i", profile: "p" },
+    seen = [];
+  const lifetime = new AbortController();
+  const connection = {
+    origin: "https://node.test",
+    person: { id: "reader" },
+    serverId: "boot",
+    nodeId: "n",
+    hostBridge: {
+      async stream(node, path, chunk, signal, identity) {
+        assert.equal(signal.aborted, false);
+        calls++;
+        assert.equal(node, "n");
+        assert.equal(new URL(path, connection.origin).searchParams.get("conversationId"), "c");
+        assert.deepEqual(identity, { personId: "reader", nodeId: "n", serverId: "boot" });
+        const snapshot = {
+          ref: target,
+          entries: [],
+          entriesTruncated: false,
+          live: { busy: false, tools: [] },
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 },
+        };
+        chunk(
+          encode(
+            "event: pocket\ndata: " +
+              JSON.stringify({
+                version: 3,
+                serverId: "boot",
+                streamId: "stream",
+                sequence: 1,
+                kind: "conversation",
+                snapshot,
+              }) +
+              "\n\n",
+          ),
+        );
+      },
+    },
+  };
+  const close = observation.observeConversation(
+    connection,
+    target,
+    lifetime.signal,
+    (v) => seen.push(v),
+    () => lost++,
+  );
+  await new Promise((r) => setImmediate(r));
+  close();
+  assert.equal(calls, 1);
+  assert.equal(lost, 1);
+  assert.deepEqual(
+    seen.map((v) => v.snapshot.ref),
+    [target],
+  );
+});

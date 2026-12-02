@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import type { PocketContentReference } from "@pakka/protocol/pocket";
 import {
-  originalDownloadUrl,
+  downloadOriginal,
   readContent,
 } from "../../integrations/pakka/content.js";
 import {
@@ -144,14 +144,12 @@ export function ImageContent({
           />
         )}
         {source && (
-          <a
-            className="text-action"
-            href={originalDownloadUrl(source)}
-            download
-            rel="noreferrer"
-          >
-            下载图片原文
-          </a>
+          <Button label="下载图片原文" variant="ghost" onClick={() => {
+            const signal = requestSignal(bindings.ui.signal, bindings.connection);
+            void downloadOriginal(source, "original", signal).catch(reason => {
+              if (!signal.aborted) setError(describeFailure(reason));
+            });
+          }} />
         )}
       </div>
       {!bounded && (

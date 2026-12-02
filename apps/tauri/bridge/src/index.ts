@@ -1,4 +1,5 @@
 import { checkedIdentity, type IdentityBinding } from "./identity.ts";
+export { createAutoGuiHost, detectHostRuntime } from "./runtime.ts";
 export type { IdentityBinding } from "./identity.ts";
 export { createBrowserFallbackHost } from "./browser.ts";
 
@@ -45,6 +46,7 @@ export interface HostReply {
   readonly bytes: Uint8Array;
 }
 export interface GuiNativeHost {
+  approveEndpoint(nodeId: string, endpoint: string): Promise<void>;
   ping(endpoint: string): Promise<[Ping, PinStatus]>;
   parsePairUri(uri: string): Promise<PairPreview>;
   previewCapture(id: string): Promise<PairPreview>;
@@ -81,6 +83,7 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
     return { status, bytes: Uint8Array.from(bytes) };
   };
   return {
+    approveEndpoint: (nodeId, endpoint) => call("gui_approve_endpoint", { nodeId, endpoint }),
     ping: (endpoint) => call("gui_ping_node", { endpoint }),
     parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),
     previewCapture: (id) => call("gui_pair_uri_parse", { id }),
@@ -91,11 +94,15 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
         method,
         path,
         body,
-        identity: checkedIdentity(identity),
+        identity: checkedIdentity(identity, nodeId),
       });
     },
     async fetchAsset(nodeId, path, identity) {
-      return reply("gui_native_fetch_asset", { nodeId, path, identity: checkedIdentity(identity) });
+      return reply("gui_native_fetch_asset", {
+        nodeId,
+        path,
+        identity: checkedIdentity(identity, nodeId),
+      });
     },
     async stream(nodeId, path, onBytes, signal, identity) {
       signal.throwIfAborted();
@@ -114,7 +121,7 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
           path,
           streamId,
           channel,
-          identity: checkedIdentity(identity),
+          identity: checkedIdentity(identity, nodeId),
         });
       } finally {
         signal.removeEventListener("abort", cancel);

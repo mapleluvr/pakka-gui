@@ -1,9 +1,13 @@
 export interface IdentityBinding {
+  readonly nodeId?: string;
   readonly personId?: string;
   readonly serverId?: string;
 }
 
-export function checkedIdentity(binding?: IdentityBinding): IdentityBinding | undefined {
+export function checkedIdentity(
+  binding: IdentityBinding | undefined,
+  nodeId: string,
+): IdentityBinding | undefined {
   if (binding === undefined) {
     return;
   }
@@ -12,10 +16,12 @@ export function checkedIdentity(binding?: IdentityBinding): IdentityBinding | un
     typeof binding !== "object" ||
     (Object.getPrototypeOf(binding) !== Object.prototype &&
       Object.getPrototypeOf(binding) !== null) ||
-    Object.keys(binding).some((key) => key !== "personId" && key !== "serverId")
+    Object.keys(binding).some((key) => key !== "personId" && key !== "serverId" && key !== "nodeId")
   ) {
     throw Error("INVALID_INPUT");
   }
+  // The native command carries the authoritative nodeId as a separate argument.
+  if (binding.nodeId !== undefined && binding.nodeId !== nodeId) throw Error("INVALID_INPUT");
   const result: { personId?: string; serverId?: string } = {};
   for (const key of ["personId", "serverId"] as const) {
     const value = binding[key];

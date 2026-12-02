@@ -60,6 +60,28 @@ export function originalDownloadUrl(source: ContentSource): string {
   return `${source.connection.origin}${WEBUI_CONTENT_DOWNLOAD_PATH}?${new URLSearchParams({ request: JSON.stringify(request) })}`;
 }
 
+export async function downloadOriginal(source: ContentSource, filename: string, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const url = new URL(originalDownloadUrl(source));
+  const {hostBridge, nodeId, person, serverId} = source.connection;
+  let blobUrl: string | undefined;
+  if (hostBridge && nodeId) {
+    const reply = await hostBridge.request(nodeId, "GET", url.pathname + url.search, undefined, {nodeId, personId:person.id, serverId});
+    signal.throwIfAborted();
+    if (reply.status !== 200) throw Error(`下载失败 (HTTP ${reply.status})`);
+    blobUrl = URL.createObjectURL(new Blob([reply.bytes.slice()], {type:"application/octet-stream"}));
+  }
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl ?? url.href;
+    anchor.download = filename;
+    anchor.rel = "noreferrer";
+    anchor.click();
+  } finally {
+    if (blobUrl) setTimeout(URL.revokeObjectURL, 0, blobUrl);
+  }
+}
+
 export async function readTextOriginal(
   source: ContentSource,
   signal: AbortSignal,

@@ -111,6 +111,8 @@ pub struct PinnedNode {
     pub pinned_at: u64,
     pub alias: String,
     pub endpoints: Vec<String>,
+    #[serde(default)]
+    pub approved_endpoints: Vec<String>,
     pub boot_id: String,
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -123,12 +125,29 @@ pub enum PinStatus {
 pub struct PinRegistry(BTreeMap<String, PinnedNode>);
 impl PinRegistry {
     pub fn at_endpoint(&self, endpoint: &str) -> Option<&PinnedNode> {
-        self.0
-            .values()
-            .find(|p| p.endpoints.iter().any(|ep| ep == endpoint))
+        self.0.values().find(|p| {
+            p.endpoints
+                .iter()
+                .chain(&p.approved_endpoints)
+                .any(|ep| ep == endpoint)
+        })
     }
     pub fn get(&self, id: &str) -> Option<&PinnedNode> {
         self.0.get(id)
+    }
+    pub fn set_approved(&mut self, id: &str, endpoints: Vec<String>) -> Result<()> {
+        if endpoints.len() > 64
+            || endpoints
+                .iter()
+                .any(|ep| self.at_endpoint(ep).is_some_and(|p| p.node_id != id))
+        {
+            return Err(HostError::InvalidInput);
+        }
+        self.0
+            .get_mut(id)
+            .ok_or(HostError::InvalidInput)?
+            .approved_endpoints = endpoints;
+        Ok(())
     }
     pub fn forget(&mut self, id: &str, expected: &str) -> Result<()> {
         if self.get(id).is_none_or(|p| p.fingerprint != expected) {
@@ -175,6 +194,7 @@ impl PinRegistry {
                 public_key_spki_base64: p.public_key.clone(),
                 pinned_at: now,
                 alias: p.display_name.clone(),
+                approved_endpoints: vec![],
                 endpoints: vec![endpoint],
                 boot_id: p.boot_id.clone(),
             },

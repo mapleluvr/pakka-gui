@@ -37,13 +37,13 @@ export function useExtensionCommand(
 ) {
   const appKey = JSON.stringify([
     "pakka-command",
-    location.origin,
+    connection.nodeId ?? location.origin,
     connection.person.id,
     "app",
   ]);
   const conversationKey = JSON.stringify([
     "pakka-command",
-    location.origin,
+    connection.nodeId ?? location.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,

@@ -1,6 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createBrowserFallbackHost, createTauriNativeHost } from "../src/index.ts";
+test("auto host uses ordered Tauri v2 channels in a WebView", async () => {
+  const { createAutoGuiHost } = await import("../src/index.ts");
+  assert.equal(createAutoGuiHost().kind, "browser");
+  let dispatch!: (msg: object) => void;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      __TAURI_INTERNALS__: {
+        transformCallback(cb: typeof dispatch) {
+          dispatch = cb;
+          return 73;
+        },
+        unregisterCallback(id: number) {
+          assert.equal(id, 73);
+        },
+        async invoke(cmd: string, args: { channel: object }) {
+          assert.equal(cmd, "gui_native_stream");
+          assert.equal(JSON.stringify(args.channel), '"__CHANNEL__:73"');
+          dispatch({ index: 1, message: [2] });
+          dispatch({ index: 0, message: [1] });
+          dispatch({ end: true, index: 2 });
+        },
+      },
+    },
+  });
+  try {
+    const { kind, host } = createAutoGuiHost();
+    assert.equal(kind, "tauri");
+    const seen: number[] = [];
+    await host.stream(
+      "node",
+      "/events",
+      (bytes) => seen.push(...bytes),
+      new AbortController().signal,
+    );
+    assert.deepEqual(seen, [1, 2]);
+  } finally {
+    Reflect.deleteProperty(globalThis, "window");
+  }
+});
 test("native IPC references node and never requests the credential", async () => {
   const calls: unknown[] = [];
   const host = createTauriNativeHost({

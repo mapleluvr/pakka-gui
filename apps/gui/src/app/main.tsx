@@ -37,6 +37,7 @@ import {
   type PakkaExtensions,
 } from "../integrations/pakka/extensions.js";
 import { ConversationExtensions } from "../integrations/pakka/ConversationExtensions.js";
+import {FleetProvider,useFleet} from "../features/fleet/FleetContext.js";
 import { Application } from "./Application.js";
 import "./style.css";
 
@@ -107,7 +108,17 @@ const peopleSettings = defineUiPlugin<PakkaConnection>({
 });
 const initialCredential = takeLoginCredential();
 function Root() {
-  const identity = usePakkaConnection();
+  const fleet = useFleet();
+  const useCookie = fleet.hostKind === "browser" && !fleet.nodes.length && /^https?:$/.test(location.protocol);
+  const cookie = usePakkaConnection(useCookie);
+  const identity = useCookie ? cookie : {
+    connection:fleet.activeConnection,busy:fleet.connecting,error:fleet.connectionError,
+    login:async () => {
+      if (!fleet.activeNodeId) return false;
+      return fleet.selectNode(fleet.activeNodeId);
+    },
+    logout:async () => { if(fleet.activeNodeId) await fleet.revokeNode(fleet.activeNodeId); }
+  };
   const current = useRef<PakkaConnection | null>(null);
   const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(
     null,
@@ -324,4 +335,4 @@ function Root() {
 
 const element = document.getElementById("app");
 if (!element) throw new Error("Application entry is missing");
-createRoot(element).render(<Root />);
+createRoot(element).render(<FleetProvider><Root /></FleetProvider>);

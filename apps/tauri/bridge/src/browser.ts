@@ -226,16 +226,23 @@ async function bounded(response: Response, cap: number) {
 export interface BrowserOptions {
   fetch?: typeof fetch;
   now?: () => number;
+  confirmEndpoint?: (nodeId: string, endpoint: string) => boolean;
 }
 export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNativeHost {
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis),
     now = options.now ?? Date.now;
+  const confirm = typeof window === "undefined" ? undefined : window.confirm?.bind(window);
+  const confirmEndpoint =
+    options.confirmEndpoint ??
+    ((id: string, ep: string) =>
+      confirm?.(`允许向以下端点发送节点 ${id} 的设备凭据？\n\n${ep}`) === true);
   const sessions = new Map<
     string,
     { token: string; expiresAt: number; endpoint: string; cancel: AbortController }
   >();
   const pins = new Map<string, { fingerprint: string; bootId: string }>(),
     origins = new Map<string, string>();
+  const approved = new Map<string, Set<string>>();
   const pending = new Map<string, ReturnType<typeof pairUri>>();
   const issuing = new Map<string, symbol>();
   function revoke(id: string) {
@@ -262,7 +269,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     try {
       return await verified(parse((await bounded(res, 16 << 10)).bytes));
     } catch (e) {
-      const id = origins.get(ep);
+      const id = origins.get(ep) ?? [...approved].find(([, eps]) => eps.has(ep))?.[0];
       if (id) revoke(id);
       throw e;
     }
@@ -270,6 +277,11 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
   function observe(ep: string, p: Ping): PinStatus {
     const prior = pins.get(p.nodeId),
       owner = origins.get(ep);
+    const approvedOwner = [...approved].find(([, endpoints]) => endpoints.has(ep))?.[0];
+    if (approvedOwner && approvedOwner !== p.nodeId) {
+      revoke(approvedOwner);
+      throw mismatch();
+    }
     if ((owner && owner !== p.nodeId) || (prior && prior.fingerprint !== p.fingerprint)) {
       if (owner) revoke(owner);
       throw mismatch();
@@ -286,7 +298,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     identity?: IdentityBinding,
     stream = false,
   ) {
-    const binding = checkedIdentity(identity);
+    const binding = checkedIdentity(identity, id);
     const session = sessions.get(id);
     if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
     const url = pathAt(session.endpoint, path);
@@ -306,7 +318,30 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     async ping(endpoint) {
       const ep = origin(endpoint),
         p = await readPing(ep);
-      return [p, observe(ep, p)];
+      const status = observe(ep, p);
+      const session = sessions.get(p.nodeId);
+      if (session && session.expiresAt > now() && approved.get(p.nodeId)?.has(ep))
+        session.endpoint = ep;
+      return [p, status];
+    },
+    async approveEndpoint(id, endpoint) {
+      const ep = origin(endpoint),
+        pin = pins.get(id),
+        origins = approved.get(id);
+      if (
+        !pin ||
+        !origins ||
+        (!origins.has(ep) && (origins.size >= 64 || !confirmEndpoint(id, ep)))
+      )
+        throw invalid();
+      const p = await readPing(ep);
+      if (p.nodeId !== id || p.fingerprint !== pin.fingerprint) {
+        revoke(id);
+        throw mismatch();
+      }
+      if (origins !== approved.get(id)) throw invalid();
+      observe(ep, p);
+      origins.add(ep);
     },
     async parsePairUri(uri) {
       const item = pairUri(uri);
@@ -336,6 +371,14 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         stillCurrent();
         if (p.nodeId !== item.preview.nodeId || p.fingerprint !== item.preview.fingerprint)
           throw mismatch();
+        if (
+          item.preview.endpoints.some(
+            (candidate) =>
+              (origins.has(candidate) && origins.get(candidate) !== node) ||
+              [...approved].some(([id, eps]) => id !== node && eps.has(candidate)),
+          )
+        )
+          throw mismatch();
         observe(ep, p);
         const res = await send(`${ep}/pakka-webui/token-exchange`, {
           method: "POST",
@@ -363,6 +406,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
           throw invalid();
         stillCurrent();
         revoke(p.nodeId);
+        approved.set(node, new Set(item.preview.endpoints));
         sessions.set(p.nodeId, {
           endpoint: ep,
           token: v.sessionToken,
@@ -465,6 +509,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
       if (pins.get(id)?.fingerprint !== expected) throw mismatch();
       revoke(id);
       pins.delete(id);
+      approved.delete(id);
       for (const [ep, owner] of origins) if (owner === id) origins.delete(ep);
     },
   };

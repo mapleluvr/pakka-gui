@@ -33,7 +33,7 @@ export function useConversationConfiguration(
 ) {
   const key = JSON.stringify([
     "pakka-conversation-configuration",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,

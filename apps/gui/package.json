@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Pakka GUI Desktop Fleet Workbench & Mobile Companion application built with React 19, Meta StyleX, and Astryx",
   "scripts": {
+    "test": "node --test scripts/test-fleet-integration.mjs scripts/test-standalone.mjs",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "dependencies": {

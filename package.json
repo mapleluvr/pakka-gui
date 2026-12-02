@@ -24,7 +24,7 @@
   "devDependencies": {
     "@astryxdesign/core": "0.7.15",
     "@astryxdesign/theme-neutral": "0.7.15",
-    "@pakka/client": "file:vendor/pakka-client-9952819d3656aa45.tgz",
+    "@pakka/client": "file:vendor/pakka-client-f6066a91a47c17ce.tgz",
     "@pakka/protocol": "file:vendor/pakka-protocol-f106dda259dadd7c.tgz",
     "@types/node": "26.6.4",
     "@stylexjs/stylex": "0.19.2",

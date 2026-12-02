@@ -51,7 +51,7 @@ export async function buildApplication() {
   );
   if (unexpected.length) throw new Error("Application bundled a second shared UI runtime");
   const outputs = Object.entries(result.metafile.outputs);
-  const url = (path) => "./" + relative(outdir, resolve(root, path)).replaceAll("\\", "/");
+  const url = (path) => `./${relative(outdir, resolve(root, path)).replaceAll("\\", "/")}`;
   const main = outputs.find(
     ([path, meta]) => meta.entryPoint === "src/app/main.tsx" && path.endsWith(".js"),
   );
@@ -81,7 +81,7 @@ export async function buildApplication() {
     }
     if (metadata.name.startsWith("@pakka/")) continue;
     const names = (await readdir(absolute))
-      .filter((name) => /^licen[sc]e(?:[.-].*)?$/i.test(name))
+      .filter((name) => /^licen[sc]e(?:[._-].*)?$/i.test(name))
       .sort();
     if (!names.length) throw Error(`Missing bundled dependency license: ${metadata.name}`);
     for (const name of names) {
@@ -102,7 +102,7 @@ export async function buildApplication() {
   const icons = ["pakka-logo.svg", "pakka-logo-dark.svg"]
     .map((name, index) => {
       const file = outputs.find(
-        ([path, meta]) => path.endsWith(".svg") && Object.hasOwn(meta.inputs, "src/assets/" + name),
+        ([path, meta]) => path.endsWith(".svg") && Object.hasOwn(meta.inputs, `src/assets/${name}`),
       );
       if (!file) throw new Error(`Missing brand asset: ${name}`);
       const mode = index === 0 ? "light" : "dark";

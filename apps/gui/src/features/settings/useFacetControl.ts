@@ -25,7 +25,7 @@ export type FacetIdentity = Pick<ExtensionFacetControl, "extension" | "facet">;
 function controlKey(connection: PakkaConnection, identity: FacetIdentity) {
   return JSON.stringify([
     "pakka-facet-control",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     identity.extension,
     identity.facet,
@@ -46,7 +46,7 @@ export function pendingFacetIdentities(
         !Array.isArray(parts) ||
         parts.length !== 5 ||
         parts[0] !== "pakka-facet-control" ||
-        parts[1] !== connection.origin ||
+        parts[1] !== (connection.nodeId ?? connection.origin) ||
         parts[2] !== connection.person.id
       )
         continue;

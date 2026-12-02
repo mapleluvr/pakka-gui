@@ -39,6 +39,7 @@ function identity() {
 function fixture(
   beforeIssue?: () => Promise<void>,
   relay?: (url: URL, init: RequestInit) => Response,
+  confirmEndpoint: (id: string, ep: string) => boolean = () => true,
 ) {
   const ping = identity();
   let current = ping,
@@ -50,6 +51,7 @@ function fixture(
   let bearerRequests = 0;
   const host = createBrowserFallbackHost({
     now: () => now,
+    confirmEndpoint,
     fetch: async (input, init) => {
       const path = new URL(String(input)).pathname;
       assert.equal(init?.credentials, "omit");
@@ -90,6 +92,44 @@ function fixture(
     bearerCount: () => bearerRequests,
   };
 }
+test("declining manual origin approval preserves the bound recipient", async () => {
+  const f = fixture(
+    undefined,
+    (url) => {
+      assert.equal(url.origin, f.endpoint);
+      return new Response("ok");
+    },
+    () => false,
+  );
+  const p = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(p.id, f.endpoint);
+  await assert.rejects(f.host.approveEndpoint(p.nodeId, "https://manual.test"), /INVALID_INPUT/);
+  await f.host.ping("https://manual.test");
+  await f.host.request(p.nodeId, "GET", "/resource");
+});
+test("only explicitly approved verified origins become bearer targets", async () => {
+  const routes: string[] = [];
+  const f = fixture(undefined, (url) => {
+    routes.push(url.origin);
+    return new Response("ok");
+  });
+  const b = "https://alternate.test",
+    proxy = "https://manual.test";
+  const p = await f.host.parsePairUri(f.uri + "&ep=" + encodeURIComponent(b));
+  await f.host.exchange(p.id, f.endpoint);
+  for (const endpoint of [proxy, b]) {
+    await f.host.ping(endpoint);
+    await f.host.request(p.nodeId, "GET", "/pakka-webui/resource");
+  }
+  assert.deepEqual(routes, [f.endpoint, b]);
+  await f.host.approveEndpoint(p.nodeId, proxy);
+  await f.host.ping(proxy);
+  await f.host.fetchAsset(p.nodeId, "/asset");
+  assert.equal(routes.at(-1), proxy);
+  f.replaceKey();
+  await assert.rejects(f.host.ping(b), /FINGERPRINT_MISMATCH/);
+  await assert.rejects(f.host.fetchAsset(p.nodeId, "/asset"), /UNAUTHENTICATED/);
+});
 test("pair preview is token-free; relay preserves status, enforces path and expiry", async () => {
   const f = fixture();
   const p = await f.host.parsePairUri(f.uri);

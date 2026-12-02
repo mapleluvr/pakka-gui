@@ -1,5 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {composerDraft,saveComposerDraft} from "../fleet/drafts.js";
+import {useFleet} from "../fleet/FleetContext.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { Dictation } from "./Dictation.js";
 import { ThinkingPicker } from "./ThinkingPicker.js";
@@ -32,7 +34,10 @@ import {
   sendLabel,
 } from "./input-labels.js";
 
-export function Composer({
+export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
+  return <ScopedComposer key={JSON.stringify([props.connection.identity,props.target.sessionId,props.target.conversationId])} {...props} />;
+}
+function ScopedComposer({
   ui,
   connection,
   target,
@@ -56,12 +61,13 @@ export function Composer({
   const config = useConversationConfiguration(ui, connection, target, changed);
   const delivery = useConversationInput(ui, connection, target, changed);
   const extensionCommand = useExtensionCommand(ui, connection, target, changed);
-  const [draft, setDraft] = useState(() => {
-    for (const pending of [delivery.pending, extensionCommand.pending]) {
-      if (pending && pending !== "unreadable") return pending.text;
-    }
-    return "";
-  });
+  const {workspaces} = useFleet();
+  const key = useMemo(() => ({ nodeId: connection.nodeId ?? "same-origin", sessionId:target.sessionId, conversationId:target.conversationId }),[connection.nodeId,target.sessionId,target.conversationId]);
+  const blocked = !!(delivery.pending || extensionCommand.pending);
+  const [draft, setDraft] = useState(() => composerDraft(workspaces,key,blocked));
+  useLayoutEffect(() => {
+    if (!connection.signal.aborted) saveComposerDraft(workspaces,key,draft,blocked);
+  }, [workspaces,key,draft,blocked,connection]);
   const [mode, setMode] = useState<InputMode>(() =>
     delivery.pending && delivery.pending !== "unreadable"
       ? delivery.pending.mode
@@ -107,9 +113,10 @@ export function Composer({
     }
   }
   const setThinkingOpen = useCallback((open: boolean) => {
-    setPicker((previous) =>
-      open ? "thinking" : previous === "thinking" ? null : previous,
-    );
+    setPicker(previous => {
+      if (open) return "thinking";
+      return previous === "thinking" ? null : previous;
+    });
   }, []);
   function canChooseThinking() {
     if (!configurable) {
@@ -248,7 +255,7 @@ export function Composer({
       const compactWidth = matchMedia("(max-width: 700px)").matches
         ? width
         : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
-      probe.style.width = compactWidth + "px";
+      probe.style.width = `${compactWidth}px`;
       probe.value = draft;
       const style = getComputedStyle(element);
       const singleLine =

@@ -155,6 +155,16 @@ impl Sessions {
             if status != PinStatus::VerifiedMatch || self.pins.at_endpoint(&ep).is_none() {
                 self.save(pins)?
             }
+            if self
+                .pins
+                .get(&p.node_id)
+                .is_some_and(|pin| pin.approved_endpoints.contains(&ep))
+                && self.vault.get_valid_token(&p.node_id, now_ms())?.is_some()
+            {
+                if let Some((active, _)) = self.bindings.get_mut(&p.node_id) {
+                    active.clone_from(&ep);
+                }
+            }
             Ok((p, status))
         }
         .await;
@@ -168,6 +178,24 @@ impl Sessions {
             }
         }
         check
+    }
+    pub async fn approve_endpoint(&mut self, id: &str, endpoint: &str) -> Result<()> {
+        let ep = origin(endpoint)?;
+        let pin = self.pins.get(id).ok_or(HostError::Unauthenticated)?;
+        let mut approved = pin.approved_endpoints.clone();
+        let fingerprint = pin.fingerprint.clone();
+        let (p, _) = self.ping(&ep).await?;
+        if p.node_id != id || p.fingerprint != fingerprint {
+            self.revoke(id)?;
+            return Err(HostError::FingerprintMismatch);
+        }
+        let mut pins = self.pins.clone();
+        pins.observe(&p, Some(&fingerprint), &ep, now_ms())?;
+        if !approved.contains(&ep) {
+            approved.push(ep);
+        }
+        pins.set_approved(id, approved)?;
+        self.save(pins)
     }
     pub async fn exchange(&mut self, pair: Pairing, endpoint: &str) -> Result<()> {
         let ep = origin(endpoint)?;
@@ -187,6 +215,7 @@ impl Sessions {
         let mut pins = self.pins.clone();
         if let Err(e) = pins
             .observe(&p, Some(&pair.fingerprint), &ep, now_ms())
+            .and_then(|_| pins.set_approved(&p.node_id, pair.endpoints.clone()))
             .and_then(|_| self.save(pins))
         {
             self.revoke(&p.node_id)?;

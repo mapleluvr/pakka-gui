@@ -22,6 +22,9 @@ import type { EntryItem, UiRegistry } from "../../host/registry.js";
 import { requestSignal, type PakkaConnection } from "./connection.js";
 import { conversationReference, conversationResource } from "./resources.js";
 
+import {ModpackReports, materializeExtension, readModpack, type NodeModpackReport} from "./modpack.js";
+import type {GuiModpackEntry} from "@pakka/gui-fleet";
+
 /** Integration namespace avoids collisions with bundled and GUI-only contributions. */
 export const extensionUiId = (id: string) => `extension:${id}`;
 
@@ -97,7 +100,9 @@ export function attachPakkaExtensions(
   connection: PakkaConnection,
   registry: UiRegistry,
   scope?: ConversationExtensionScope,
+  reports = new ModpackReports(report => connection.onModpackUpdate?.(report)),
 ): PakkaExtensions {
+  const reportScope = Symbol();
   const lifetime = new AbortController();
   const signal = requestSignal(
     AbortSignal.any([lifetime.signal, ...(scope ? [scope.signal] : [])]),
@@ -130,7 +135,7 @@ export function attachPakkaExtensions(
     publications.delete(id);
     registry.remove(pluginId(id));
   }
-  async function publish(row: ExtensionRegistration) {
+  async function publish(row: ExtensionRegistration, pack?: {report: NodeModpackReport; entry: GuiModpackEntry}) {
     const requirement = row.manifest.facets.webui;
     assertUiRuntime(requirement);
     if (!requirement) throw new Error("UI 声明缺失。");
@@ -150,8 +155,10 @@ export function attachPakkaExtensions(
     const active = AbortSignal.any([signal, publication.signal]);
     const loading = AbortSignal.any([active, AbortSignal.timeout(30000)]);
     const links: HTMLLinkElement[] = [];
+    let bundle: Awaited<ReturnType<typeof materializeExtension>> | undefined;
     const release = () => {
       publication.abort();
+      bundle?.dispose();
       for (const link of links) link.remove();
     };
     try {
@@ -163,11 +170,13 @@ export function attachPakkaExtensions(
           path,
           scope?.target,
         );
+      if (pack) bundle = await materializeExtension(connection, pack.report, pack.entry, scope?.target);
+      loading.throwIfAborted();
       const [module] = await Promise.all([
-        moduleAt(url(requirement.entry), loading),
+        moduleAt(bundle?.entryUrl ?? url(requirement.entry), loading),
         Promise.all(
-          (requirement.styles ?? []).map((path) =>
-            stylesheet(url(path), loading, links),
+          (bundle?.styleUrls ?? (requirement.styles ?? []).map(url)).map((styleUrl) =>
+            stylesheet(styleUrl, loading, links),
           ),
         ),
       ]);
@@ -348,6 +357,19 @@ export function attachPakkaExtensions(
     }
   }
   async function synchronize() {
+    const pack = connection.hostBridge && connection.nodeId ? await readModpack(connection) : undefined;
+    const compatible = new Map<string,GuiModpackEntry>();
+    if (pack) {
+      for (const [index, item] of pack.negotiation.extensions.entries()) {
+        const entry = pack.manifest.extensions[index]!;
+        if (item.verdict === "compatible" && entry.state === "ready") compatible.set(item.id,entry);
+        if (item.verdict === "degraded-ui-unsupported") {
+          const reason = new Error(`${item.reason.code}: ${item.reason.required}`);
+          report(item.id,entry.generation,reason);
+          pack.errors.push({id:item.id,message:reason.message});
+        }
+      }
+    }
     const rows = await connection.extensions.list(scope?.target, { signal });
     signal.throwIfAborted();
     backend = new Map(
@@ -357,7 +379,7 @@ export function attachPakkaExtensions(
     );
     const webui = new Map(
       rows
-        .filter((row) => row.facet === "webui")
+        .filter((row) => row.facet === "webui" && (!pack || compatible.get(row.manifest.id)?.generation === row.generation))
         .map((row) => [row.manifest.id, row]),
     );
     for (const [id, generation] of publications) {
@@ -382,10 +404,15 @@ export function attachPakkaExtensions(
       )
         continue;
       try {
-        await publish(row);
+        await publish(row, pack ? {report:pack,entry:compatible.get(row.manifest.id)!} : undefined);
       } catch (reason) {
         report(row.manifest.id, row.generation, reason);
+        pack?.errors.push({id:row.manifest.id,message:reason instanceof Error ? reason.message : "插件加载失败"});
       }
+    }
+    if (pack && !signal.aborted) {
+      pack.loadedIds = [...publications.keys()];
+      reports.update(reportScope,pack);
     }
   }
   function refresh() {
@@ -498,7 +525,7 @@ export function attachPakkaExtensions(
           instanceId: owner,
           independentPage: true,
           pageTarget,
-        });
+        },reports);
         let unsubscribe = () => {};
         const owned: PakkaExtensions = {
           ...child,
@@ -540,7 +567,7 @@ export function attachPakkaExtensions(
       const child = attachPakkaExtensions(connection, registry, {
         ...input,
         pageTarget,
-      });
+      },reports);
       const owned = {
         ...child,
         dispose() {
@@ -560,6 +587,7 @@ export function attachPakkaExtensions(
     },
     dispose() {
       lifetime.abort();
+      reports.release(reportScope);
       for (const event of failures.values()) registry.dismiss(event);
       failures.clear();
       window.clearInterval(timer);

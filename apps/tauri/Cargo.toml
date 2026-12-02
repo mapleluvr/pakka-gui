@@ -1,0 +1,4 @@
+[workspace]
+members = ["crates/host-core", "src-tauri"]
+default-members = ["crates/host-core"]
+resolver = "3"

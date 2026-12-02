@@ -1,0 +1,141 @@
+pub use crate::error::HostError;
+use crate::error::Result;
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
+use ed25519_dalek::{pkcs8::DecodePublicKey, Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuiNodePingResponse {
+    pub kind: String,
+    pub schema: u8,
+    pub node_id: String,
+    pub boot_id: String,
+    pub server_id: String,
+    pub display_name: String,
+    pub public_key: String,
+    pub fingerprint: String,
+    pub timestamp: u64,
+    pub signature: String,
+    pub protocol: serde_json::Value,
+    pub summary: serde_json::Value,
+}
+pub fn verify_ping_signature(p: &GuiNodePingResponse, expected: Option<&str>) -> Result<()> {
+    use HostError::*;
+    if expected.is_some_and(|fp| fp != p.fingerprint) {
+        return Err(FingerprintMismatch);
+    }
+    if p.kind != "pakka.node.ping"
+        || p.schema != 1
+        || p.boot_id.is_empty()
+        || p.boot_id.len() > 128
+        || p.boot_id.chars().any(char::is_control)
+    {
+        return Err(InvalidPing);
+    }
+    let der = STANDARD.decode(&p.public_key).map_err(|_| InvalidPing)?;
+    let key = VerifyingKey::from_public_key_der(&der).map_err(|_| InvalidPing)?;
+    let digest = Sha256::digest(&der);
+    if p.fingerprint != format!("ed25519-sha256:{digest:x}")
+        || p.node_id != format!("node_{}", URL_SAFE_NO_PAD.encode(&digest[..16]))
+    {
+        return Err(FingerprintMismatch);
+    }
+    let sig = URL_SAFE_NO_PAD
+        .decode(&p.signature)
+        .map_err(|_| InvalidPing)?;
+    key.verify_strict(
+        format!(
+            "pakka-ping-v1\n{}\n{}\n{}",
+            p.node_id, p.boot_id, p.timestamp
+        )
+        .as_bytes(),
+        &Signature::from_slice(&sig).map_err(|_| InvalidPing)?,
+    )
+    .map_err(|_| InvalidPing)
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedNode {
+    pub node_id: String,
+    pub fingerprint: String,
+    pub public_key_spki_base64: String,
+    pub pinned_at: u64,
+    pub alias: String,
+    pub endpoints: Vec<String>,
+    pub boot_id: String,
+}
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub enum PinStatus {
+    FirstPin,
+    VerifiedMatch,
+    VerifiedReboot,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct PinRegistry(BTreeMap<String, PinnedNode>);
+impl PinRegistry {
+    pub fn at_endpoint(&self, endpoint: &str) -> Option<&PinnedNode> {
+        self.0
+            .values()
+            .find(|p| p.endpoints.iter().any(|ep| ep == endpoint))
+    }
+    pub fn get(&self, id: &str) -> Option<&PinnedNode> {
+        self.0.get(id)
+    }
+    pub fn forget(&mut self, id: &str, expected: &str) -> Result<()> {
+        if self.get(id).is_none_or(|p| p.fingerprint != expected) {
+            return Err(HostError::FingerprintMismatch);
+        }
+        self.0.remove(id);
+        Ok(())
+    }
+    pub fn observe(
+        &mut self,
+        p: &GuiNodePingResponse,
+        expected: Option<&str>,
+        endpoint: &str,
+        now: u64,
+    ) -> Result<PinStatus> {
+        let endpoint = crate::pairing::origin(endpoint)?;
+        verify_ping_signature(p, expected)?;
+        if self
+            .at_endpoint(&endpoint)
+            .is_some_and(|pin| pin.fingerprint != p.fingerprint)
+        {
+            return Err(HostError::FingerprintMismatch);
+        }
+        if let Some(pin) = self.0.get_mut(&p.node_id) {
+            if pin.fingerprint != p.fingerprint {
+                return Err(HostError::FingerprintMismatch);
+            }
+            let reboot = pin.boot_id != p.boot_id;
+            pin.boot_id.clone_from(&p.boot_id);
+            if !pin.endpoints.contains(&endpoint) && pin.endpoints.len() < 8 {
+                pin.endpoints.push(endpoint)
+            }
+            return Ok(if reboot {
+                PinStatus::VerifiedReboot
+            } else {
+                PinStatus::VerifiedMatch
+            });
+        }
+        self.0.insert(
+            p.node_id.clone(),
+            PinnedNode {
+                node_id: p.node_id.clone(),
+                fingerprint: p.fingerprint.clone(),
+                public_key_spki_base64: p.public_key.clone(),
+                pinned_at: now,
+                alias: p.display_name.clone(),
+                endpoints: vec![endpoint],
+                boot_id: p.boot_id.clone(),
+            },
+        );
+        Ok(PinStatus::FirstPin)
+    }
+}

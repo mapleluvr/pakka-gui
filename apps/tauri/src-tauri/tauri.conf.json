@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pakka GUI",
+  "version": "0.1.0",
+  "identifier": "dev.pakka.gui",
+  "build": {
+    "frontendDist": "../shell"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Pakka GUI",
+        "width": 1080,
+        "height": 720
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "iOS": {
+      "minimumSystemVersion": "15.0",
+      "infoPlist": "mobile/Info.plist"
+    },
+    "android": {
+      "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["pakka"]
+      },
+      "mobile": [
+        {
+          "scheme": ["pakka"]
+        }
+      ]
+    }
+  }
+}

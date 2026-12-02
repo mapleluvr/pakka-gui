@@ -39,6 +39,7 @@ function fixture(
   beforeIssue?: () => Promise<void>,
   relay?: (url: URL, init: RequestInit) => Response,
   confirmEndpoint: (id: string, ep: string) => boolean = () => true,
+  pingResponse?: (url: URL) => Response | undefined,
 ) {
   const ping = identity();
   let current = ping,
@@ -60,7 +61,7 @@ function fixture(
       const auth = request.headers.get("authorization");
       if (path === "/pakka-webui/ping") {
         assert.equal(auth, null);
-        return Response.json(current);
+        return pingResponse?.(url) ?? Response.json(current);
       }
       if (path === "/pakka-webui/token-exchange") {
         assert.equal(auth, null);
@@ -97,6 +98,136 @@ function fixture(
     bearerCount: () => bearerRequests,
   };
 }
+test("mid-body ping failure preserves credentials for an approved secondary", async () => {
+  let drop = false;
+  const routes: string[] = [];
+  const f = fixture(
+    undefined,
+    (url) => {
+      routes.push(url.origin);
+      return new Response("ok");
+    },
+    undefined,
+    (url) => {
+      if (!drop || url.origin !== f.endpoint) return;
+      let pulls = 0;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (pulls++ === 0) controller.enqueue(new TextEncoder().encode('{"kind":'));
+            else controller.error(Error("TRANSPORT_OUTCOME_UNKNOWN"));
+          },
+        }),
+      );
+    },
+  );
+  const pair = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(pair.id, f.endpoint);
+  const secondary = "https://secondary.test";
+  await f.host.approveEndpoint(pair.nodeId, secondary);
+  drop = true;
+  await assert.rejects(f.host.ping(f.endpoint, pair.nodeId), /TRANSPORT_OUTCOME_UNKNOWN/);
+  await f.host.ping(secondary, pair.nodeId);
+  await f.host.fetchAsset(pair.nodeId, "/asset");
+  assert.deepEqual(routes, [secondary]);
+});
+
+test("post-import decoder, JSON and Map hooks cannot observe pairing or session secrets", async () => {
+  const ping = identity(),
+    code = "T".repeat(24),
+    token = "B".repeat(43);
+  const endpoint = "https://node.test";
+  const issued = JSON.stringify({
+    kind: "pakka.token.issued",
+    nodeId: ping.nodeId,
+    fingerprint: ping.fingerprint,
+    sessionToken: token,
+    expiresAt: 2000,
+  });
+  const pingBody = JSON.stringify(ping);
+  const leaks: string[] = [];
+  const inspect = (value: unknown) => {
+    if (typeof value === "string" && (value.includes(code) || value.includes(token)))
+      leaks.push("text");
+    if (
+      value &&
+      typeof value === "object" &&
+      "token" in value &&
+      (value.token === code || value.token === token)
+    )
+      leaks.push("map record");
+  };
+  const decoder = TextDecoder.prototype.decode,
+    parse = JSON.parse;
+  const originals = {
+    get: Map.prototype.get,
+    set: Map.prototype.set,
+    has: Map.prototype.has,
+    delete: Map.prototype.delete,
+    keys: Map.prototype.keys,
+    values: Map.prototype.values,
+    entries: Map.prototype.entries,
+  };
+  let requests = 0;
+  const host = createBrowserFallbackHost({
+    now: () => 1000,
+    fetch: async (input) => {
+      const request = input as Request;
+      if (request.url.endsWith("/ping")) return new Response(pingBody);
+      if (request.url.endsWith("/token-exchange")) return new Response(issued);
+      assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
+      requests++;
+      return new Response("ok");
+    },
+  });
+  try {
+    TextDecoder.prototype.decode = function (...args) {
+      const result = decoder.apply(this, args);
+      inspect(result);
+      return result;
+    };
+    JSON.parse = function (text, reviver) {
+      inspect(text);
+      return parse(text, reviver);
+    };
+    for (const name of Object.keys(originals) as (keyof typeof originals)[]) {
+      Object.defineProperty(Map.prototype, name, {
+        configurable: true,
+        writable: true,
+        value: function (this: Map<unknown, unknown>, ...args: unknown[]) {
+          for (const value of originals.values.call(this)) inspect(value);
+          args.forEach(inspect);
+          return Reflect.apply(originals[name], this, args);
+        },
+      });
+    }
+    const preview = await host.parsePairUri(
+      `pakka://pair?${new URLSearchParams({
+        v: "1",
+        node: ping.nodeId,
+        fp: ping.fingerprint,
+        token: code,
+        ep: endpoint,
+      })}`,
+    );
+    await host.previewCapture(preview.id);
+    await host.exchange(preview.id, endpoint);
+    await host.fetchAsset(preview.nodeId, "/asset");
+    await host.revoke(preview.nodeId);
+  } finally {
+    TextDecoder.prototype.decode = decoder;
+    JSON.parse = parse;
+    for (const name of Object.keys(originals) as (keyof typeof originals)[])
+      Object.defineProperty(Map.prototype, name, {
+        configurable: true,
+        writable: true,
+        value: originals[name],
+      });
+  }
+  assert.equal(requests, 1);
+  assert.deepEqual(leaks, []);
+});
+
 test("declining manual origin approval preserves the bound recipient", async () => {
   const f = fixture(
     undefined,

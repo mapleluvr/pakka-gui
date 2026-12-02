@@ -180,6 +180,79 @@ async fn failover_uses_only_authorized_signed_origins() {
     }
 }
 
+#[tokio::test]
+async fn mid_body_ping_drop_preserves_vault_for_approved_failover() {
+    use pakka_gui_host_core::error::{now_ms, HostError};
+    let p = signed_ping();
+    let ping = serde_json::from_value(p.clone()).unwrap();
+    let node = p["nodeId"].as_str().unwrap();
+    let serve = |bodies: Vec<(String, usize, bool)>| {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ep = format!("http://{}", listener.local_addr().unwrap());
+        let job = std::thread::spawn(move || {
+            for (body, length, bearer) in bodies {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let headers: Vec<_> = BufReader::new(&socket)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|s| !s.is_empty())
+                    .collect();
+                assert_eq!(
+                    headers
+                        .iter()
+                        .any(|h| h == &format!("authorization: Bearer {}", "b".repeat(43))),
+                    bearer
+                );
+                write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}").unwrap();
+            }
+        });
+        (ep, job)
+    };
+    let body = p.to_string();
+    let (a, ja) = serve(vec![("{\"kind\":".into(), body.len(), false)]);
+    let (b, jb) = serve(vec![
+        (body.clone(), body.len(), false),
+        (body.clone(), body.len(), false),
+        ("ok".into(), 2, true),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Sessions::open(dir.path().into()).unwrap();
+    s.pins.observe(&ping, None, &a, now_ms()).unwrap();
+    s.pins.observe(&ping, None, &b, now_ms()).unwrap();
+    s.pins
+        .set_approved(node, vec![a.clone(), b.clone()])
+        .unwrap();
+    s.bindings
+        .insert(node.into(), (a.clone(), tokio::sync::watch::channel(()).0));
+    s.vault
+        .store_token(node, Secret::new("b".repeat(43)), u64::MAX)
+        .unwrap();
+    assert!(matches!(
+        s.ping(&a, Some(node)).await,
+        Err(HostError::Transport)
+    ));
+    assert!(s.vault.get_valid_token(node, now_ms()).unwrap().is_some());
+    assert_eq!(s.bindings[node].0, a);
+    s.ping(&b, Some(node)).await.unwrap();
+    assert_eq!(s.bindings[node].0, b);
+    assert_eq!(
+        s.relay(node, None)
+            .await
+            .unwrap()
+            .0
+            .asset("/asset")
+            .await
+            .unwrap()
+            .bytes,
+        b"ok"
+    );
+    ja.join().unwrap();
+    jb.join().unwrap();
+}
+
 #[test]
 fn asset_command_forwards_bound_identity_after_signed_ping() {
     let ping = signed_ping();

@@ -14,6 +14,59 @@ const requestHeaders = Function.prototype.call.bind(
   Object.getOwnPropertyDescriptor(NativeRequest.prototype, "headers")!.get!,
 ) as (request: Request) => Headers;
 const defaultFetch = globalThis.fetch.bind(globalThis);
+const sharedDecoder = new globalThis.TextDecoder();
+const decodeUtf8 = Function.prototype.call.bind(TextDecoder.prototype.decode, sharedDecoder) as (
+  bytes: Uint8Array,
+) => string;
+const jsonParse = globalThis.JSON.parse;
+const jsonStringify = globalThis.JSON.stringify;
+const NativeMap = globalThis.Map;
+const mapGet = Function.prototype.call.bind(NativeMap.prototype.get) as <K, V>(
+  map: Map<K, V>,
+  key: K,
+) => V | undefined;
+const mapSet = Function.prototype.call.bind(NativeMap.prototype.set) as <K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+) => void;
+const mapHas = Function.prototype.call.bind(NativeMap.prototype.has) as <K, V>(
+  map: Map<K, V>,
+  key: K,
+) => boolean;
+const mapDelete = Function.prototype.call.bind(NativeMap.prototype.delete) as <K, V>(
+  map: Map<K, V>,
+  key: K,
+) => boolean;
+const mapKeys = Function.prototype.call.bind(NativeMap.prototype.keys) as <K, V>(
+  map: Map<K, V>,
+) => MapIterator<K>;
+const mapValues = Function.prototype.call.bind(NativeMap.prototype.values) as <K, V>(
+  map: Map<K, V>,
+) => MapIterator<V>;
+const mapEntries = Function.prototype.call.bind(NativeMap.prototype.entries) as <K, V>(
+  map: Map<K, V>,
+) => MapIterator<[K, V]>;
+const mapSize = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(NativeMap.prototype, "size")!.get!,
+) as (map: Map<unknown, unknown>) => number;
+// Keep the backing Map private: even a hook that inspects its receiver must not see secrets.
+function privateMap<K, V>() {
+  const map = new NativeMap<K, V>();
+  return {
+    __proto__: null,
+    get: (key: K) => mapGet(map, key),
+    set: (key: K, value: V) => mapSet(map, key, value),
+    has: (key: K) => mapHas(map, key),
+    delete: (key: K) => mapDelete(map, key),
+    keys: () => mapKeys(map),
+    values: () => mapValues(map),
+    entries: () => mapEntries(map),
+    get size() {
+      return mapSize(map);
+    },
+  };
+}
 const JSON_CAP = 8 << 20,
   ASSET_CAP = 64 << 20;
 const invalid = () => Error("INVALID_INPUT");
@@ -122,7 +175,7 @@ function object(v: unknown): v is Record<string, unknown> {
 }
 function parse(bytes: Uint8Array): Record<string, unknown> {
   try {
-    const decoded: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const decoded: unknown = jsonParse(decodeUtf8(bytes));
     if (object(decoded)) return decoded;
   } catch {
     /* Malformed response. */
@@ -250,15 +303,15 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     options.confirmEndpoint ??
     ((id: string, ep: string) =>
       confirm?.(`允许向以下端点发送节点 ${id} 的设备凭据？\n\n${ep}`) === true);
-  const sessions = new Map<
+  const sessions = privateMap<
     string,
     { token: string; expiresAt: number; endpoint: string; cancel: AbortController }
   >();
-  const pins = new Map<string, { fingerprint: string; bootId: string }>(),
-    origins = new Map<string, string>();
-  const approved = new Map<string, Set<string>>();
-  const pending = new Map<string, ReturnType<typeof pairUri>>();
-  const issuing = new Map<string, symbol>();
+  const pins = privateMap<string, { fingerprint: string; bootId: string }>(),
+    origins = privateMap<string, string>();
+  const approved = privateMap<string, Set<string>>();
+  const pending = privateMap<string, ReturnType<typeof pairUri>>();
+  const issuing = privateMap<string, symbol>();
   function revoke(id: string) {
     issuing.delete(id);
     sessions.get(id)?.cancel.abort();
@@ -283,10 +336,12 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
   const readPing = async (ep: string) => {
     const res = await send(`${ep}/pakka-webui/ping`, { signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw httpFailure(res);
+    // An incomplete body is a transport failure, not evidence of identity tampering.
+    const { bytes } = await bounded(res, 16 << 10);
     try {
-      return await verified(parse((await bounded(res, 16 << 10)).bytes), now());
+      return await verified(parse(bytes), now());
     } catch (e) {
-      const id = origins.get(ep) ?? [...approved].find(([, eps]) => eps.has(ep))?.[0];
+      const id = origins.get(ep) ?? [...approved.entries()].find(([, eps]) => eps.has(ep))?.[0];
       if (id) revoke(id);
       throw e;
     }
@@ -294,7 +349,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
   function observe(ep: string, p: Ping): PinStatus {
     const prior = pins.get(p.nodeId),
       owner = origins.get(ep);
-    const approvedOwner = [...approved].find(([, endpoints]) => endpoints.has(ep))?.[0];
+    const approvedOwner = [...approved.entries()].find(([, endpoints]) => endpoints.has(ep))?.[0];
     if (approvedOwner && approvedOwner !== p.nodeId) {
       revoke(approvedOwner);
       throw mismatch();
@@ -399,7 +454,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         const res = await send(`${ep}/pakka-webui/token-exchange`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
+          body: jsonStringify({
             kind: "pair",
             token: item.token,
             name: item.preview.name ?? undefined,
@@ -526,7 +581,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
       revoke(id);
       pins.delete(id);
       approved.delete(id);
-      for (const [ep, owner] of origins) if (owner === id) origins.delete(ep);
+      for (const [ep, owner] of origins.entries()) if (owner === id) origins.delete(ep);
     },
   };
 }

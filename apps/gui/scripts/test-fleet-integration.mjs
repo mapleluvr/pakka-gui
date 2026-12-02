@@ -444,7 +444,7 @@ test("composer retains subsequent edits while the original receipt is pending", 
   store.resolveReceipt(a, "original");
   assert.equal(composerDraft(store, a), "next draft");
 });
-test("conversation command receipts restore only to the originating composer", async (t) => {
+async function commandFixture(t) {
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { useExtensionCommand } = await load("features/conversations/useExtensionCommand.ts", {
@@ -504,6 +504,68 @@ test("conversation command receipts restore only to the originating composer", a
     renderToStaticMarkup(createElement(Probe));
     return command;
   }
+  return { records, mount, connection };
+}
+test("second command reservation failure rolls back the app lock before any network call", async (t) => {
+  const { records, mount, connection } = await commandFixture(t);
+  let calls = 0;
+  connection.extensions.call = async () => {
+    calls++;
+    throw Error("offline");
+  };
+  const setItem = sessionStorage.setItem;
+  let writes = 0;
+  sessionStorage.setItem = (key, value) => {
+    if (++writes === 2) throw new DOMException("quota", "QuotaExceededError");
+    setItem(key, value);
+  };
+  const call = { extension: "example", generation: "g1", action: "save", input: {} };
+  await assert.rejects(mount("first").run(call, "/save", "Save", "write"), {
+    name: "QuotaExceededError",
+  });
+  assert.equal(calls, 0);
+  assert.equal(records.size, 0);
+  assert.equal(mount("first").pending, null);
+  sessionStorage.setItem = setItem;
+  await assert.rejects(mount("second").run(call, "/save", "Save", "write"), /offline/);
+  assert.equal(calls, 1);
+});
+test("failed legacy ownership migration retains the app receipt without a local orphan", async (t) => {
+  for (const failWrite of [1, 2])
+    await t.test(`write ${failWrite}`, async (t) => {
+      const { records, mount, connection } = await commandFixture(t);
+      const requestId = crypto.randomUUID();
+      const call = { extension: "example", generation: "g1", action: "save", input: {} };
+      const legacy = { requestId, text: "/save", title: "Save", call: { ...call, requestId } };
+      const appKey = JSON.stringify(["pakka-command", nodeId, person.id, "app"]);
+      records.set(appKey, JSON.stringify(legacy));
+      let calls = 0,
+        writes = 0;
+      connection.extensions.call = async () => {
+        calls++;
+        throw Error("unexpected replay");
+      };
+      const setItem = sessionStorage.setItem;
+      sessionStorage.setItem = (key, value) => {
+        if (++writes === failWrite) throw new DOMException("quota", "QuotaExceededError");
+        setItem(key, value);
+      };
+      await assert.rejects(mount("first").run(call, "/save", "Save", "write"), {
+        name: "QuotaExceededError",
+      });
+      assert.equal(calls, 0);
+      assert.equal(records.size, 1);
+      assert.deepEqual(JSON.parse(records.get(appKey)), legacy);
+      assert.equal(mount("first").pending, null);
+      sessionStorage.setItem = setItem;
+      await assert.rejects(mount("second").run(call, "/save", "Save", "write"), /核对/);
+      assert.equal(await mount("second").check(), "/save");
+      assert.equal(records.size, 0);
+      assert.equal(calls, 0);
+    });
+});
+test("conversation command receipts restore only to the originating composer", async (t) => {
+  const { records, mount } = await commandFixture(t);
   await assert.rejects(
     mount("first").run(
       { extension: "example", generation: "g1", action: "save", input: {} },
@@ -529,7 +591,13 @@ test("conversation command receipts restore only to the originating composer", a
   assert.equal(mount("first").pending, null);
   await assert.rejects(mount("first").run(call, "/save", "Save", "write"), /核对/);
   assert.equal(mount("first").pending.requestId, original.requestId);
+  await assert.rejects(mount("second").run(call, "/save", "Save", "write"), /核对/);
+  assert.equal(mount("second").pending, null);
+  const app = JSON.parse(records.get(JSON.stringify(["pakka-command", nodeId, person.id, "app"])));
+  assert.equal(app.composer, JSON.stringify(["pakka-command", nodeId, person.id, "s", "first"]));
+  assert.equal(mount("first").pending.composer, app.composer);
   assert.equal(await mount("first").check(), "/save");
+  assert.equal(await mount("second").check(), undefined);
   assert.equal(records.size, 0);
 });
 async function fleetFixture() {
@@ -567,6 +635,80 @@ async function fleetFixture() {
   tried.length = 0;
   return { store, host, a, b, previews, tried };
 }
+test("FleetStore fails over after a real browser host ping body abort without auth expiry", async (t) => {
+  const { FleetStore } = await load("features/fleet/fleet-store.ts");
+  const { createBrowserFallbackHost } = await import("../../tauri/bridge/src/index.ts");
+  const { identity } = await import("../../../packages/fleet/test/fixtures.ts");
+  const ping = identity().ping();
+  const primary = "https://primary.test",
+    secondary = "https://secondary.test";
+  const token = "B".repeat(43),
+    routes = [],
+    probes = [];
+  let drop = false,
+    pulls = 0;
+  const host = createBrowserFallbackHost({
+    confirmEndpoint: () => true,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/pakka-webui/ping") {
+        probes.push(url.origin);
+        if (drop && url.origin === primary)
+          return new Response(
+            new ReadableStream({
+              pull(controller) {
+                if (pulls++ === 0) controller.enqueue(encode('{"kind":'));
+                else controller.error(Error("TRANSPORT_OUTCOME_UNKNOWN"));
+              },
+            }),
+          );
+        return Response.json(ping);
+      }
+      if (url.pathname === "/pakka-webui/token-exchange")
+        return Response.json({
+          kind: "pakka.token.issued",
+          nodeId: ping.nodeId,
+          fingerprint: ping.fingerprint,
+          sessionToken: token,
+          expiresAt: Date.now() + 60_000,
+        });
+      assert.equal(request.headers.get("authorization"), `Bearer ${token}`);
+      routes.push(url.origin);
+      return new Response("ok");
+    },
+  });
+  const store = new FleetStore(
+    { host, kind: "browser" },
+    undefined,
+    async (origin, signal, _, options) => {
+      await host.request(options.nodeId, "GET", "/handshake");
+      return { origin, signal, nodeId: options.nodeId };
+    },
+  );
+  t.after(() => store.dispose());
+  const preview = await store.parsePairUri(
+    `pakka://pair?${new URLSearchParams({
+      v: "1",
+      node: ping.nodeId,
+      fp: ping.fingerprint,
+      token: "T".repeat(24),
+      ep: primary,
+    })}`,
+  );
+  await store.confirmPair(preview.id, primary);
+  await store.addManualEndpoint(ping.nodeId, secondary);
+  routes.length = probes.length = 0;
+  drop = true;
+  assert.equal(await store.probeNode(ping.nodeId), true);
+  assert.equal(pulls, 2);
+  assert.deepEqual(probes, [primary, secondary, secondary]);
+  assert.deepEqual(routes, [secondary]);
+  const state = store.snapshot();
+  assert.equal(state.nodes[0].status, "connected");
+  assert.equal(state.nodes[0].activeEndpoint, secondary);
+  assert.equal(state.activeConnection.origin, secondary);
+  assert.equal(state.totalUnread, 0);
+});
 test("candidate failover includes the read-only handshake and stops on identity failure", async () => {
   for (const error of ["HTTP_503", "NETWORK_ERROR", "FINGERPRINT_MISMATCH", "INVALID_PING"]) {
     const { store, host, tried, a } = await fleetFixture();

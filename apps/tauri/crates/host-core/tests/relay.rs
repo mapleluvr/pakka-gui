@@ -25,9 +25,10 @@ fn vault() -> MemoryVault {
     v
 }
 #[tokio::test]
-async fn sse_stream_and_json_use_scoped_bearer() {
+async fn asset_stream_and_json_use_scoped_bearer() {
     let http = NativeTransport::new().unwrap();
-    for sse in [false, true] {
+    for mode in ["json", "asset", "sse"] {
+        let sse = mode == "sse";
         let body = if sse {
             "data: café\n\ndata: 2\n\n"
         } else {
@@ -60,6 +61,12 @@ async fn sse_stream_and_json_use_scoped_bearer() {
                 })
                 .await
                 .unwrap();
+        } else if mode == "asset" {
+            out = relay
+                .asset("/pakka-webui/ext-assets/book/index.js")
+                .await
+                .unwrap()
+                .bytes;
         } else {
             out = relay
                 .request("GET", "/pakka-webui/modpack", None)
@@ -69,6 +76,7 @@ async fn sse_stream_and_json_use_scoped_bearer() {
         }
         assert_eq!(out, body.as_bytes());
         let header = req.await.unwrap();
+        assert!(!header.to_ascii_lowercase().contains("cookie:"));
         assert!(header.contains("x-pakka-node: node\r\n"));
         assert!(header.contains("x-pakka-person: person1\r\n"));
         assert!(header.contains("x-pakka-server: server1\r\n"));

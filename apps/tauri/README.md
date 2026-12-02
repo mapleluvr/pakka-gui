@@ -3,17 +3,18 @@
 从仓库根目录运行以下检查。Cargo workspace 默认只测试 `pakka-gui-host-core`。壳层单独构建，需要对应平台的 Tauri v2 工具链。
 
 ```powershell
+npm ci
+npm run build
 cargo test --manifest-path apps/tauri/Cargo.toml --locked
 cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked
 cargo build --manifest-path apps/tauri/src-tauri/Cargo.toml --features custom-protocol --locked
-npm --prefix apps/tauri/bridge ci
-npm --prefix apps/tauri/bridge run check
-npm --prefix apps/tauri/bridge test
+npm run check -w @pakka/gui-tauri-bridge
+npm test -w @pakka/gui-tauri-bridge
 ```
 
 ## GUI 接入
 
-宿主默认加载 `shell/index.html`，提供可独立构建的壳。集成 Workbench 时将 `frontendDist` 指向按其公开 URL 布局生成的本地页面目录。IPC capability 绑定本地 `main` 窗口。
+宿主通过 `frontendDist: "../../gui/dist"` 嵌入独立构建的 GUI。IPC capability 绑定本地 `main` 窗口。
 
 ```ts
 import { invoke, Channel } from "@tauri-apps/api/core";
@@ -31,7 +32,7 @@ const host = createTauriNativeHost({
 
 1. `ping(endpoint)` 返回已验签的节点和 `FirstPin | VerifiedMatch | VerifiedReboot`。指纹取 SHA-256(SPKI DER)，节点 ID 取同一摘要前 16 个字节。宿主将 pin 原子保存到应用数据目录。
 2. `parsePairUri(uri)` 返回限量、一次性句柄和供用户确认的节点、指纹及候选 origin。`exchange(id, endpoint)` 在选定 origin 校验 ping，交换配对码，校验签发响应的身份并将会话交给凭据仓。系统投递的配对链接通过 `shareDrain()` 获取条目，再用 `previewCapture(item.id)` 查看配对信息。
-3. `request(nodeId, method, path, body?, identity?)` 和 `fetchAsset(nodeId, path)` 在绑定的 origin 上验签并注入 Bearer，返回 `{ status, bytes }`。调用方保留自己的 requestId 和回执，传输失败按未知结果核对。`stream(nodeId, path, onBytes, signal, identity?)` 逐块转发 SSE 原始字节。`identity` 可选，仅接受 `personId` 和 `serverId`。这两项与会话的 `nodeId` 对应三个 `X-Pakka-*` 身份请求头。令牌过期会终止活动 SSE。
+3. `request(nodeId, method, path, body?, identity?)` 和 `fetchAsset(nodeId, path, identity?)` 在绑定的 origin 上验签并注入 Bearer，返回 `{ status, bytes }`。调用方保留自己的 requestId 和回执，传输失败按未知结果核对。`stream(nodeId, path, onBytes, signal, identity?)` 逐块转发 SSE 原始字节。`identity` 可选，仅接受 `personId` 和 `serverId`。这两项与会话的 `nodeId` 对应三个 `X-Pakka-*` 身份请求头。令牌过期会终止活动 SSE。
 4. `revoke(nodeId)` 删除本机会话。`approveRotation(nodeId, oldFingerprint)` 以旧指纹作条件，撤销会话并解除旧 pin。新密钥对应新的 nodeId，须使用新配对码重新核验。
 5. 浏览器使用 `createBrowserFallbackHost()`。每个实例拥有独立的内存凭据、pin 和配对句柄。签名校验依赖支持 Ed25519 的 Web Crypto；跨源访问遵循浏览器网络策略。
 

@@ -56,7 +56,7 @@ export interface GuiNativeHost {
     body?: string,
     identity?: IdentityBinding,
   ): Promise<HostReply>;
-  fetchAsset(nodeId: string, path: string): Promise<HostReply>;
+  fetchAsset(nodeId: string, path: string, identity?: IdentityBinding): Promise<HostReply>;
   stream(
     nodeId: string,
     path: string,
@@ -94,7 +94,9 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
         identity: checkedIdentity(identity),
       });
     },
-    fetchAsset: (nodeId, path) => reply("gui_native_fetch_asset", { nodeId, path }),
+    async fetchAsset(nodeId, path, identity) {
+      return reply("gui_native_fetch_asset", { nodeId, path, identity: checkedIdentity(identity) });
+    },
     async stream(nodeId, path, onBytes, signal, identity) {
       signal.throwIfAborted();
       if (!ipc.channel) throw Error("CHANNEL_REQUIRED");

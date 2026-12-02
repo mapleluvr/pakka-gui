@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "dev.pakka.gui",
   "build": {
-    "frontendDist": "../shell"
+    "frontendDist": "../../gui/dist"
   },
   "app": {
     "windows": [
@@ -16,7 +16,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self' blob:; style-src 'self' blob: 'sha256-/i2+VVt2qoVh0Ag9OWwyc9593DCZeYGAv6SliqVbheY='; img-src 'self' blob: data:; font-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'"
     }
   },
   "bundle": {

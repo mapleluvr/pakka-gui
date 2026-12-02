@@ -6,13 +6,17 @@
   "workspaces": [
     "packages/sdk",
     "packages/fleet",
-    "apps/gui"
+    "apps/gui",
+    "apps/tauri/bridge"
   ],
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build:sdk": "npm run build -w @pakka/gui-sdk",
+    "build:runtime": "node apps/gui/scripts/build-runtime.mjs",
+    "build:app": "node apps/gui/scripts/build-app.mjs && node --test apps/gui/scripts/test-standalone.mjs",
+    "build": "npm run build:sdk && npm run build -w @pakka/gui-fleet && npm run build:runtime && npm run build:app",
     "check": "npm run check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "format:check": "prettier --check packages apps docs README.md AGENTS.md *.json"
@@ -20,8 +24,8 @@
   "devDependencies": {
     "@astryxdesign/core": "0.7.15",
     "@astryxdesign/theme-neutral": "0.7.15",
-    "@pakka/client": "file:vendor/pakka-client-b39255c7bd39cd70.tgz",
-    "@pakka/protocol": "file:vendor/pakka-protocol-803b11d5ab709291.tgz",
+    "@pakka/client": "file:vendor/pakka-client-9952819d3656aa45.tgz",
+    "@pakka/protocol": "file:vendor/pakka-protocol-f106dda259dadd7c.tgz",
     "@types/node": "26.6.4",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-virtual": "3.13.12",

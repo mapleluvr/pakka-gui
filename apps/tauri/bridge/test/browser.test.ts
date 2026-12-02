@@ -123,8 +123,8 @@ test("normalized relay targets exclude both exchange routes and retain ordinary 
   await f.host.fetchAsset(p.nodeId, "/tmp/../asset%20name?q=2");
   assert.equal(f.bearerCount(), 1);
 });
-test("identity binding and host bearer reach RPC and SSE", async () => {
-  const f = fixture(undefined, (url, init) => {
+test("identity binding and host bearer reach RPC, SSE and assets", async () => {
+  const f = fixture(undefined, (_url, init) => {
     const h = new Headers(init.headers);
     assert.equal(h.get("X-Pakka-Person"), "person1");
     assert.equal(h.get("X-Pakka-Server"), "server1");
@@ -137,13 +137,19 @@ test("identity binding and host bearer reach RPC and SSE", async () => {
   const identity = { personId: "person1", serverId: "server1" };
   await f.host.request(p.nodeId, "POST", "/rpc", "{}", identity);
   await f.host.stream(p.nodeId, "/events", () => {}, new AbortController().signal, identity);
+  const asset = "/pakka-webui/ext-assets/book/index.js";
+  await f.host.fetchAsset(p.nodeId, asset, identity);
   for (const key of ["Authorization", "Cookie"]) {
+    await assert.rejects(
+      f.host.fetchAsset(p.nodeId, asset, { ...identity, [key]: "caller" }),
+      /INVALID_INPUT/,
+    );
     await assert.rejects(
       f.host.request(p.nodeId, "POST", "/rpc", "{}", { ...identity, [key]: "unexpected" }),
       /INVALID_INPUT/,
     );
   }
-  assert.equal(f.bearerCount(), 2);
+  assert.equal(f.bearerCount(), 3);
 });
 test("SSE deadline aborts an open response at token expiry", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

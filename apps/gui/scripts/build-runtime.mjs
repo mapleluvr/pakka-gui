@@ -1,18 +1,13 @@
 import { build } from "esbuild";
-import {
-  WEBUI_ASSET_SCHEMA,
-  decodeWebUiInlineStyleHashes,
-} from "@pakka/protocol/webui-assets";
-import { WEBUI_SERVICE_API } from "@pakka/protocol/webui";
-import { POCKET_VERSION } from "@pakka/protocol/pocket";
-import { EXTENSION_VERSION } from "@pakka/protocol/extension-rpc";
+import { decodeWebUiInlineStyleHashes } from "@pakka/protocol/webui-assets";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const outdir = join(root, "dist/runtime");
+const modules = join(root, "../../node_modules");
+const outdir = join(root, "dist/assets/runtime");
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const readJson = async (path) => {
   try {
@@ -31,30 +26,20 @@ const packages = [
 ];
 const metadata = new Map(
   await Promise.all(
-    packages.map(async (name) => [
-      name,
-      await readJson(join(root, "node_modules", name, "package.json")),
-    ]),
+    packages.map(async (name) => [name, await readJson(join(modules, name, "package.json"))]),
   ),
 );
-const own = await readJson(join(root, "package.json"));
+const sdk = join(root, "../../packages/sdk");
+const own = await readJson(join(sdk, "package.json"));
 // The allowlist is captured from the pinned public runtime, not generated from
 // arbitrary styles observed at application startup. An upstream upgrade needs review.
-const stylePolicy = await readJson(
-  join(root, "scripts/runtime-style-hashes.json"),
-);
+const stylePolicy = await readJson(join(root, "scripts/runtime-style-hashes.json"));
 if (
   !Array.isArray(stylePolicy) ||
-  stylePolicy.some(
-    (rule) => metadata.get(rule.package)?.version !== rule.version,
-  )
+  stylePolicy.some((rule) => metadata.get(rule.package)?.version !== rule.version)
 )
-  throw new Error(
-    "Runtime style policy requires review for this package version",
-  );
-const inlineStyleHashes = decodeWebUiInlineStyleHashes(
-  stylePolicy.map((rule) => rule.sha256),
-);
+  throw new Error("Runtime style policy requires review for this package version");
+const inlineStyleHashes = decodeWebUiInlineStyleHashes(stylePolicy.map((rule) => rule.sha256));
 const entries = new Map();
 const bridges = new Map();
 
@@ -70,9 +55,7 @@ for (const specifier of [
   const namespace = await import(specifier);
   const values = namespace.default ?? namespace;
   const names = Object.keys(values).filter(
-    (name) =>
-      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) &&
-      !["default", "__esModule"].includes(name),
+    (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) && !["default", "__esModule"].includes(name),
   );
   bridges.set(
     specifier,
@@ -80,36 +63,34 @@ for (const specifier of [
   );
   entries.set(specifier, `shared:${specifier}`);
 }
-for (const [key, target] of Object.entries(
-  metadata.get("@stylexjs/stylex").exports,
-)) {
+for (const [key, target] of Object.entries(metadata.get("@stylexjs/stylex").exports)) {
   // This public entry contains declarations only in the installed package; it cannot be a browser runtime alias.
   if (key === "./lib/types/StyleXTypes") continue;
   if (typeof target !== "object" || !target.import?.endsWith(".mjs")) continue;
-  const specifier =
-    key === "." ? "@stylexjs/stylex" : "@stylexjs/stylex/" + key.slice(2);
+  const specifier = key === "." ? "@stylexjs/stylex" : "@stylexjs/stylex/" + key.slice(2);
   entries.set(specifier, fileURLToPath(import.meta.resolve(specifier)));
 }
-entries.set("@pakka/webui-sdk", join(root, "dist/sdk/index.js"));
-entries.set("@pakka/webui-sdk/react", join(root, "dist/sdk/react.js"));
-entries.set("@pakka/webui-sdk/icons", join(root, "dist/sdk/icons.js"));
+for (const [suffix, entry] of [
+  ["", "index"],
+  ["/react", "react"],
+  ["/icons", "icons"],
+]) {
+  entries.set("@pakka/gui-sdk" + suffix, join(sdk, "dist", entry + ".js"));
+}
 
 const astryx = metadata.get("@astryxdesign/core");
-const astryxRoot = join(root, "node_modules/@astryxdesign/core");
+const astryxRoot = join(modules, "@astryxdesign/core");
 const styles = [];
 const excluded = [
   {
     specifier: "@stylexjs/stylex/lib/types/StyleXTypes",
-    reason:
-      "Type-only declarations; the published import target has no runtime file.",
+    reason: "Type-only declarations; the published import target has no runtime file.",
   },
 ];
 for (const [key, target] of Object.entries(astryx.exports)) {
   const file = typeof target === "string" ? target : target.default;
-  const specifier =
-    key === "." ? "@astryxdesign/core" : "@astryxdesign/core/" + key.slice(2);
-  if (typeof file !== "string")
-    throw new Error(`No published default for ${specifier}`);
+  const specifier = key === "." ? "@astryxdesign/core" : "@astryxdesign/core/" + key.slice(2);
+  if (typeof file !== "string") throw new Error(`No published default for ${specifier}`);
   if (file.endsWith(".css")) {
     styles.push({ specifier, file: join(astryxRoot, file) });
     continue;
@@ -127,8 +108,7 @@ for (const [key, target] of Object.entries(astryx.exports)) {
     continue;
   }
   // Enumerate the upstream public locale wildcard, not private package modules.
-  if ((file.match(/\*/g) ?? []).length !== 1)
-    throw new Error("Unsupported public export pattern");
+  if ((file.match(/\*/g) ?? []).length !== 1) throw new Error("Unsupported public export pattern");
   const [before, after] = file.split("*");
   const directory = join(astryxRoot, before.slice(0, before.lastIndexOf("/")));
   const prefix = before.slice(before.lastIndexOf("/") + 1);
@@ -143,7 +123,7 @@ for (const [key, target] of Object.entries(astryx.exports)) {
 // Use the upstream prebuilt theme in production: its static CSS needs no inline
 // style exception. Runtime defineTheme() remains an upstream API, not a CSP bypass.
 const themeName = "@astryxdesign/theme-neutral";
-const themeRoot = join(root, "node_modules", themeName);
+const themeRoot = join(modules, themeName);
 for (const [key, target] of Object.entries(metadata.get(themeName).exports)) {
   const specifier = key === "." ? themeName : themeName + "/" + key.slice(2);
   const file = target.default ?? target.import?.default ?? target.import;
@@ -166,10 +146,7 @@ await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 const keys = [...entries.keys()].sort();
 const points = Object.fromEntries(
-  keys.map((key, index) => [
-    `entry-${String(index).padStart(3, "0")}`,
-    entries.get(key),
-  ]),
+  keys.map((key, index) => [`entry-${String(index).padStart(3, "0")}`, entries.get(key)]),
 );
 const built = await build({
   absWorkingDir: root,
@@ -225,13 +202,12 @@ for (const style of styles) {
 }
 const upstreamLicenses = await readJson(join(root, "licenses/upstream.json"));
 for (const name of packages) {
-  const directory = join(root, "node_modules", name);
+  const directory = join(modules, name);
   const license = (await readdir(directory)).find((file) =>
     /^licen[sc]e(?:\.txt|\.md)?$/i.test(file),
   );
   const pinned = upstreamLicenses.find(
-    (item) =>
-      item.package === name && item.version === metadata.get(name).version,
+    (item) => item.package === name && item.version === metadata.get(name).version,
   );
   if (!license && !pinned) throw new Error(`Missing upstream license: ${name}`);
   const bytes = await readFile(
@@ -239,8 +215,7 @@ for (const name of packages) {
   );
   if (!license && sha256(bytes) !== pinned.sha256)
     throw new Error(`License identity mismatch: ${name}`);
-  const path =
-    "licenses/" + name.replaceAll("/", "-").replaceAll("@", "") + ".txt";
+  const path = "licenses/" + name.replaceAll("/", "-").replaceAll("@", "") + ".txt";
   await mkdir(dirname(join(outdir, path)), { recursive: true });
   await writeFile(join(outdir, path), bytes);
   files.push({
@@ -250,8 +225,7 @@ for (const name of packages) {
   });
 }
 files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-const contentIdentity = sha256(JSON.stringify(files));
-const prefix = `/pakka-webui/assets/${contentIdentity}/`;
+const prefix = "./assets/runtime/";
 const imports = {};
 for (const [index, specifier] of keys.entries()) {
   const stem = `modules/entry-${String(index).padStart(3, "0")}-`;
@@ -259,29 +233,22 @@ for (const [index, specifier] of keys.entries()) {
   if (!file) throw new Error(`Missing browser entry: ${specifier}`);
   imports[specifier] = prefix + file.path;
 }
+for (const suffix of ["", "/react", "/icons"]) {
+  imports["@pakka/webui-sdk" + suffix] = imports["@pakka/gui-sdk" + suffix];
+}
 const manifest = {
-  schema: WEBUI_ASSET_SCHEMA,
   inlineStyleHashes,
-  requires: {
-    services: WEBUI_SERVICE_API,
-    workbench: POCKET_VERSION,
-    extensions: EXTENSION_VERSION,
-  },
   runtime: {
     id: "react19-astryx0.7.15",
     sdk: own.version,
-    packages: Object.fromEntries(
-      packages.map((name) => [name, metadata.get(name).version]),
-    ),
+    packages: Object.fromEntries(packages.map((name) => [name, metadata.get(name).version])),
   },
-  entry: null,
   imports,
   styles: [
     "@astryxdesign/core/reset.css",
     "@astryxdesign/core/astryx.css",
     "@astryxdesign/theme-neutral/theme.css",
   ].map((specifier) => prefix + styleFiles.get(specifier)),
-  workers: [],
   files: files.map((file) => ({ ...file, url: prefix + file.path })),
 };
 const manifestBytes = JSON.stringify(manifest, null, 2) + "\n";
@@ -291,7 +258,7 @@ await writeFile(
   JSON.stringify(
     {
       manifestSha256: sha256(manifestBytes),
-      sharedExports: keys.length,
+      sharedExports: Object.keys(imports).length,
       excluded,
       source: "Published package exports; one browser module graph.",
     },
@@ -303,7 +270,7 @@ console.log(
   JSON.stringify({
     directory: outdir,
     manifestSha256: sha256(manifestBytes),
-    sharedExports: keys.length,
+    sharedExports: Object.keys(imports).length,
     files: files.length,
   }),
 );

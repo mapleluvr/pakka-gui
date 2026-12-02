@@ -392,8 +392,8 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         JSON_CAP,
       );
     },
-    async fetchAsset(id, path) {
-      return bounded(await authorized(id, path, {}), ASSET_CAP);
+    async fetchAsset(id, path, identity) {
+      return bounded(await authorized(id, path, {}, identity), ASSET_CAP);
     },
     async stream(id, path, onBytes, signal, identity) {
       const session = sessions.get(id);

@@ -3,7 +3,7 @@ use pakka_gui_host_core::{
     pairing::{origin, Pairing},
     share_inbox::{ShareInbox, SharedCaptureItem},
     tofu::{GuiNodePingResponse, PinRegistry, PinStatus},
-    transport::{AuthorizedRelay, NativeTransport},
+    transport::{AuthorizedRelay, IdentityBinding, NativeTransport},
     vault::{CredentialVault, MemoryVault},
 };
 use serde::Serialize;
@@ -196,7 +196,11 @@ impl Sessions {
             .insert(pair.node_id, (ep, watch::channel(()).0));
         Ok(())
     }
-    pub async fn relay(&mut self, id: &str) -> Result<(AuthorizedRelay, watch::Receiver<()>)> {
+    pub async fn relay(
+        &mut self,
+        id: &str,
+        identity: Option<IdentityBinding>,
+    ) -> Result<(AuthorizedRelay, watch::Receiver<()>)> {
         let (ep, watch) = self.bindings.get(id).ok_or(HostError::Unauthenticated)?;
         let ep = ep.clone();
         let watch = watch.subscribe();
@@ -204,6 +208,10 @@ impl Sessions {
         if p.node_id != id {
             return Err(HostError::FingerprintMismatch);
         }
-        Ok((self.http.authorized(&ep, id, &self.vault)?, watch))
+        let relay = self
+            .http
+            .authorized(&ep, id, &self.vault)?
+            .with_identity(identity.unwrap_or_default())?;
+        Ok((relay, watch))
     }
 }

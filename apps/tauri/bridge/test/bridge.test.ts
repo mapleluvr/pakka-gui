@@ -11,7 +11,13 @@ test("native IPC references node and never requests the credential", async () =>
   });
   const identity = { personId: "p", serverId: "s" };
   const r = await host.request("node_A", "POST", "/resource", "{}", identity);
+  const asset = "/pakka-webui/ext-assets/book/index.js";
+  await host.fetchAsset("node_A", asset, identity);
   for (const key of ["Authorization", "cookie"]) {
+    await assert.rejects(
+      async () => host.fetchAsset("node_A", asset, { ...identity, [key]: "caller" }),
+      /INVALID_INPUT/,
+    );
     await assert.rejects(
       async () =>
         host.request("node_A", "GET", "/resource", undefined, { ...identity, [key]: "unexpected" }),
@@ -23,6 +29,7 @@ test("native IPC references node and never requests the credential", async () =>
       "gui_native_request",
       { nodeId: "node_A", method: "POST", path: "/resource", body: "{}", identity },
     ],
+    ["gui_native_fetch_asset", { nodeId: "node_A", path: asset, identity }],
   ]);
   assert.equal(r.status, 201);
   assert.deepEqual(r.bytes, new Uint8Array([123, 125]));

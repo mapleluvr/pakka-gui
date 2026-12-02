@@ -6,6 +6,11 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "jsx": "react-jsx",
+    "paths": {
+      "@pakka/webui-sdk": ["../../packages/sdk/src/index.ts"],
+      "@pakka/webui-sdk/react": ["../../packages/sdk/src/react.tsx"],
+      "@pakka/webui-sdk/icons": ["../../packages/sdk/src/icons.tsx"]
+    },
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,

@@ -1,4 +1,3 @@
-import { WEBUI_SERVICE_WORKER_PATH } from "@pakka/protocol/webui-assets";
 import type { NotificationRequest } from "@pakka/protocol/webui";
 import {
   decodeNotificationWorkerReply,
@@ -36,8 +35,8 @@ export function registerNotificationWorker(): Promise<ServiceWorkerRegistration>
     );
   if (!registration) {
     registration = navigator.serviceWorker
-      .register(WEBUI_SERVICE_WORKER_PATH, {
-        scope: "/",
+      .register("./notification-worker.js", {
+        scope: "./",
         type: "classic",
         updateViaCache: "none",
       })

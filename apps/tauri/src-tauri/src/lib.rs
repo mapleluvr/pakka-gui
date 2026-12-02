@@ -97,15 +97,10 @@ async fn gui_native_request(
         .sessions
         .lock()
         .await
-        .relay(&node_id)
+        .relay(&node_id, identity)
         .await
         .map_err(safe)?;
-    relay
-        .with_identity(identity.unwrap_or_default())
-        .map_err(safe)?
-        .request(&method, &path, body)
-        .await
-        .map_err(safe)
+    relay.request(&method, &path, body).await.map_err(safe)
 }
 #[tauri::command]
 async fn gui_native_fetch_asset(
@@ -113,13 +108,14 @@ async fn gui_native_fetch_asset(
     host: State<'_, Host>,
     node_id: String,
     path: String,
+    identity: Option<IdentityBinding>,
 ) -> Ipc<Reply> {
-    check_relay_args(&ipc, &["nodeId", "path"])?;
+    check_relay_args(&ipc, &["nodeId", "path", "identity"])?;
     let (relay, _) = host
         .sessions
         .lock()
         .await
-        .relay(&node_id)
+        .relay(&node_id, identity)
         .await
         .map_err(safe)?;
     relay.asset(&path).await.map_err(safe)
@@ -144,8 +140,7 @@ async fn gui_native_stream(
         streams.insert(stream_id.clone(), tx);
     }
     let forward = async {
-        let (relay, mut revoked) = host.sessions.lock().await.relay(&node_id).await?;
-        let relay = relay.with_identity(identity.unwrap_or_default())?;
+        let (relay, mut revoked) = host.sessions.lock().await.relay(&node_id, identity).await?;
         tokio::select! {
             _ = revoked.changed() => Err(HostError::Unauthenticated),
             result = relay.stream(&path, |bytes| {

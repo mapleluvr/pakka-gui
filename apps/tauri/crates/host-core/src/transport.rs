@@ -258,6 +258,7 @@ impl AuthorizedRelay {
         }
         bounded(request.send().await.map_err(net)?, JSON_CAP).await
     }
+    /// Assets use the same identity-bound request builder as JSON and SSE, with a separate size cap.
     pub async fn asset(&self, path: &str) -> Result<Reply> {
         bounded(
             self.build(Method::GET, path)?

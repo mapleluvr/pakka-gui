@@ -141,12 +141,7 @@ export class FleetConnectionManager {
   #route(nodeId: string) {
     const route = this.#routes.get(nodeId);
     if (!route) throw new FleetError("node-disconnected");
-    const current = this.#registry.get(nodeId);
-    if (
-      current.pinnedFingerprint !== route.ping.fingerprint ||
-      !current.endpoints.includes(route.endpoint)
-    )
-      throw new FleetError("stale-route");
+    this.#registry.assertCurrentRoute(nodeId, route);
     return route;
   }
   async pair(uri: string) {
@@ -162,8 +157,8 @@ export class FleetConnectionManager {
   }
   async exchange(nodeId: string, input: GuiTokenExchangeRequest) {
     const route = this.#route(nodeId);
-    this.#registry.assertExchangeRoute(route);
     const body = JSON.stringify(decodeGuiTokenExchangeRequest(input));
+    this.#registry.assertExchangeRoute(route);
     const response = await this.#fetch(`${route.endpoint}/pakka-webui/token-exchange`, {
       ...safeRequest,
       method: "POST",
@@ -173,7 +168,8 @@ export class FleetConnectionManager {
     });
     const result = decodeGuiTokenExchangeResponse(await readJson(response, 64 * 1024));
     const current = this.#route(nodeId);
-    this.#registry.assertExchangeRoute(current);
+    // A concurrent reconnect may have replaced the route that spent the credential.
+    if (current !== route) this.#registry.assertCurrentRoute(nodeId, route);
     if (
       result.nodeId !== nodeId ||
       result.fingerprint !== current.ping.fingerprint ||

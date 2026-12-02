@@ -49,6 +49,88 @@ test("cached route freshness is rechecked before sending exchange credentials", 
   assert.equal(exchanges, 0);
 });
 
+for (const change of ["restart", "serverId only"] as const) {
+  test(`independent registry probe (${change}) invalidates cached RPC headers`, async (t) => {
+    const id = identity(),
+      registry = new f.EndpointRegistry(),
+      vault = new f.MemoryTokenVault(),
+      manager = new f.FleetConnectionManager(registry, vault);
+    let serverId = "first-server";
+    const headers: unknown[] = [];
+    const ep = await server(t, (req, res) => {
+      if (req.url === "/pakka-webui/ping") res.end(JSON.stringify({ ...id.ping(), serverId }));
+      else {
+        headers.push([req.method, req.headers["x-pakka-server"]]);
+        res.end();
+      }
+    });
+    registry.register({ ...id, alias: "home", endpoints: [ep] });
+    await manager.connect(id.nodeId);
+    await vault.storeToken(id.nodeId, secret(), Date.now() + 60_000, id.fingerprint, "owner");
+    if (change === "restart") id.bootId = randomUUID();
+    serverId = "second-server";
+    await registry.probe(id.nodeId);
+    const key = { nodeId: id.nodeId, sessionId: "s", conversationId: "c" };
+    const results = await Promise.allSettled([
+      manager.get(id.nodeId, "/pakka-webui/read"),
+      manager.mutate(key, "r", "/pakka-webui/rpc", {}),
+    ]);
+    assert.deepEqual(headers, []);
+    for (const result of results) {
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.code, "stale-route");
+    }
+    assert.deepEqual(manager.workspaces.get(key).pendingReceipts, []);
+  });
+}
+
+for (const restart of [false, true]) {
+  test(`exchange crossing ping age limit with ${restart ? "a new" : "the same"} boot`, async (t) => {
+    const id = identity(),
+      token = secret(),
+      expiresAt = Date.now() + 60_000;
+    let now = time + 299_999;
+    const registry = new f.EndpointRegistry({
+      now: () => now,
+      fetch: async () => Response.json(id.ping(id.nodeId, time)),
+    });
+    const vault = new f.MemoryTokenVault();
+    const stores = t.mock.method(vault, "storeToken");
+    const manager = new f.FleetConnectionManager(registry, vault, async (url, init) => {
+      assert.equal(url, "http://localhost/pakka-webui/token-exchange");
+      assert.equal(init?.method, "POST");
+      if (restart) {
+        id.bootId = randomUUID();
+        await manager.connect(id.nodeId);
+      }
+      now = time + 300_001;
+      return Response.json({
+        kind: "pakka.token.issued",
+        nodeId: id.nodeId,
+        fingerprint: id.fingerprint,
+        bootId: id.bootId,
+        serverId: id.bootId,
+        sessionToken: token,
+        expiresAt,
+        person: { id: "owner", name: "Owner", role: "admin", active: true, resources: "*" },
+      });
+    });
+    registry.register({ ...id, alias: "home", endpoints: ["http://localhost"] });
+    await manager.connect(id.nodeId);
+    const exchange = manager.exchange(id.nodeId, { kind: "pair", token: secret() });
+    if (restart) {
+      await assert.rejects(exchange, { code: "stale-route" });
+      assert.equal(stores.mock.callCount(), 0);
+    } else {
+      await exchange;
+      assert.deepEqual(
+        stores.mock.calls.map((call) => call.arguments),
+        [[id.nodeId, token, expiresAt, id.fingerprint, "owner"]],
+      );
+    }
+  });
+}
+
 test("a signed ping inspected before restart cannot revive a retired boot", async () => {
   const id = identity(),
     verifier = new f.TofuVerifier(),

@@ -35,6 +35,7 @@ export class ProbeError extends FleetError {
 export class EndpointRegistry {
   readonly #nodes = new Map<string, RegisteredNode>();
   readonly #pending = new Map<string, Promise<VerifiedRoute>>();
+  readonly #serverIds = new Map<string, string>();
   readonly #trust: TofuVerifier;
   readonly #fetch: typeof fetch;
   readonly #timeout: number;
@@ -72,10 +73,19 @@ export class EndpointRegistry {
   list() {
     return [...this.#nodes.keys()].map((id) => this.get(id));
   }
-  assertExchangeRoute(route: VerifiedRoute) {
-    this.#trust.assertFresh(route.ping.timestamp);
-    if (this.#trust.currentBoot(route.ping.nodeId) !== route.ping.bootId)
+  assertCurrentRoute(nodeId: string, { ping, endpoint }: VerifiedRoute) {
+    if (
+      ping.nodeId !== nodeId ||
+      !this.#nodes.get(nodeId)?.endpoints.includes(endpoint) ||
+      this.#trust.fingerprint(nodeId) !== ping.fingerprint ||
+      this.#trust.currentBoot(nodeId) !== ping.bootId ||
+      this.#serverIds.get(nodeId) !== ping.serverId
+    )
       throw new FleetError("stale-route");
+  }
+  assertExchangeRoute(route: VerifiedRoute) {
+    this.assertCurrentRoute(route.ping.nodeId, route);
+    this.#trust.assertFresh(route.ping.timestamp);
   }
   approveFingerprintRotation(nodeId: string, fingerprint: string) {
     this.#trust.approveFingerprintRotation(nodeId, fingerprint);
@@ -130,6 +140,7 @@ export class EndpointRegistry {
     )) {
       try {
         const trust = candidate.verified.commit();
+        this.#serverIds.set(nodeId, candidate.verified.ping.serverId);
         return {
           endpoint: candidate.endpoint,
           latencyMs: candidate.latencyMs,

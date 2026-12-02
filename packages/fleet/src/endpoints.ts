@@ -1,5 +1,5 @@
 import { decodeNodeId, endpointOrigin, type GuiNodePingResponse } from "./protocol.js";
-import { TofuVerifier, type TrustVerdict } from "./tofu.js";
+import { TofuVerifier, type PingFreshness, type TrustVerdict } from "./tofu.js";
 import { FleetError, readJson, safeRequest, type FleetSubtleCrypto } from "./transport.js";
 
 export interface RegisteredNode {
@@ -8,7 +8,7 @@ export interface RegisteredNode {
   readonly pinnedFingerprint?: string;
   readonly endpoints: readonly string[];
 }
-export interface ProbeOptions {
+export interface ProbeOptions extends PingFreshness {
   fetch?: typeof fetch;
   subtle?: FleetSubtleCrypto;
   timeoutMs?: number;
@@ -40,7 +40,7 @@ export class EndpointRegistry {
   readonly #timeout: number;
   readonly #concurrency: number;
   constructor(options: ProbeOptions = {}) {
-    this.#trust = new TofuVerifier(options.subtle);
+    this.#trust = new TofuVerifier(options.subtle, options);
     this.#fetch = options.fetch ?? globalThis.fetch;
     this.#timeout = options.timeoutMs ?? 2000;
     this.#concurrency = options.concurrency ?? 4;
@@ -71,6 +71,11 @@ export class EndpointRegistry {
   }
   list() {
     return [...this.#nodes.keys()].map((id) => this.get(id));
+  }
+  assertExchangeRoute(route: VerifiedRoute) {
+    this.#trust.assertFresh(route.ping.timestamp);
+    if (this.#trust.currentBoot(route.ping.nodeId) !== route.ping.bootId)
+      throw new FleetError("stale-route");
   }
   approveFingerprintRotation(nodeId: string, fingerprint: string) {
     this.#trust.approveFingerprintRotation(nodeId, fingerprint);
@@ -120,14 +125,23 @@ export class EndpointRegistry {
       Array.from({ length: Math.min(row.endpoints.length, this.#concurrency) }, worker),
     );
     if (row !== this.#nodes.get(nodeId)) throw new FleetError("registration-changed");
-    const best = successes.sort((a, b) => a.latencyMs - b.latencyMs || a.index - b.index)[0];
-    if (!best) throw new ProbeError(failures);
-    return {
-      endpoint: best.endpoint,
-      latencyMs: best.latencyMs,
-      ping: best.verified.ping,
-      trust: best.verified.commit(),
-      failures,
-    };
+    for (const candidate of successes.sort(
+      (a, b) => a.latencyMs - b.latencyMs || a.index - b.index,
+    )) {
+      try {
+        const trust = candidate.verified.commit();
+        return {
+          endpoint: candidate.endpoint,
+          latencyMs: candidate.latencyMs,
+          ping: candidate.verified.ping,
+          trust,
+          failures,
+        };
+      } catch (error) {
+        if (!(error instanceof FleetError)) throw error;
+        failures.push({ endpoint: candidate.endpoint, code: error.code });
+      }
+    }
+    throw new ProbeError(failures);
   }
 }

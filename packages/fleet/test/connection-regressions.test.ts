@@ -1,0 +1,231 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import * as f from "@pakka/gui-fleet";
+import { identity, secret, server } from "./fixtures.ts";
+
+const time = 1_800_000_000_000;
+for (const offset of [-300_001, 300_001]) {
+  test(`signed ping with ${offset} ms skew cannot authorize pairing`, async (t) => {
+    const id = identity(),
+      registry = new f.EndpointRegistry({ now: () => time });
+    const manager = new f.FleetConnectionManager(registry, new f.MemoryTokenVault());
+    let exchanges = 0;
+    const ep = await server(t, (req, res) => {
+      if (req.url === "/pakka-webui/ping")
+        res.end(JSON.stringify(id.ping(id.nodeId, time + offset)));
+      else {
+        exchanges++;
+        res.end("{}");
+      }
+    });
+    await assert.rejects(
+      manager.pair(f.serializePairUri({ ...id, token: secret(), endpoints: [ep] })),
+    );
+    assert.equal(exchanges, 0);
+    assert.deepEqual(manager.connectedNodes(), []);
+  });
+}
+
+test("cached route freshness is rechecked before sending exchange credentials", async (t) => {
+  const id = identity();
+  let now = time,
+    exchanges = 0;
+  const registry = new f.EndpointRegistry({ now: () => now, maxAgeMs: 100 });
+  const ep = await server(t, (req, res) => {
+    if (req.url === "/pakka-webui/ping") res.end(JSON.stringify(id.ping(id.nodeId, time)));
+    else {
+      exchanges++;
+      res.end("{}");
+    }
+  });
+  registry.register({ ...id, alias: "home", endpoints: [ep] });
+  const manager = new f.FleetConnectionManager(registry, new f.MemoryTokenVault());
+  await manager.connect(id.nodeId);
+  now += 101;
+  await assert.rejects(manager.exchange(id.nodeId, { kind: "session", token: secret() }), {
+    code: "stale-ping",
+  });
+  assert.equal(exchanges, 0);
+});
+
+test("a signed ping inspected before restart cannot revive a retired boot", async () => {
+  const id = identity(),
+    verifier = new f.TofuVerifier(),
+    original = id.ping();
+  await verifier.verify(id.nodeId, original);
+  const late = await verifier.inspect(id.nodeId, original);
+  id.bootId = randomUUID();
+  assert.equal(await verifier.verify(id.nodeId, id.ping()), "verified-restart");
+  assert.throws(() => late.commit(), { code: "retired-boot" });
+  await assert.rejects(verifier.verify(id.nodeId, original), { code: "retired-boot" });
+  assert.equal(await verifier.verify(id.nodeId, id.ping()), "verified");
+  // Reconfirming the same fingerprint must preserve boot history.
+  verifier.approveFingerprintRotation(id.nodeId, id.fingerprint);
+  await assert.rejects(verifier.verify(id.nodeId, original), { code: "retired-boot" });
+});
+
+test("freshness window includes both boundaries and rechecks the signed timestamp at commit", async () => {
+  let now = time;
+  const id = identity(),
+    verifier = new f.TofuVerifier(undefined, { now: () => now, maxAgeMs: 100 });
+  const candidate = await verifier.inspect(id.nodeId, id.ping(id.nodeId, time - 100));
+  assert.equal(candidate.commit(), "pinned");
+  assert.equal(await verifier.verify(id.nodeId, id.ping(id.nodeId, time + 100)), "verified");
+  now++;
+  assert.throws(() => candidate.commit(), { code: "stale-ping" });
+});
+
+test("boot history stays bounded without evicting a still-replayable boot on rapid restarts", async () => {
+  let now = time;
+  const id = identity(),
+    verifier = new f.TofuVerifier(undefined, { now: () => now, maxAgeMs: 100 });
+  const ping = () => id.ping(id.nodeId, now);
+  const original = ping();
+  await verifier.verify(id.nodeId, original);
+  for (let i = 0; i < 64; i++) {
+    id.bootId = randomUUID();
+    assert.equal(await verifier.verify(id.nodeId, ping()), "verified-restart");
+  }
+  id.bootId = randomUUID();
+  await assert.rejects(verifier.verify(id.nodeId, ping()), { code: "boot-history-full" });
+  await assert.rejects(verifier.verify(id.nodeId, original), { code: "retired-boot" });
+  now += 201;
+  assert.equal(await verifier.verify(id.nodeId, ping()), "verified-restart");
+});
+
+test("authenticated loopback read and mutation bind exchange person and current route identity", async (t) => {
+  const id = identity(),
+    token = secret(),
+    personId = randomUUID();
+  const manager = new f.FleetConnectionManager(new f.EndpointRegistry(), new f.MemoryTokenVault());
+  const seen: string[] = [];
+  const endpoint = await server(t, (req, res) => {
+    if (req.url === "/pakka-webui/ping") return res.end(JSON.stringify(id.ping()));
+    if (req.url === "/pakka-webui/token-exchange")
+      return res.end(
+        JSON.stringify({
+          kind: "pakka.token.issued",
+          nodeId: id.nodeId,
+          bootId: id.bootId,
+          serverId: id.bootId,
+          sessionToken: token,
+          expiresAt: Date.now() + 60_000,
+          fingerprint: id.fingerprint,
+          person: { id: personId, active: true, role: "admin", resources: "*", name: "Test" },
+        }),
+      );
+    seen.push(req.method!);
+    const h = req.headers;
+    res.statusCode =
+      h["x-pakka-person"] === personId &&
+      h["x-pakka-server"] === id.bootId &&
+      h["x-pakka-node"] === id.nodeId &&
+      h.authorization === `Bearer ${token}`
+        ? 200
+        : 403;
+    res.end();
+  });
+  await manager.pair(f.serializePairUri({ ...id, token: secret(), endpoints: [endpoint] }));
+  id.bootId = randomUUID();
+  await manager.connect(id.nodeId);
+  const key = { nodeId: id.nodeId, sessionId: "s", conversationId: "c" };
+  const read = await manager.get(id.nodeId, "/pakka-webui/read");
+  const write = await manager.mutate(key, "r", "/pakka-webui/rpc", {});
+  assert.deepEqual(seen, ["GET", "POST"]);
+  assert.deepEqual([read.status, write.status], [200, 200]);
+});
+
+test("stale workspace save cannot release or resurrect an unknown receipt", async (t) => {
+  const id = identity(),
+    vault = new f.MemoryTokenVault(),
+    registry = new f.EndpointRegistry();
+  let posts = 0;
+  const ep = await server(t, (req, res) => {
+    if (req.method === "POST") {
+      posts++;
+      res.destroy();
+    } else res.end(JSON.stringify(id.ping()));
+  });
+  registry.register({ ...id, alias: "one", endpoints: [ep] });
+  const manager = new f.FleetConnectionManager(registry, vault);
+  await manager.connect(id.nodeId);
+  await vault.storeToken(id.nodeId, secret(), Date.now() + 60_000, id.fingerprint, "owner");
+  const key = { nodeId: id.nodeId, sessionId: "s", conversationId: "c" };
+  const send = () => manager.mutate(key, "r", "/pakka-webui/rpc", {});
+  const stale = manager.workspaces.get(key);
+  await assert.rejects(send(), { code: "unknown" });
+  await assert.rejects(send(), { code: "receipt-unresolved" });
+  manager.workspaces.set(key, { ...stale, draft: "after drop" });
+  await assert.rejects(send(), { code: "receipt-unresolved" });
+  assert.equal(posts, 1);
+  const withReceipt = manager.workspaces.get(key);
+  manager.workspaces.resolveReceipt(key, "r");
+  manager.workspaces.set(key, withReceipt);
+  assert.deepEqual(manager.workspaces.get(key).pendingReceipts, []);
+});
+
+test("truncated HTTP response after headers fails over on GET only", async (t) => {
+  const id = identity(),
+    registry = new f.EndpointRegistry(),
+    vault = new f.MemoryTokenVault();
+  const requests: string[] = [];
+  const lane = (primary: boolean) =>
+    server(t, (req, res) => {
+      if (req.url === "/pakka-webui/ping") {
+        res.end(JSON.stringify(id.ping()));
+        return;
+      }
+      requests.push(`${primary ? "primary" : "backup"}/${req.method}`);
+      if (primary) {
+        res.writeHead(200, { "Content-Length": 512 });
+        res.write("incomplete", () => setTimeout(() => res.destroy(), 30));
+      } else res.end("complete");
+    });
+  const primary = await lane(true),
+    backup = await lane(false);
+  registry.register({ ...id, alias: "one", endpoints: [primary, backup] });
+  const manager = new f.FleetConnectionManager(registry, vault);
+  await manager.connect(id.nodeId, backup);
+  await vault.storeToken(id.nodeId, secret(), Date.now() + 60_000, id.fingerprint, "owner");
+  const path = "/pakka-webui/rpc";
+  const recovered = await manager.get(id.nodeId, path);
+  assert.equal(await recovered.text(), "complete");
+  assert.equal(recovered.url, backup + path);
+  await manager.connect(id.nodeId, backup);
+  const key = { nodeId: id.nodeId, sessionId: "s", conversationId: "c" };
+  await assert.rejects(manager.mutate(key, "r", path, {}), { code: "unknown" });
+  await assert.rejects(manager.mutate(key, "r", path, {}), { code: "receipt-unresolved" });
+  assert.deepEqual(requests, ["primary/GET", "backup/GET", "primary/POST"]);
+});
+
+test("same event ID is independent per session and conversation, including node-wide notices", () => {
+  const inbox = new f.GlobalAttentionInbox();
+  const targets = [
+    { nodeId: "n" },
+    { nodeId: "n", sessionId: "s", conversationId: "1" },
+    { nodeId: "n", sessionId: "s", conversationId: "2" },
+    { nodeId: "n", sessionId: "t", conversationId: "1" },
+  ];
+  const publish = (target: f.AttentionTarget) =>
+    inbox.publish({ target, id: "dup", title: "Report", kind: "plugin-report" });
+  for (const target of targets) publish(target);
+  assert.equal(inbox.unreadCount("n"), 4);
+  inbox.markRead(targets[1]!, "dup");
+  publish(targets[1]!);
+  inbox.dismiss(targets[2]!, "dup");
+  assert.deepEqual(
+    inbox
+      .items()
+      .filter((i) => i.read)
+      .map((i) => i.target),
+    [targets[1]],
+  );
+  assert.deepEqual(
+    inbox
+      .items()
+      .filter((i) => !i.read)
+      .map((i) => i.target),
+    [targets[3], targets[0]],
+  );
+});

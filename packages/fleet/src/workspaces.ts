@@ -13,38 +13,37 @@ export interface WorkspaceState {
   readonly scrollAnchor: string | null;
   readonly pendingReceipts: readonly PendingReceipt[];
 }
+type WorkspaceFields = Omit<WorkspaceState, "pendingReceipts">;
 export class WorkspaceStore {
-  readonly #rows = new Map<string, WorkspaceState>();
+  readonly #rows = new Map<string, WorkspaceFields>();
+  readonly #receipts = new Map<string, Map<string, PendingReceipt>>();
   #key(key: WorkspaceKey) {
     return JSON.stringify([key.nodeId, key.sessionId, key.conversationId]);
   }
   get(key: WorkspaceKey): WorkspaceState {
-    const row = this.#rows.get(this.#key(key));
-    return row
-      ? structuredClone(row)
-      : { draft: "", openTabs: [], scrollAnchor: null, pendingReceipts: [] };
+    const id = this.#key(key);
+    return structuredClone({
+      ...(this.#rows.get(id) ?? { draft: "", openTabs: [], scrollAnchor: null }),
+      pendingReceipts: Array.from(this.#receipts.get(id)?.values() ?? []),
+    });
   }
-  set(key: WorkspaceKey, state: WorkspaceState) {
+  set(key: WorkspaceKey, state: WorkspaceFields | WorkspaceState) {
     this.#rows.set(this.#key(key), {
       draft: state.draft,
       openTabs: [...state.openTabs],
       scrollAnchor: state.scrollAnchor,
-      pendingReceipts: state.pendingReceipts.map(({ requestId, outcome }) => ({
-        requestId,
-        outcome,
-      })),
     });
   }
   record(key: WorkspaceKey, receipt: PendingReceipt) {
-    const state = this.get(key),
-      pendingReceipts = state.pendingReceipts.filter((r) => r.requestId !== receipt.requestId);
-    this.set(key, { ...state, pendingReceipts: [...pendingReceipts, receipt] });
+    const id = this.#key(key);
+    const receipts = this.#receipts.get(id) ?? new Map<string, PendingReceipt>();
+    receipts.set(receipt.requestId, { requestId: receipt.requestId, outcome: receipt.outcome });
+    this.#receipts.set(id, receipts);
   }
   resolveReceipt(key: WorkspaceKey, requestId: string) {
-    const state = this.get(key);
-    this.set(key, {
-      ...state,
-      pendingReceipts: state.pendingReceipts.filter((r) => r.requestId !== requestId),
-    });
+    const id = this.#key(key);
+    const receipts = this.#receipts.get(id);
+    receipts?.delete(requestId);
+    if (!receipts?.size) this.#receipts.delete(id);
   }
 }

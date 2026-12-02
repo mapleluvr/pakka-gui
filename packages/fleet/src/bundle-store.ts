@@ -1,3 +1,4 @@
+import { TokenType, tokenizer } from "@csstools/css-tokenizer";
 import { parse } from "es-module-lexer/js";
 import { publicPath } from "@pakka/protocol/extensions";
 import {
@@ -20,7 +21,7 @@ export class MemoryBundleStorage implements BundleStorage {
     this.#data.set(hash, bytes.slice());
   }
 }
-export type AssetSource = (publicPath: string) => Promise<Response>;
+export type AssetSource = (publicPath: string, byteLimit?: number) => Promise<Response>;
 export interface BlobMaterializer {
   create(bytes: Uint8Array<ArrayBuffer>, contentType: string): string;
   revoke(url: string): void;
@@ -54,10 +55,48 @@ async function rewriteModule(
     const spec = token.n;
     if (spec === undefined) throw new FleetError("computed-import");
     if (bareImport.test(spec)) continue;
-    const url = await moduleUrl(resolveImport(path, spec));
-    if (!/^blob:[^\s'"\\]+$/u.test(url)) throw new FleetError("invalid-blob-import-url");
+    const url = checkedBlobUrl(await moduleUrl(resolveImport(path, spec)));
     result += source.slice(pos, token.s) + (token.d >= 0 ? JSON.stringify(url) : url);
     pos = token.e;
+  }
+  return result + source.slice(pos);
+}
+function checkedBlobUrl(url: string) {
+  if (!/^blob:[^\s'"\\]+$/u.test(url)) throw new FleetError("invalid-blob-import-url");
+  return url;
+}
+
+async function styleReference(spec: string, path: string, resolve: (p: string) => Promise<string>) {
+  if (!spec || /^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(spec)) return;
+  const [file] = spec.split(/[?#]/u, 1);
+  if (!file) throw new FleetError("invalid-import");
+  const blob = checkedBlobUrl(await resolve(resolveImport(path, `./${file}`)));
+  // The manifest fixes the representation by hash; preserve any intra-asset fragment.
+  const url = new URL(blob);
+  const hash = spec.indexOf("#");
+  if (hash >= 0) url.hash = spec.slice(hash);
+  return JSON.stringify(url.href);
+}
+async function rewriteStyle(source: string, path: string, resolve: (p: string) => Promise<string>) {
+  const stream = tokenizer({ css: source });
+  let expectsString = false,
+    result = "",
+    pos = 0;
+  while (!stream.endOfFile()) {
+    const token = stream.nextToken();
+    const type = token[0];
+    if (type === TokenType.Whitespace || type === TokenType.Comment) continue;
+    if (type === TokenType.URL || (expectsString && type === TokenType.String)) {
+      const quoted = await styleReference(token[4].value, path, resolve);
+      if (quoted !== undefined) {
+        result +=
+          source.slice(pos, token[2]) + (type === TokenType.URL ? `url(${quoted})` : quoted);
+        pos = token[3] + 1;
+      }
+    }
+    expectsString =
+      (type === TokenType.AtKeyword && token[4].value.toLowerCase() === "import") ||
+      (type === TokenType.Function && token[4].value.toLowerCase() === "url");
   }
   return result + source.slice(pos);
 }
@@ -83,7 +122,8 @@ export class ContentAddressedBundleStore {
   }
   async #verified(asset: GuiModpackAsset, source: AssetSource) {
     const cached = await this.#storage.get(asset.sha256);
-    const bytes = cached?.slice() ?? (await readBytes(await source(asset.path), asset.bytes));
+    const bytes =
+      cached?.slice() ?? (await readBytes(await source(asset.path, asset.bytes), asset.bytes));
     if ((await sha256Hex(bytes, this.#subtle)) !== asset.sha256)
       throw new FleetError("hash-mismatch");
     if (bytes.byteLength !== asset.bytes) throw new FleetError("size-mismatch");
@@ -105,6 +145,9 @@ export class ContentAddressedBundleStore {
       if (/\.(?:m?js)$/iu.test(path) || /javascript|ecmascript/iu.test(asset.contentType)) {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         bytes = new TextEncoder().encode(await rewriteModule(text, path, resolve));
+      } else if (/\.css$/iu.test(path) || /^text\/css\s*(?:;|$)/iu.test(asset.contentType)) {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        bytes = new TextEncoder().encode(await rewriteStyle(text, path, resolve));
       }
       visiting.delete(path);
       const url = host.create(bytes, asset.contentType);

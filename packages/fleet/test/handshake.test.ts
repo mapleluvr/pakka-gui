@@ -86,7 +86,7 @@ test("changing a disconnected node key requires new credentials before any Beare
   registry.register({ nodeId: a.nodeId, alias: "node", endpoints: [endpoint] });
   const manager = new fleet.FleetConnectionManager(registry, vault);
   await manager.connect(a.nodeId);
-  await vault.storeToken(a.nodeId, token, Date.now() + 60000, a.fingerprint);
+  await vault.storeToken(a.nodeId, token, Date.now() + 60000, a.fingerprint, "owner");
   manager.disconnect(a.nodeId);
   rotated = true;
   registry.approveFingerprintRotation(a.nodeId, b.fingerprint);

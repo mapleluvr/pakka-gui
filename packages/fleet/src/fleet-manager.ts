@@ -9,14 +9,20 @@ import {
   parsePairUri,
   type GuiTokenExchangeRequest,
 } from "./protocol.js";
-import { FleetError, readJson, safeRequest } from "./transport.js";
+import { FleetError, completeResponse, readJson, safeRequest } from "./transport.js";
 import { GlobalAttentionInbox } from "./attention-inbox.js";
 import { WorkspaceStore, type WorkspaceKey } from "./workspaces.js";
 import type { AssetSource } from "./bundle-store.js";
 
 /** Privileged host boundary. A native implementation can attach authorization entirely in IPC. */
 export interface TokenVault {
-  storeToken(nodeId: string, token: string, expiresAt: number, fingerprint: string): Promise<void>;
+  storeToken(
+    nodeId: string,
+    token: string,
+    expiresAt: number,
+    fingerprint: string,
+    personId: string,
+  ): Promise<void>;
   revokeToken(nodeId: string): Promise<void>;
   fetchAuthorized(
     nodeId: string,
@@ -26,16 +32,32 @@ export interface TokenVault {
   ): Promise<Response>;
 }
 export class MemoryTokenVault implements TokenVault {
-  readonly #tokens = new Map<string, { token: string; expiresAt: number; fingerprint: string }>();
+  readonly #tokens = new Map<
+    string,
+    { token: string; expiresAt: number; fingerprint: string; personId: string }
+  >();
   readonly #fetch: typeof fetch;
   constructor(fetcher = globalThis.fetch) {
     this.#fetch = fetcher;
   }
-  async storeToken(nodeId: string, token: string, expiresAt: number, fingerprint: string) {
+  async storeToken(
+    nodeId: string,
+    token: string,
+    expiresAt: number,
+    fingerprint: string,
+    personId: string,
+  ) {
     decodeSessionToken(token);
     if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
       throw new FleetError("auth-expired");
-    this.#tokens.set(nodeId, { token, expiresAt, fingerprint: decodeFingerprint(fingerprint) });
+    if (!personId || new Headers({ "X-Pakka-Person": personId }).get("X-Pakka-Person") !== personId)
+      throw new FleetError("invalid-person");
+    this.#tokens.set(nodeId, {
+      token,
+      expiresAt,
+      personId,
+      fingerprint: decodeFingerprint(fingerprint),
+    });
   }
   async revokeToken(nodeId: string) {
     this.#tokens.delete(nodeId);
@@ -51,6 +73,7 @@ export class MemoryTokenVault implements TokenVault {
       throw new FleetError("auth-expired");
     }
     const headers = new Headers(init.headers);
+    headers.set("X-Pakka-Person", credential.personId);
     headers.set("Authorization", `Bearer ${credential.token}`);
     return this.#fetch(url, { ...init, ...safeRequest, headers });
   }
@@ -139,6 +162,7 @@ export class FleetConnectionManager {
   }
   async exchange(nodeId: string, input: GuiTokenExchangeRequest) {
     const route = this.#route(nodeId);
+    this.#registry.assertExchangeRoute(route);
     const body = JSON.stringify(decodeGuiTokenExchangeRequest(input));
     const response = await this.#fetch(`${route.endpoint}/pakka-webui/token-exchange`, {
       ...safeRequest,
@@ -149,6 +173,7 @@ export class FleetConnectionManager {
     });
     const result = decodeGuiTokenExchangeResponse(await readJson(response, 64 * 1024));
     const current = this.#route(nodeId);
+    this.#registry.assertExchangeRoute(current);
     if (
       result.nodeId !== nodeId ||
       result.fingerprint !== current.ping.fingerprint ||
@@ -157,7 +182,13 @@ export class FleetConnectionManager {
     )
       throw new FleetError("exchange-identity-mismatch");
     if (result.expiresAt <= Date.now()) throw new FleetError("auth-expired");
-    await this.#vault.storeToken(nodeId, result.sessionToken, result.expiresAt, result.fingerprint);
+    await this.#vault.storeToken(
+      nodeId,
+      result.sessionToken,
+      result.expiresAt,
+      result.fingerprint,
+      result.person.id,
+    );
     this.inbox.dismiss(nodeId, "auth-expired");
     return result.person;
   }
@@ -196,19 +227,26 @@ export class FleetConnectionManager {
       throw error;
     }
   }
-  async get(nodeId: string, path: string) {
+  async get(nodeId: string, path: string, limit = 32 * 1024 * 1024) {
     const failedRoute = this.#route(nodeId);
+    const read = async () => {
+      const response = await this.#request(nodeId, path, { method: "GET" });
+      // An event stream has no final body. Reconnection requires its own event cursor.
+      if (/^text\/event-stream\s*(?:;|$)/iu.test(response.headers.get("content-type") ?? ""))
+        return response;
+      return completeResponse(response, limit);
+    };
     try {
-      return await this.#request(nodeId, path, { method: "GET" });
+      return await read();
     } catch (error) {
       if (error instanceof FleetError) throw error;
       const hasAlternate = this.#registry.get(nodeId).endpoints.length > 1;
       await this.connect(nodeId, hasAlternate ? failedRoute.endpoint : undefined);
-      return this.#request(nodeId, path, { method: "GET" });
+      return read();
     }
   }
   async modpack(nodeId: string) {
-    const response = await this.get(nodeId, "/pakka-webui/modpack");
+    const response = await this.get(nodeId, "/pakka-webui/modpack", 8 * 1024 * 1024);
     const manifest = decodeGuiModpackManifest(await readJson(response, 8 * 1024 * 1024));
     const { ping } = this.#route(nodeId);
     if (
@@ -230,9 +268,9 @@ export class FleetConnectionManager {
       ? `conversation/${segment(target.sessionId)}/${segment(target.conversationId)}`
       : "app";
     const prefix = `/pakka-webui/extensions/assets/${id}/webui/${segment(generation)}/${scope}/`;
-    return (path) => {
+    return (path, limit) => {
       if (!publicPath(path)) throw new FleetError("invalid-asset-path");
-      return this.get(nodeId, prefix + path);
+      return this.get(nodeId, prefix + path, limit);
     };
   }
   /** Pending until the caller reconciles the original request via its protocol-specific receipt. */
@@ -252,11 +290,12 @@ export class FleetConnectionManager {
       throw new FleetError("receipt-unresolved");
     this.workspaces.record(key, { requestId, outcome: "pending" });
     try {
-      return await this.#request(key.nodeId, path, {
+      const response = await this.#request(key.nodeId, path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
       });
+      return await completeResponse(response, 32 * 1024 * 1024);
     } catch {
       this.workspaces.record(key, { requestId, outcome: "unknown" });
       throw new FleetError("unknown");

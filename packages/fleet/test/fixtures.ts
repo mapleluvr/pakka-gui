@@ -17,8 +17,7 @@ export function identity() {
     fingerprint: "ed25519-sha256:" + hash.toString("hex"),
   };
   return Object.assign(state, {
-    ping(nodeId = state.nodeId) {
-      const timestamp = Date.now();
+    ping(nodeId = state.nodeId, timestamp = Date.now()) {
       return {
         kind: "pakka.node.ping",
         schema: 1,

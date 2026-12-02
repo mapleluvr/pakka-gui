@@ -53,7 +53,7 @@ test("two authenticated nodes share one concurrent download, bad digest never ca
     const r = new f.EndpointRegistry();
     r.register({ ...id, alias: "node", endpoints: [endpoint] });
     const vault = new f.MemoryTokenVault();
-    await vault.storeToken(id.nodeId, token, Date.now() + 60000, id.fingerprint);
+    await vault.storeToken(id.nodeId, token, Date.now() + 60000, id.fingerprint, "owner");
     const manager = new f.FleetConnectionManager(r, vault);
     await manager.connect(id.nodeId);
     return manager.assetSource(id.nodeId, "example", "g1");

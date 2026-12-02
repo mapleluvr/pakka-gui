@@ -24,6 +24,7 @@ test("node switch preserves composite workspaces, same request ID and attention 
     pendingReceipts: [{ requestId: "r1", outcome: "unknown" as const }],
   };
   manager.workspaces.set(key, state);
+  manager.workspaces.record(key, state.pendingReceipts[0]!);
   manager.focus(b.nodeId);
   assert.equal(manager.focusedNodeId, b.nodeId);
   assert.equal(manager.connectedNodes().length, 2);
@@ -34,11 +35,11 @@ test("node switch preserves composite workspaces, same request ID and attention 
   assert.deepEqual(manager.workspaces.get(key), state);
   for (const target of [key, other])
     manager.inbox.publish({ id: "one", kind: "plugin-report", title: "Report", target });
-  manager.inbox.markRead(a.nodeId, "one");
+  manager.inbox.markRead(key, "one");
   assert.equal(manager.inbox.unreadCount(a.nodeId), 0);
   assert.equal(manager.inbox.unreadCount(b.nodeId), 1);
   assert.deepEqual(manager.inbox.items(b.nodeId)[0]?.target, other);
-  manager.inbox.dismiss(b.nodeId, "one");
+  manager.inbox.dismiss(other, "one");
   assert.equal(manager.inbox.items(b.nodeId).length, 0);
   a.bootId = randomUUID();
   await manager.connect(a.nodeId);

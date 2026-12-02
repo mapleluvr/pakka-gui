@@ -33,13 +33,40 @@ export async function readBytes(
     void response.body?.cancel();
     throw new FleetError(`http-${response.status}`);
   }
+  const chunks: Uint8Array[] = [];
+  const length = await consumeBody(response, limit, (chunk) => chunks.push(chunk));
+  const bytes = new Uint8Array(length);
+  let pos = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, pos);
+    pos += chunk.length;
+  }
+  return bytes;
+}
+export async function completeResponse(response: Response, limit: number) {
+  if (!response.body) return response;
+  // Drain one branch under the limit. The original retains its URL, headers and readable body.
+  const copy = response.clone();
+  try {
+    await consumeBody(copy, limit);
+    return response;
+  } catch (error) {
+    void response.body.cancel().catch(() => {});
+    throw error;
+  }
+}
+async function consumeBody(
+  response: Response,
+  limit: number,
+  onChunk?: (chunk: Uint8Array) => void,
+) {
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new FleetError("invalid-body-limit");
   if (Number(response.headers.get("content-length")) > limit) {
     void response.body?.cancel();
     throw new FleetError("body-too-large");
   }
-  if (!response.body) return new Uint8Array();
-  const reader = response.body.getReader(),
-    chunks: Uint8Array[] = [];
+  if (!response.body) return 0;
+  const reader = response.body.getReader();
   let length = 0;
   try {
     for (;;) {
@@ -50,18 +77,12 @@ export async function readBytes(
         void reader.cancel();
         throw new FleetError("body-too-large");
       }
-      chunks.push(value);
+      onChunk?.(value);
     }
   } finally {
     reader.releaseLock();
   }
-  const bytes = new Uint8Array(length);
-  let pos = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, pos);
-    pos += chunk.length;
-  }
-  return bytes;
+  return length;
 }
 export async function readJson(response: Response, limit: number): Promise<unknown> {
   return JSON.parse(

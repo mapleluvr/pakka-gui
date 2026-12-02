@@ -61,13 +61,17 @@ function ScopedComposer({
   const config = useConversationConfiguration(ui, connection, target, changed);
   const delivery = useConversationInput(ui, connection, target, changed);
   const extensionCommand = useExtensionCommand(ui, connection, target, changed);
-  const {workspaces} = useFleet();
-  const key = useMemo(() => ({ nodeId: connection.nodeId ?? "same-origin", sessionId:target.sessionId, conversationId:target.conversationId }),[connection.nodeId,target.sessionId,target.conversationId]);
-  const blocked = !!(delivery.pending || extensionCommand.pending);
-  const [draft, setDraft] = useState(() => composerDraft(workspaces,key,blocked));
+  const { workspaces } = useFleet();
+  const key = useMemo(() => ({
+    nodeId: connection.nodeId ?? "same-origin",
+    personId: connection.person.id,
+    sessionId: target.sessionId,
+    conversationId: target.conversationId,
+  }), [connection.nodeId, connection.person.id, target.sessionId, target.conversationId]);
+  const [draft, setDraft] = useState(() => composerDraft(workspaces, key));
   useLayoutEffect(() => {
-    if (!connection.signal.aborted) saveComposerDraft(workspaces,key,draft,blocked);
-  }, [workspaces,key,draft,blocked,connection]);
+    if (!connection.signal.aborted) saveComposerDraft(workspaces, key, draft);
+  }, [workspaces, key, draft, connection]);
   const [mode, setMode] = useState<InputMode>(() =>
     delivery.pending && delivery.pending !== "unreadable"
       ? delivery.pending.mode

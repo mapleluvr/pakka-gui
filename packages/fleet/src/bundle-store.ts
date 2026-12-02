@@ -67,7 +67,8 @@ function checkedBlobUrl(url: string) {
 }
 
 async function styleReference(spec: string, path: string, resolve: (p: string) => Promise<string>) {
-  if (!spec || /^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(spec)) return;
+  if (!spec || spec.startsWith("#")) return;
+  if (/^(?:[a-z][a-z\d+.-]*:|\/)/iu.test(spec)) throw new FleetError("external-asset-reference");
   const [file] = spec.split(/[?#]/u, 1);
   if (!file) throw new FleetError("invalid-import");
   const blob = checkedBlobUrl(await resolve(resolveImport(path, `./${file}`)));

@@ -3,13 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createBrowserFallbackHost } from "../src/index.ts";
 
-function identity() {
+function identity(timestamp = 1000) {
   const keys = generateKeyPairSync("ed25519");
   const der = keys.publicKey.export({ type: "spki", format: "der" }),
     hash = createHash("sha256").update(der).digest();
   const nodeId = `node_${hash.subarray(0, 16).toString("base64url")}`,
-    bootId = crypto.randomUUID(),
-    timestamp = 1000;
+    bootId = crypto.randomUUID();
   return {
     kind: "pakka.node.ping",
     schema: 1,
@@ -53,28 +52,34 @@ function fixture(
     now: () => now,
     confirmEndpoint,
     fetch: async (input, init) => {
-      const path = new URL(String(input)).pathname;
-      assert.equal(init?.credentials, "omit");
-      assert.equal(init?.redirect, "error");
-      const auth = new Headers(init?.headers).get("authorization");
+      const request = input instanceof Request && !init ? input : new Request(input, init);
+      const url = new URL(request.url);
+      const path = url.pathname;
+      assert.equal(request.credentials, "omit");
+      assert.equal(request.redirect, "error");
+      const auth = request.headers.get("authorization");
       if (path === "/pakka-webui/ping") {
         assert.equal(auth, null);
         return Response.json(current);
       }
       if (path === "/pakka-webui/token-exchange") {
         assert.equal(auth, null);
-        assert.equal(JSON.parse(String(init?.body)).token, code);
+        assert.equal((await request.json()).token, code);
         await beforeIssue?.();
         return Response.json({
           kind: "pakka.token.issued",
           sessionToken,
           expiresAt: 2000,
-          ...{ nodeId: ping.nodeId, fingerprint: ping.fingerprint },
+          nodeId: ping.nodeId,
+          fingerprint: ping.fingerprint,
         });
       }
       assert.equal(auth, `Bearer ${sessionToken}`);
       bearerRequests++;
-      return relay?.(new URL(String(input)), init!) ?? new Response("ok", { status: 201 });
+      return (
+        relay?.(url, { headers: request.headers, signal: request.signal }) ??
+        new Response("ok", { status: 201 })
+      );
     },
   });
   return {
@@ -86,8 +91,8 @@ function fixture(
     setClock(v: number) {
       now = v;
     },
-    replaceKey() {
-      current = identity();
+    replaceKey(timestamp?: number) {
+      current = identity(timestamp);
     },
     bearerCount: () => bearerRequests,
   };
@@ -115,20 +120,66 @@ test("only explicitly approved verified origins become bearer targets", async ()
   });
   const b = "https://alternate.test",
     proxy = "https://manual.test";
-  const p = await f.host.parsePairUri(f.uri + "&ep=" + encodeURIComponent(b));
+  const p = await f.host.parsePairUri(`${f.uri}&ep=${encodeURIComponent(b)}`);
   await f.host.exchange(p.id, f.endpoint);
   for (const endpoint of [proxy, b]) {
     await f.host.ping(endpoint);
     await f.host.request(p.nodeId, "GET", "/pakka-webui/resource");
   }
-  assert.deepEqual(routes, [f.endpoint, b]);
+  await assert.rejects(f.host.ping(b, p.nodeId), /ENDPOINT_NOT_APPROVED/);
+  assert.deepEqual(p.endpoints, [f.endpoint, b]);
+  assert.deepEqual(routes, [f.endpoint, f.endpoint]);
   await f.host.approveEndpoint(p.nodeId, proxy);
-  await f.host.ping(proxy);
+  await f.host.ping(proxy, p.nodeId);
   await f.host.fetchAsset(p.nodeId, "/asset");
   assert.equal(routes.at(-1), proxy);
   f.replaceKey();
   await assert.rejects(f.host.ping(b), /FINGERPRINT_MISMATCH/);
   await assert.rejects(f.host.fetchAsset(p.nodeId, "/asset"), /UNAUTHENTICATED/);
+});
+test("signed ping freshness accepts both five-minute boundaries", async () => {
+  const now = 400_000;
+  for (const offset of [-399999, -300001, -300000, 300000, 300001]) {
+    const f = fixture();
+    f.setClock(now);
+    f.replaceKey(now + offset);
+    if (Math.abs(offset) <= 300000) await f.host.ping(f.endpoint);
+    else await assert.rejects(f.host.ping(f.endpoint), /INVALID_PING/);
+  }
+});
+test("authenticated requests bypass a Headers.set hook installed after import", async (t) => {
+  const f = fixture();
+  const pair = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(pair.id, f.endpoint);
+  const setter = Headers.prototype.set;
+  const hook = t.mock.method(
+    Headers.prototype,
+    "set",
+    function (this: Headers, name: string, value: string) {
+      assert.notEqual(name.toLowerCase(), "authorization");
+      setter.call(this, name, value);
+    },
+  );
+  await f.host.fetchAsset(pair.nodeId, "/asset");
+  assert.equal(f.bearerCount(), 1);
+  hook.mock.restore();
+});
+test("default fetch is captured before extensions can replace it", async (t) => {
+  const hook = t.mock.method(globalThis, "fetch", () => Promise.reject(Error("unexpected")));
+  const host = createBrowserFallbackHost();
+  await assert.rejects(host.ping("http://127.0.0.1:1"));
+  assert.equal(hook.mock.callCount(), 0);
+});
+test("asset relay permits 64 MiB and rejects a declared body above it", async () => {
+  const f = fixture(undefined, (url) =>
+    url.pathname === "/large"
+      ? new Response(new Uint8Array(64 << 20))
+      : new Response(null, { headers: { "content-length": String((64 << 20) + 1) } }),
+  );
+  const p = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(p.id, f.endpoint);
+  assert.equal((await f.host.fetchAsset(p.nodeId, "/large")).bytes.length, 64 << 20);
+  await assert.rejects(f.host.fetchAsset(p.nodeId, "/oversize"), /PAYLOAD_TOO_LARGE/);
 });
 test("pair preview is token-free; relay preserves status, enforces path and expiry", async () => {
   const f = fixture();

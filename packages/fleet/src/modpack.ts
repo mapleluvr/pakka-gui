@@ -27,6 +27,8 @@ export class ModpackNegotiator {
     const ui = entry.facets.webui;
     if (!entry.enabled || entry.state === "disabled")
       return { verdict: "disabled", reason: { code: "extension-disabled" } } as const;
+    if (entry.state !== "ready")
+      return { verdict: "not-ready", reason: { code: entry.state } } as const;
     if (!ui) return { verdict: "server-only", reason: { code: "no-webui" } } as const;
     if (!this.#host.supportedUiApis.includes(ui.uiApi))
       return {

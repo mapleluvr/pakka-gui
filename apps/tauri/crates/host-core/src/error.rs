@@ -7,6 +7,8 @@ pub enum HostError {
     InvalidPing,
     #[error("FINGERPRINT_MISMATCH")]
     FingerprintMismatch,
+    #[error("ENDPOINT_NOT_APPROVED")]
+    EndpointNotApproved,
     #[error("UNAUTHENTICATED")]
     Unauthenticated,
     #[error("VAULT_UNAVAILABLE")]

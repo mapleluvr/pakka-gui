@@ -111,6 +111,7 @@ async fn unknown_length_body_is_counted_and_oversize_request_fails_before_send()
 }
 #[tokio::test]
 async fn caps_scoping_and_redirects() {
+    assert_eq!(ASSET_CAP, 64 << 20);
     let http = NativeTransport::new().unwrap();
     let v = vault();
     for (path, cap) in [

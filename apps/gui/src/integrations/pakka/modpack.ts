@@ -39,7 +39,11 @@ export class ModpackReports {
     const reports = [...this.scopes.values()],
       latest = reports.at(-1);
     if (!latest) return;
-    const generations = new Map(latest.manifest.extensions.map((e) => [e.id, e.generation]));
+    const generations = new Map(
+      latest.manifest.extensions
+        .filter((e) => e.enabled && e.state === "ready")
+        .map((e) => [e.id, e.generation]),
+    );
     const loaded = new Set<string>(),
       errors = new Map<string, { id: string; message: string }>();
     for (const report of reports) {
@@ -50,7 +54,7 @@ export class ModpackReports {
       );
       for (const id of report.loadedIds) if (current.has(id)) loaded.add(id);
       for (const error of report.errors)
-        if (current.has(error.id)) errors.set(JSON.stringify(error), error);
+        if (report === latest || current.has(error.id)) errors.set(JSON.stringify(error), error);
     }
     this.notify({
       ...latest,
@@ -73,11 +77,19 @@ export async function readModpack(connection: PakkaConnection): Promise<NodeModp
   const reply = await host.request(nodeId, "GET", "/pakka-webui/modpack", undefined, identity);
   connection.signal.throwIfAborted();
   if (reply.status !== 200) throw Error(`读取模组清单失败 (HTTP ${reply.status})`);
-  const manifest = decodeGuiModpackManifest(JSON.parse(new TextDecoder().decode(reply.bytes)));
+  const errors: NodeModpackReport["errors"] = [];
+  const manifest = decodeGuiModpackManifest(
+    JSON.parse(new TextDecoder().decode(reply.bytes)),
+    (id, message) => errors.push({ id, message }),
+  );
+  const ids = [
+    ...manifest.extensions.map((e) => e.id),
+    ...errors.map((e) => e.id).filter((id) => id !== "?"),
+  ];
   if (
     manifest.nodeId !== nodeId ||
     manifest.serverId !== identity.serverId ||
-    new Set(manifest.extensions.map((e) => e.id)).size !== manifest.extensions.length
+    new Set(ids).size !== ids.length
   )
     throw Error("模组清单身份不符。");
   const negotiation = new ModpackNegotiator().negotiate(
@@ -91,7 +103,7 @@ export async function readModpack(connection: PakkaConnection): Promise<NodeModp
       uiApiSupported: [],
     },
   );
-  return { manifest, negotiation, cacheHits: 0, cacheMisses: 0, loadedIds: [], errors: [] };
+  return { manifest, negotiation, cacheHits: 0, cacheMisses: 0, loadedIds: [], errors };
 }
 export async function materializeExtension(
   connection: PakkaConnection,

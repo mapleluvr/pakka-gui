@@ -45,6 +45,17 @@ test("node switch preserves composite workspaces, same request ID and attention 
   await manager.connect(a.nodeId);
   assert.equal(manager.inbox.items(a.nodeId).filter((x) => x.kind === "node-restarted").length, 1);
 });
+test("workspace drafts and receipts include person, with an empty default for legacy callers", () => {
+  const store = new f.WorkspaceStore();
+  const key = { nodeId: "n", sessionId: "s", conversationId: "c" };
+  store.set(key, { draft: "legacy", openTabs: [], scrollAnchor: null });
+  store.record(key, { requestId: "id", outcome: "unknown" });
+  const legacy = { ...key, personId: "" };
+  assert.deepEqual(store.get(legacy), store.get(key));
+  const other = { ...key, personId: "reader" };
+  assert.equal(store.get(other).draft, "");
+  assert.deepEqual(store.get(other).pendingReceipts, []);
+});
 test("Bearer path failover retries GET, preserves unknown mutation without replay, emits auth-expired on 401", async (t) => {
   const id = identity(),
     token = secret(),

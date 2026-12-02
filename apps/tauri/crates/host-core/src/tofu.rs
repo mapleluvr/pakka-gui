@@ -68,8 +68,15 @@ pub struct PingSummary {
     pub personal_mode: bool,
     pub extension_count: u32,
 }
-pub fn verify_ping_signature(p: &GuiNodePingResponse, expected: Option<&str>) -> Result<()> {
+pub fn verify_ping_signature(
+    p: &GuiNodePingResponse,
+    expected: Option<&str>,
+    now_ms: u64,
+) -> Result<()> {
     use HostError::*;
+    if p.timestamp.abs_diff(now_ms) > 300_000 {
+        return Err(InvalidPing);
+    }
     if expected.is_some_and(|fp| fp != p.fingerprint) {
         return Err(FingerprintMismatch);
     }
@@ -111,6 +118,9 @@ pub struct PinnedNode {
     pub pinned_at: u64,
     pub alias: String,
     pub endpoints: Vec<String>,
+    // Legacy pins stored observed origins directly in endpoints.
+    #[serde(default)]
+    observed_endpoints: Vec<String>,
     #[serde(default)]
     pub approved_endpoints: Vec<String>,
     pub boot_id: String,
@@ -122,11 +132,25 @@ pub enum PinStatus {
     VerifiedReboot,
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(from = "BTreeMap<String, PinnedNode>")]
 pub struct PinRegistry(BTreeMap<String, PinnedNode>);
+impl From<BTreeMap<String, PinnedNode>> for PinRegistry {
+    fn from(mut pins: BTreeMap<String, PinnedNode>) -> Self {
+        for pin in pins.values_mut() {
+            if pin.observed_endpoints.is_empty() {
+                pin.observed_endpoints.clone_from(&pin.endpoints);
+                // Legacy approved_endpoints could come from an unsigned URI. The next
+                // exchange or explicit approval establishes a fresh bearer allowlist.
+                pin.approved_endpoints.clear();
+            }
+        }
+        Self(pins)
+    }
+}
 impl PinRegistry {
     pub fn at_endpoint(&self, endpoint: &str) -> Option<&PinnedNode> {
         self.0.values().find(|p| {
-            p.endpoints
+            p.observed_endpoints
                 .iter()
                 .chain(&p.approved_endpoints)
                 .any(|ep| ep == endpoint)
@@ -149,6 +173,17 @@ impl PinRegistry {
             .approved_endpoints = endpoints;
         Ok(())
     }
+    pub fn finish_pair(
+        &mut self,
+        id: &str,
+        endpoint: String,
+        candidates: Vec<String>,
+    ) -> Result<()> {
+        self.set_approved(id, vec![endpoint])?;
+        let pin = self.0.get_mut(id).ok_or(HostError::InvalidInput)?;
+        pin.endpoints = candidates;
+        Ok(())
+    }
     pub fn forget(&mut self, id: &str, expected: &str) -> Result<()> {
         if self.get(id).is_none_or(|p| p.fingerprint != expected) {
             return Err(HostError::FingerprintMismatch);
@@ -161,10 +196,10 @@ impl PinRegistry {
         p: &GuiNodePingResponse,
         expected: Option<&str>,
         endpoint: &str,
-        now: u64,
+        now_ms: u64,
     ) -> Result<PinStatus> {
         let endpoint = crate::pairing::origin(endpoint)?;
-        verify_ping_signature(p, expected)?;
+        verify_ping_signature(p, expected, now_ms)?;
         if self
             .at_endpoint(&endpoint)
             .is_some_and(|pin| pin.fingerprint != p.fingerprint)
@@ -177,8 +212,12 @@ impl PinRegistry {
             }
             let reboot = pin.boot_id != p.boot_id;
             pin.boot_id.clone_from(&p.boot_id);
+            let observed = &mut pin.observed_endpoints;
+            if !observed.contains(&endpoint) && observed.len() < 8 {
+                observed.push(endpoint.clone());
+            }
             if !pin.endpoints.contains(&endpoint) && pin.endpoints.len() < 8 {
-                pin.endpoints.push(endpoint)
+                pin.endpoints.push(endpoint);
             }
             return Ok(if reboot {
                 PinStatus::VerifiedReboot
@@ -192,8 +231,9 @@ impl PinRegistry {
                 node_id: p.node_id.clone(),
                 fingerprint: p.fingerprint.clone(),
                 public_key_spki_base64: p.public_key.clone(),
-                pinned_at: now,
+                pinned_at: now_ms,
                 alias: p.display_name.clone(),
+                observed_endpoints: vec![endpoint.clone()],
                 approved_endpoints: vec![],
                 endpoints: vec![endpoint],
                 boot_id: p.boot_id.clone(),

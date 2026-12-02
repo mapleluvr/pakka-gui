@@ -63,10 +63,14 @@ export function originalDownloadUrl(source: ContentSource): string {
 export async function downloadOriginal(source: ContentSource, filename: string, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   const url = new URL(originalDownloadUrl(source));
-  const {hostBridge, nodeId, person, serverId} = source.connection;
+  const { hostBridge, nodeId, person, serverId } = source.connection;
   let blobUrl: string | undefined;
   if (hostBridge && nodeId) {
-    const reply = await hostBridge.request(nodeId, "GET", url.pathname + url.search, undefined, {nodeId, personId:person.id, serverId});
+    const reply = await hostBridge.fetchAsset(nodeId, url.pathname + url.search, {
+      nodeId,
+      personId: person.id,
+      serverId,
+    });
     signal.throwIfAborted();
     if (reply.status !== 200) throw Error(`下载失败 (HTTP ${reply.status})`);
     blobUrl = URL.createObjectURL(new Blob([reply.bytes.slice()], {type:"application/octet-stream"}));

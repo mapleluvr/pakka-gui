@@ -360,9 +360,11 @@ export function attachPakkaExtensions(
     const pack = connection.hostBridge && connection.nodeId ? await readModpack(connection) : undefined;
     const compatible = new Map<string,GuiModpackEntry>();
     if (pack) {
+      for (const error of pack.errors)
+        report(error.id, pack.manifest.bootId, new Error(error.message));
       for (const [index, item] of pack.negotiation.extensions.entries()) {
         const entry = pack.manifest.extensions[index]!;
-        if (item.verdict === "compatible" && entry.state === "ready") compatible.set(item.id,entry);
+        if (item.verdict === "compatible") compatible.set(item.id, entry);
         if (item.verdict === "degraded-ui-unsupported") {
           const reason = new Error(`${item.reason.code}: ${item.reason.required}`);
           report(item.id,entry.generation,reason);

@@ -146,7 +146,11 @@ impl Sessions {
         self.revoke(id)?;
         self.save(pins)
     }
-    pub async fn ping(&mut self, endpoint: &str) -> Result<(GuiNodePingResponse, PinStatus)> {
+    pub async fn ping(
+        &mut self,
+        endpoint: &str,
+        node_id: Option<&str>,
+    ) -> Result<(GuiNodePingResponse, PinStatus)> {
         let ep = origin(endpoint)?;
         let check = async {
             let p = self.http.ping(&ep).await?;
@@ -154,16 +158,6 @@ impl Sessions {
             let status = pins.observe(&p, None, &ep, now_ms())?;
             if status != PinStatus::VerifiedMatch || self.pins.at_endpoint(&ep).is_none() {
                 self.save(pins)?
-            }
-            if self
-                .pins
-                .get(&p.node_id)
-                .is_some_and(|pin| pin.approved_endpoints.contains(&ep))
-                && self.vault.get_valid_token(&p.node_id, now_ms())?.is_some()
-            {
-                if let Some((active, _)) = self.bindings.get_mut(&p.node_id) {
-                    active.clone_from(&ep);
-                }
             }
             Ok((p, status))
         }
@@ -177,14 +171,38 @@ impl Sessions {
                 self.revoke(&id)?
             }
         }
-        check
+        let (p, status) = check?;
+        if let Some(id) = node_id {
+            if p.node_id != id {
+                self.revoke(id)?;
+                return Err(HostError::FingerprintMismatch);
+            }
+        }
+        let approved = self
+            .pins
+            .get(&p.node_id)
+            .is_some_and(|pin| pin.approved_endpoints.contains(&ep));
+        let authenticated = self.bindings.contains_key(&p.node_id)
+            && self.vault.get_valid_token(&p.node_id, now_ms())?.is_some();
+        if node_id.is_some() && !authenticated {
+            return Err(HostError::Unauthenticated);
+        }
+        if node_id.is_some() && !approved {
+            return Err(HostError::EndpointNotApproved);
+        }
+        if approved && authenticated {
+            if let Some((active, _)) = self.bindings.get_mut(&p.node_id) {
+                active.clone_from(&ep);
+            }
+        }
+        Ok((p, status))
     }
     pub async fn approve_endpoint(&mut self, id: &str, endpoint: &str) -> Result<()> {
         let ep = origin(endpoint)?;
         let pin = self.pins.get(id).ok_or(HostError::Unauthenticated)?;
         let mut approved = pin.approved_endpoints.clone();
         let fingerprint = pin.fingerprint.clone();
-        let (p, _) = self.ping(&ep).await?;
+        let (p, _) = self.ping(&ep, None).await?;
         if p.node_id != id || p.fingerprint != fingerprint {
             self.revoke(id)?;
             return Err(HostError::FingerprintMismatch);
@@ -215,7 +233,7 @@ impl Sessions {
         let mut pins = self.pins.clone();
         if let Err(e) = pins
             .observe(&p, Some(&pair.fingerprint), &ep, now_ms())
-            .and_then(|_| pins.set_approved(&p.node_id, pair.endpoints.clone()))
+            .and_then(|_| pins.finish_pair(&p.node_id, ep.clone(), pair.endpoints))
             .and_then(|_| self.save(pins))
         {
             self.revoke(&p.node_id)?;
@@ -233,7 +251,7 @@ impl Sessions {
         let (ep, watch) = self.bindings.get(id).ok_or(HostError::Unauthenticated)?;
         let ep = ep.clone();
         let watch = watch.subscribe();
-        let (p, _) = self.ping(&ep).await?;
+        let (p, _) = self.ping(&ep, None).await?;
         if p.node_id != id {
             return Err(HostError::FingerprintMismatch);
         }

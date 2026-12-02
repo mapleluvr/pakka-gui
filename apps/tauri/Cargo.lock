@@ -2795,10 +2795,13 @@ dependencies = [
 name = "pakka-gui-native"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "ed25519-dalek",
  "pakka-gui-host-core",
  "parking_lot",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",

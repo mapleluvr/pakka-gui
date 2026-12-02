@@ -137,13 +137,16 @@ export function decodeGuiModpackAsset(input: unknown) {
   } as const;
 }
 export type GuiModpackAsset = ReturnType<typeof decodeGuiModpackAsset>;
-function webui(input: unknown) {
+function webui(input: unknown, requiresAssets: boolean) {
   const v = record(input);
   const assets = list(v.assets, decodeGuiModpackAsset),
     entryAsset = assetPath(v.entryAsset),
     styleAssets = list(v.styleAssets, assetPath),
     paths = new Set(assets.map((a) => a.path));
-  if (paths.size !== assets.length || ![entryAsset, ...styleAssets].every((p) => paths.has(p)))
+  if (
+    paths.size !== assets.length ||
+    (requiresAssets && ![entryAsset, ...styleAssets].every((p) => paths.has(p)))
+  )
     invalid("asset references");
   return {
     uiApi: uint(v.uiApi),
@@ -178,33 +181,58 @@ function iface(input: unknown): ExtensionInterface {
 }
 function entry(input: unknown) {
   const v = record(input),
-    facets = record(v.facets);
+    facets = record(v.facets),
+    enabled = boolean(v.enabled),
+    state = one(v.state, "loading", "ready", "unknown", "disabled");
   return {
     id: extensionId(v.id) ? v.id : invalid("extension id"),
     version: identity(v.version),
     generation: identity(v.generation),
-    enabled: boolean(v.enabled),
-    state: one(v.state, "loading", "ready", "unknown", "disabled"),
+    enabled,
+    state,
     facets: {
       backend: boolean(facets.backend),
       agent: boolean(facets.agent),
       client: boolean(facets.client),
-      webui: facets.webui === null ? null : webui(facets.webui),
+      webui: facets.webui === null ? null : webui(facets.webui, enabled && state === "ready"),
     },
     ...(v.metadata === undefined ? {} : { metadata: metadata(v.metadata) }),
     interfaces: list(v.interfaces, iface),
   } as const;
 }
 export type GuiModpackEntry = ReturnType<typeof entry>;
-export function decodeGuiModpackManifest(input: unknown) {
+export function decodeGuiModpackManifest(
+  input: unknown,
+  onInvalidEntry?: (id: string, message: string) => void,
+) {
   const v = record(input);
   header(v, "pakka.node.modpack");
   return {
     kind: "pakka.node.modpack",
     schema: 1,
     ...node(v),
-    extensions: list(v.extensions, entry),
+    extensions: decodeEntries(v.extensions, onInvalidEntry),
   } as const;
+}
+function decodeEntries(
+  input: unknown,
+  onInvalidEntry?: (id: string, message: string) => void,
+): readonly GuiModpackEntry[] {
+  if (!Array.isArray(input)) invalid("array");
+  const entries: GuiModpackEntry[] = [];
+  for (const item of input) {
+    try {
+      entries.push(entry(item));
+    } catch (error) {
+      if (!onInvalidEntry) throw error;
+      const id =
+        typeof item === "object" && item !== null && "id" in item && extensionId(item.id)
+          ? item.id
+          : "?";
+      onInvalidEntry(id, error instanceof Error ? error.message : "Invalid extension");
+    }
+  }
+  return entries;
 }
 export type GuiModpackManifest = ReturnType<typeof decodeGuiModpackManifest>;
 

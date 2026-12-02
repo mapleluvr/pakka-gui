@@ -7,12 +7,37 @@ use pakka_gui_host_core::{pairing::Pairing, share_inbox::*, tofu::*, vault::*};
 use sha2::{Digest, Sha256};
 
 fn ping(seed: u8, boot: &str) -> GuiNodePingResponse {
+    ping_at(seed, boot, 1000)
+}
+fn ping_at(seed: u8, boot: &str, timestamp: u64) -> GuiNodePingResponse {
     let key = SigningKey::from_bytes(&[seed; 32]);
     let der = key.verifying_key().to_public_key_der().unwrap();
     let hash = Sha256::digest(der.as_bytes());
     let node = format!("node_{}", URL_SAFE_NO_PAD.encode(&hash[..16]));
-    let sig = key.sign(format!("pakka-ping-v1\n{node}\n{boot}\n1000").as_bytes());
-    serde_json::from_value(serde_json::json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"bootId":boot,"timestamp":1000,"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":format!("ed25519-sha256:{hash:x}"),"signature":URL_SAFE_NO_PAD.encode(sig.to_bytes()),"serverId":boot,"displayName":"Demo","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0}})).unwrap()
+    let sig = key.sign(format!("pakka-ping-v1\n{node}\n{boot}\n{timestamp}").as_bytes());
+    serde_json::from_value(serde_json::json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"bootId":boot,"timestamp":timestamp,"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":format!("ed25519-sha256:{hash:x}"),"signature":URL_SAFE_NO_PAD.encode(sig.to_bytes()),"serverId":boot,"displayName":"Demo","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0}})).unwrap()
+}
+#[test]
+fn observe_accepts_only_fresh_signed_timestamps() {
+    let now = 400_000;
+    for timestamp in [
+        1,
+        now - 300_001,
+        now - 300_000,
+        now + 300_000,
+        now + 300_001,
+        u64::MAX,
+    ] {
+        let mut pins = PinRegistry::default();
+        let p = ping_at(1, "boot", timestamp);
+        let result = pins.observe(&p, None, "https://one", now);
+        if timestamp.abs_diff(now) <= 300_000 {
+            assert_eq!(result.unwrap(), PinStatus::FirstPin);
+        } else {
+            assert!(matches!(result, Err(HostError::InvalidPing)), "{timestamp}");
+            assert!(pins.get(&p.node_id).is_none());
+        }
+    }
 }
 #[test]
 fn pairing_is_bounded_unambiguous_and_redacted() {
@@ -62,7 +87,7 @@ fn signature_identity_and_pins() {
     );
     let mut evil = ping(2, "next");
     assert!(matches!(
-        verify_ping_signature(&evil, Some(&p.fingerprint)),
+        verify_ping_signature(&evil, Some(&p.fingerprint), 1000),
         Err(HostError::FingerprintMismatch)
     ));
     evil.node_id = p.node_id.clone();
@@ -72,10 +97,27 @@ fn signature_identity_and_pins() {
     ));
     let mut changed = p.clone();
     changed.timestamp += 1;
-    assert!(verify_ping_signature(&changed, None).is_err());
+    assert!(verify_ping_signature(&changed, None, 1000).is_err());
     let mut raw = p;
     raw.public_key = STANDARD.encode([0; 32]);
-    assert!(verify_ping_signature(&raw, None).is_err());
+    assert!(verify_ping_signature(&raw, None, 1000).is_err());
+}
+#[test]
+fn legacy_pins_keep_observed_origins_without_reserving_unsigned_candidates() {
+    let p = ping(1, "boot");
+    let mut pins = PinRegistry::default();
+    pins.observe(&p, None, "https://known", 1000).unwrap();
+    let mut saved = serde_json::to_value(pins).unwrap();
+    let old = &mut saved[&p.node_id];
+    old.as_object_mut().unwrap().remove("observedEndpoints");
+    old["approvedEndpoints"] = serde_json::json!(["https://known", "https://unsigned"]);
+    let pins: PinRegistry = serde_json::from_value(saved).unwrap();
+    assert_eq!(
+        pins.at_endpoint("https://known").unwrap().node_id,
+        p.node_id
+    );
+    assert!(pins.at_endpoint("https://unsigned").is_none());
+    assert!(pins.get(&p.node_id).unwrap().approved_endpoints.is_empty());
 }
 #[test]
 fn valid_signature_requires_complete_protocol_and_summary() {
@@ -102,7 +144,7 @@ fn valid_signature_requires_complete_protocol_and_summary() {
 fn signed_ping_requires_object_sections() {
     use serde_json::{from_slice, json, to_value, to_vec};
     let ping = ping(3, "boot");
-    verify_ping_signature(&ping, None).unwrap();
+    verify_ping_signature(&ping, None, 1000).unwrap();
     let good = to_value(ping).unwrap();
     for (field, positional) in [
         ("protocol", json!([1, 1, 1, 1, 1, [1, 2]])),

@@ -32,6 +32,25 @@ test("negotiates each facet independently, reports core version mismatch separat
     "unsupported-pocket-range",
   );
 });
+test("only a ready enabled UI requires pinned entry and style assets", () => {
+  const e = entry(),
+    facets = { ...e.facets, webui: { ...e.facets.webui, styleAssets: ["style.css"], assets: [] } };
+  const doc = f.decodeGuiModpackManifest(
+    manifest([
+      e,
+      { ...e, id: "off", enabled: false, state: "disabled", facets },
+      { ...e, id: "starting", state: "loading", facets },
+      { ...e, id: "unknown", state: "unknown", facets },
+    ]),
+  );
+  assert.deepEqual(
+    new f.ModpackNegotiator()
+      .negotiate(doc, identity().ping().protocol)
+      .extensions.map((e) => e.verdict),
+    ["compatible", "disabled", "not-ready", "not-ready"],
+  );
+  assert.throws(() => f.decodeGuiModpackManifest(manifest([{ ...e, facets }])), /asset references/);
+});
 test("two authenticated nodes share one concurrent download, bad digest never cached or returned", async (t) => {
   const data = "export default 123",
     item = asset("entry.js", data),
@@ -89,7 +108,7 @@ test("materializes verified module graph in dependency order, preserves bare imp
     {
       create(bytes) {
         created.push(new TextDecoder().decode(bytes));
-        return "blob:test/" + created.length;
+        return `blob:test/${created.length}`;
       },
       revoke(url) {
         revoked.push(url);

@@ -25,6 +25,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 [dev-dependencies]
+base64 = "0.22"
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+sha2 = "0.10"
 tauri = { version = "2", features = ["test"] }
 
 [features]

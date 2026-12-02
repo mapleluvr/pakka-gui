@@ -81,6 +81,7 @@ export class FleetStore {
   private pair: PairPreview | null = null;
   private shares: SharedCaptureItem[] = [];
   private captureVersion = 0;
+  private selectionVersion = 0;
   private drainVersion = 0;
   private pairing = false;
   private current: ReturnType<FleetStore["state"]>;
@@ -138,6 +139,7 @@ export class FleetStore {
   }
   selectNode = async (id: string) => {
     if (!this.rows.has(id)) throw Error("节点未登记。");
+    ++this.selectionVersion;
     if (this.active && this.active !== id) {
       this.stop(this.active);
       const previous = this.rows.get(this.active);
@@ -184,73 +186,72 @@ export class FleetStore {
       this.emit();
     };
     try {
-      let selected: Ping | undefined,
-        rtt = 0,
-        last: unknown;
-      // ping() commits the active route in the host. Probe in preference order.
+      let last: unknown = Error("节点不可达。");
+      // A candidate is usable only after its signed ping and read-only handshake succeed.
       for (const ep of new Set([endpoint, ...row.endpoints])) {
         endpoint = ep;
         const start = performance.now();
+        let ping: Ping, rttMs: number, connection: PakkaConnection;
         try {
-          const [ping] = await this.host.ping(ep);
+          [ping] = await this.host.ping(ep, id);
           life.signal.throwIfAborted();
           if (ping.nodeId !== id || ping.fingerprint !== row.pinnedFingerprint)
             throw Error("FINGERPRINT_MISMATCH");
-          selected = ping;
-          rtt = performance.now() - start;
-          break;
+          rttMs = performance.now() - start;
+          connection = await this.connect(
+            ep,
+            life.signal,
+            (msg) => fail(msg ?? "UNAUTHENTICATED"),
+            {
+              nodeId: id,
+              nodeName: row.alias || ping.displayName,
+              activeEndpoint: ep,
+              host: this.host,
+              protocol: ping.protocol,
+              bundles: this.bundles,
+              onModpackUpdate: (report) => {
+                if (!life.signal.aborted) {
+                  row.modpack = report;
+                  this.emit();
+                }
+              },
+            },
+          );
+          life.signal.throwIfAborted();
         } catch (error) {
           life.signal.throwIfAborted();
           if (failureStatus(code(error)) === "tofu-mismatch") throw error;
           last = error;
+          continue;
         }
-      }
-      if (!selected) throw last ?? Error("节点不可达。");
-      if (row.ping && row.ping.bootId !== selected.bootId)
-        this.inbox.publish({
-          id: selected.bootId,
-          kind: "node-restarted",
-          title: "节点已重新启动",
-          target: { nodeId: id },
+        if (row.ping && row.ping.bootId !== ping.bootId)
+          this.inbox.publish({
+            id: ping.bootId,
+            kind: "node-restarted",
+            title: "节点已重新启动",
+            target: { nodeId: id },
+          });
+        Object.assign(row, {
+          ping,
+          lastEndpoint: ep,
+          activeEndpoint: ep,
+          endpointKind: endpointKind(ep),
+          rttMs,
+          lastProtocol: ping.protocol,
+          lastSummary: ping.summary,
+          displayName: ping.displayName,
         });
-      Object.assign(row, {
-        ping: selected,
-        lastEndpoint: endpoint,
-        activeEndpoint: endpoint,
-        endpointKind: endpointKind(endpoint),
-        rttMs: rtt,
-        lastProtocol: selected.protocol,
-        lastSummary: selected.summary,
-        displayName: selected.displayName,
-      });
-      this.save();
-      const connection = await this.connect(
-        endpoint,
-        life.signal,
-        (msg) => fail(msg ?? "UNAUTHENTICATED"),
-        {
-          nodeId: id,
-          nodeName: row.alias || row.displayName,
-          activeEndpoint: endpoint,
-          host: this.host,
-          protocol: selected.protocol,
-          bundles: this.bundles,
-          onModpackUpdate: (report) => {
-            if (!life.signal.aborted) {
-              row.modpack = report;
-              this.emit();
-            }
-          },
-        },
-      );
-      life.signal.throwIfAborted();
-      this.connections.set(id, connection);
-      row.status = "connected";
-      this.emit();
+        this.save();
+        this.connections.set(id, connection);
+        row.status = "connected";
+        this.emit();
+        return true;
+      }
+      throw last;
     } catch (error) {
       fail(code(error));
     }
-    return !life.signal.aborted && this.connections.has(id);
+    return false;
   };
   probeAll = async () => {
     await Promise.all([...this.rows.keys()].map(this.probeNode));
@@ -269,6 +270,8 @@ export class FleetStore {
       ep = endpointOrigin(endpoint);
     if (this.pairing || !preview || preview.id !== id || !preview.endpoints.includes(ep))
       throw Error("配对预览已失效。");
+    const selection = this.selectionVersion,
+      capture = this.captureVersion;
     this.pairing = true;
     try {
       await this.host.exchange(id, ep);
@@ -287,9 +290,12 @@ export class FleetStore {
         }),
       );
       this.save();
-      ++this.captureVersion;
-      if (this.pair?.id === id) this.pair = null;
-      await this.selectNode(preview.nodeId);
+      if (this.pair?.id === id) {
+        if (this.captureVersion === capture) ++this.captureVersion;
+        this.pair = null;
+      }
+      if (selection === this.selectionVersion) await this.selectNode(preview.nodeId);
+      else await this.probeNode(preview.nodeId);
     } finally {
       this.pairing = false;
     }
@@ -316,6 +322,7 @@ export class FleetStore {
     await this.host.revoke(id);
   };
   removeNode = async (id: string) => {
+    ++this.selectionVersion;
     await this.revokeNode(id);
     this.rows.delete(id);
     if (this.active === id) this.active = null;
@@ -344,7 +351,7 @@ export class FleetStore {
     const version = this.captureVersion,
       drain = ++this.drainVersion,
       items = await this.host.shareDrain();
-    let preview = this.pair;
+    let preview: PairPreview | null = null;
     const shares: SharedCaptureItem[] = [];
     for (const item of items) {
       if (item.targetHint && !item.text && !item.url && !item.files?.length) {
@@ -360,11 +367,11 @@ export class FleetStore {
     }
     if (version === this.captureVersion && drain === this.drainVersion) {
       const changed =
-        this.pair?.id !== preview?.id ||
+        (!this.pair && !!preview) ||
         this.shares.length !== shares.length ||
         this.shares.some((s, i) => s.id !== shares[i]?.id);
       if (changed) {
-        this.pair = preview;
+        this.pair ??= preview;
         this.shares = shares;
         this.emit();
       }

@@ -1,5 +1,6 @@
 export interface WorkspaceKey {
   readonly nodeId: string;
+  readonly personId?: string;
   readonly sessionId: string;
   readonly conversationId: string;
 }
@@ -18,7 +19,7 @@ export class WorkspaceStore {
   readonly #rows = new Map<string, WorkspaceFields>();
   readonly #receipts = new Map<string, Map<string, PendingReceipt>>();
   #key(key: WorkspaceKey) {
-    return JSON.stringify([key.nodeId, key.sessionId, key.conversationId]);
+    return JSON.stringify([key.nodeId, key.personId ?? "", key.sessionId, key.conversationId]);
   }
   get(key: WorkspaceKey): WorkspaceState {
     const id = this.#key(key);

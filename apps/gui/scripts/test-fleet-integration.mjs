@@ -4,13 +4,14 @@ import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { POCKET_MAX_BYTES } from "@pakka/protocol/pocket";
 
-async function load(path) {
+async function load(path, options = {}) {
   const bundle = await build({
     entryPoints: [fileURLToPath(new URL("../src/" + path, import.meta.url))],
     bundle: true,
     write: false,
     format: "esm",
     platform: "browser",
+    ...options,
   });
   return import(
     "data:text/javascript;base64," +
@@ -119,16 +120,16 @@ test("standalone same-origin handshake keeps cookie CSRF transport", async () =>
     delete globalThis.location;
   }
 });
-test("original download authenticates before exposing a blob", async () => {
+test("9 MiB original download authenticates through the binary channel", async () => {
   const { downloadOriginal } = await load("integrations/pakka/content.ts");
-  let clicked = false,
-    identity;
+  const size = 9 << 20;
+  let clicked, identity;
   globalThis.document = {
     createElement() {
       return {
         click() {
           assert.match(this.href, /^blob:/);
-          clicked = true;
+          clicked = fetch(this.href).then((r) => r.arrayBuffer());
         },
       };
     },
@@ -141,7 +142,7 @@ test("original download authenticates before exposing a blob", async () => {
       revision: "1",
       path: "/msg",
       encoding: "text",
-      byteLength: 2,
+      byteLength: size,
       previewComplete: true,
     },
     connection: {
@@ -150,13 +151,14 @@ test("original download authenticates before exposing a blob", async () => {
       person,
       serverId: "boot",
       hostBridge: {
-        async request(node, method, path, body, binding) {
-          assert.equal(body, undefined);
+        async request() {
+          throw Error("PAYLOAD_TOO_LARGE");
+        },
+        async fetchAsset(node, path, binding) {
           assert.equal(node, nodeId);
-          assert.equal(method, "GET");
           assert.ok(path.includes("?request="));
           identity = binding;
-          return { status: 200, bytes: encode("ok") };
+          return { status: 200, bytes: new Uint8Array(size).fill(17) };
         },
       },
     },
@@ -164,7 +166,9 @@ test("original download authenticates before exposing a blob", async () => {
   try {
     await downloadOriginal(source, "original.txt", new AbortController().signal);
     assert.deepEqual(identity, { nodeId, personId: "reader", serverId: "boot" });
-    assert.equal(clicked, true);
+    const bytes = new Uint8Array(await clicked);
+    assert.equal(bytes.length, size);
+    assert.equal(bytes.at(-1), 17);
   } finally {
     delete globalThis.document;
   }
@@ -229,6 +233,94 @@ test("authenticated modpack negotiation, scoped asset fetch, verified cross-node
   }
   assert.equal(fetches, 1);
 });
+test("one unavailable or malformed extension does not unpublish healthy siblings", async (t) => {
+  const { attachPakkaExtensions } = await load("integrations/pakka/extensions.ts");
+  const { entry, manifest } = await import("../../../packages/fleet/test/fixtures.ts");
+  const ready = entry(1),
+    fetched = [],
+    published = new Set(),
+    snapshots = [];
+  const doc = { ...manifest([ready]), nodeId, serverId: "boot" };
+  const publication = (e) => ({
+    facet: "webui",
+    phase: "ready",
+    generation: e.generation,
+    manifest: {
+      id: e.id,
+      title: e.id,
+      version: "1",
+      facets: { webui: { api: 1, runtime: e.facets.webui.runtime, entry: "dist/entry.js" } },
+      commands: [],
+      interfaces: [{ id: "page", title: "Page", scope: "app", slot: "page", export: "Page" }],
+    },
+  });
+  const connection = {
+    origin,
+    nodeId,
+    serverId: "boot",
+    person,
+    signal: new AbortController().signal,
+    hostBridge: {
+      request: async () => ({ status: 200, bytes: encode(JSON.stringify(doc)) }),
+      fetchAsset: async (_, path) => {
+        fetched.push(path);
+        return { status: 200, bytes: encode("export function Page() {}") };
+      },
+    },
+    extensions: {
+      list: async () => doc.extensions.map(publication),
+      assetUrl: (id) => origin + "/pakka-webui/" + id,
+    },
+    bundles: {
+      async materialize(facet, source) {
+        const js = await (await source(facet.entryAsset)).text();
+        return {
+          entryUrl: "data:text/javascript," + encodeURIComponent(js),
+          styleUrls: [],
+          dispose() {},
+        };
+      },
+    },
+    onModpackUpdate: (report) => snapshots.push(report),
+  };
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  t.after(() => {
+    delete globalThis.window;
+  });
+  const host = attachPakkaExtensions(connection, {
+    publish: ({ plugin }) => published.add(plugin.id),
+    remove: (id) => published.delete(id),
+    notice: () => "notice",
+    dismiss() {},
+  });
+  try {
+    await host.refresh();
+    assert.deepEqual([...published], ["extension:example"]);
+    const states = ["disabled", "loading", "ready"];
+    doc.extensions.push(
+      ...states.map((state) => ({
+        ...ready,
+        id: state,
+        state,
+        enabled: state !== "disabled",
+        facets: {
+          ...ready.facets,
+          webui: { ...ready.facets.webui, styleAssets: ["style.css"], assets: [] },
+        },
+      })),
+    );
+    await host.refresh();
+    assert.deepEqual([...published], ["extension:example"]);
+    assert.deepEqual(fetched, ["/pakka-webui/example"]);
+    assert.deepEqual(snapshots.at(-1).loadedIds, ["example"]);
+    assert.deepEqual(
+      snapshots.at(-1).errors.map((e) => e.id),
+      ["ready"],
+    );
+  } finally {
+    host.dispose();
+  }
+});
 test("modpack inspector combines live app and conversation scopes and releases closed scopes", async () => {
   const { ModpackReports } = await load("integrations/pakka/modpack.ts");
   const { manifest, entry } = await import("../../../packages/fleet/test/fixtures.ts");
@@ -255,6 +347,16 @@ test("modpack inspector combines live app and conversation scopes and releases c
   assert.equal(snapshots.at(-1).cacheHits, 1);
   reports.release(child);
   assert.deepEqual(snapshots.at(-1).loadedIds, ["example"]);
+  // State can change while the published generation stays the same.
+  reports.update(child, {
+    ...base,
+    manifest: {
+      ...doc,
+      extensions: doc.extensions.map((e) => (e.id === "example" ? { ...e, state: "loading" } : e)),
+    },
+    loadedIds: ["book"],
+  });
+  assert.deepEqual(snapshots.at(-1).loadedIds, ["book"]);
 });
 test("fleet pairing persists only roster metadata, switches atomically, drains OS shares and separates drafts", async () => {
   const { FleetStore } = await load("features/fleet/fleet-store.ts");
@@ -326,21 +428,225 @@ test("fleet pairing persists only roster metadata, switches atomically, drains O
   store.dispose();
   restored.dispose();
 });
-test("composer reads and saves text only in an unblocked workspace", async () => {
+test("composer retains subsequent edits while the original receipt is pending", async () => {
   const { composerDraft, saveComposerDraft } = await load("features/fleet/drafts.ts");
   const { WorkspaceStore } = await import("@pakka/gui-fleet");
   const store = new WorkspaceStore(),
     a = { nodeId: "a", sessionId: "s", conversationId: "c" },
     b = { ...a, nodeId: "b" };
-  saveComposerDraft(store, a, "first", false);
-  assert.equal(composerDraft(store, b, false), "");
+  saveComposerDraft(store, a, "first");
+  assert.equal(composerDraft(store, b), "");
   store.record(a, { requestId: "original", outcome: "unknown" });
-  saveComposerDraft(store, a, "receipt", true);
-  assert.equal(composerDraft(store, a, true), "");
-  assert.equal(store.get(a).draft, "first");
+  saveComposerDraft(store, a, "next draft");
+  assert.equal(composerDraft(store, b), "");
+  assert.equal(composerDraft(store, a), "next draft");
   assert.equal(store.get(a).pendingReceipts[0].outcome, "unknown");
   store.resolveReceipt(a, "original");
-  assert.equal(composerDraft(store, a, false), "first");
+  assert.equal(composerDraft(store, a), "next draft");
+});
+test("conversation command receipts restore only to the originating composer", async (t) => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { useExtensionCommand } = await load("features/conversations/useExtensionCommand.ts", {
+    plugins: [
+      {
+        name: "shared-react",
+        setup(build) {
+          build.onResolve({ filter: /^react$/ }, () => ({
+            path: import.meta.resolve("react"),
+            external: true,
+          }));
+        },
+      },
+    ],
+  });
+  const records = new Map();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => records.get(key) ?? null,
+      setItem: (key, value) => records.set(key, value),
+      removeItem: (key) => records.delete(key),
+    },
+  });
+  t.after(() => {
+    delete globalThis.sessionStorage;
+  });
+  const signal = new AbortController().signal;
+  const connection = {
+    nodeId,
+    person,
+    signal,
+    extensions: {
+      call: async () => {
+        throw Error("offline");
+      },
+      operationByRequest: async ({ requestId }) => ({
+        requestId,
+        actorId: person.id,
+        extension: "example",
+        action: "save",
+        state: "completed",
+      }),
+    },
+  };
+  function mount(conversationId) {
+    let command;
+    function Probe() {
+      command = useExtensionCommand(
+        { signal },
+        connection,
+        { sessionId: "s", conversationId },
+        () => {},
+      );
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    return command;
+  }
+  await assert.rejects(
+    mount("first").run(
+      { extension: "example", generation: "g1", action: "save", input: {} },
+      "/save",
+      "Save",
+      "write",
+    ),
+    /offline/,
+  );
+  const second = mount("second");
+  assert.equal(second.pending, null);
+  const call = { extension: "example", generation: "g1", action: "save", input: {} };
+  await assert.rejects(second.run(call, "/save", "Save", "write"), /核对/);
+  assert.equal(mount("second").pending, null);
+  const original = mount("first").pending;
+  assert.equal(original.text, "/save");
+  assert.equal(await mount("first").check(), "/save");
+  assert.equal(records.size, 0);
+  // A legacy app receipt had no originating conversation. Explicit app submission
+  // can recover that receipt without replaying it or blocking other composers.
+  const { composer: _owner, ...legacy } = original;
+  records.set(JSON.stringify(["pakka-command", nodeId, person.id, "app"]), JSON.stringify(legacy));
+  assert.equal(mount("first").pending, null);
+  await assert.rejects(mount("first").run(call, "/save", "Save", "write"), /核对/);
+  assert.equal(mount("first").pending.requestId, original.requestId);
+  assert.equal(await mount("first").check(), "/save");
+  assert.equal(records.size, 0);
+});
+async function fleetFixture() {
+  const { FleetStore } = await load("features/fleet/fleet-store.ts");
+  const { identity } = await import("../../../packages/fleet/test/fixtures.ts");
+  const a = identity().ping(),
+    b = identity().ping();
+  const previews = new Map(
+    [a, b].map((p, i) => [
+      p.nodeId,
+      {
+        id: p.nodeId,
+        nodeId: p.nodeId,
+        fingerprint: p.fingerprint,
+        endpoints: i ? ["https://new"] : ["https://primary", "https://secondary"],
+      },
+    ]),
+  );
+  const tried = [];
+  const host = {
+    parsePairUri: async (id) => previews.get(id),
+    ping: async (ep) => [ep === "https://new" ? b : a, "VerifiedMatch"],
+    exchange: async () => {},
+    revoke: async () => {},
+    shareDrain: async () => [{ id: b.nodeId, targetHint: b.nodeId }],
+    previewCapture: async (id) => previews.get(id),
+    connect: async (origin, signal, _, options) => ({ origin, signal, nodeId: options.nodeId }),
+  };
+  const store = new FleetStore({ host, kind: "browser" }, undefined, (...args) => {
+    tried.push(args[0]);
+    return host.connect(...args);
+  });
+  await store.parsePairUri(a.nodeId);
+  await store.confirmPair(a.nodeId, "https://primary");
+  tried.length = 0;
+  return { store, host, a, b, previews, tried };
+}
+test("candidate failover includes the read-only handshake and stops on identity failure", async () => {
+  for (const error of ["HTTP_503", "NETWORK_ERROR", "FINGERPRINT_MISMATCH", "INVALID_PING"]) {
+    const { store, host, tried, a } = await fleetFixture();
+    const connect = host.connect;
+    host.connect = (...args) => {
+      if (args[0] === "https://primary") throw Error(error);
+      return connect(...args);
+    };
+    const connected = await store.probeNode(a.nodeId);
+    const retry = ["HTTP_503", "NETWORK_ERROR"].includes(error);
+    assert.equal(connected, retry);
+    assert.deepEqual(tried, retry ? ["https://primary", "https://secondary"] : ["https://primary"]);
+    const row = store.snapshot().nodes[0];
+    assert.equal(row.status, retry ? "connected" : "tofu-mismatch");
+    assert.equal(row.activeEndpoint, retry ? "https://secondary" : null);
+    store.dispose();
+  }
+});
+test("a roster candidate cannot claim the previous approved bearer route", async () => {
+  const { store, host, a, tried } = await fleetFixture();
+  const ping = host.ping;
+  host.ping = async (ep, expectedNodeId) => {
+    if (ep === "https://primary") throw Error("NETWORK_ERROR");
+    if (expectedNodeId === a.nodeId) throw Error("ENDPOINT_NOT_APPROVED");
+    return ping(ep);
+  };
+  assert.equal(await store.probeNode(a.nodeId), false);
+  assert.deepEqual(tried, []);
+  store.dispose();
+});
+test("an aborted handshake never advances to another endpoint", async () => {
+  const { store, host, tried, a } = await fleetFixture();
+  const entered = Promise.withResolvers(),
+    done = Promise.withResolvers();
+  host.connect = () => {
+    entered.resolve();
+    return done.promise;
+  };
+  const probe = store.probeNode(a.nodeId);
+  await entered.promise;
+  await store.removeNode(a.nodeId);
+  done.reject(Error("HTTP_503"));
+  assert.equal(await probe, false);
+  assert.deepEqual(tried, ["https://primary"]);
+  store.dispose();
+});
+test("explicit selection or removal during exchange wins over automatic selection", async () => {
+  for (const action of ["selectNode", "removeNode"]) {
+    const { store, host, a, b } = await fleetFixture();
+    const exchange = Promise.withResolvers();
+    host.exchange = () => exchange.promise;
+    await store.parsePairUri(b.nodeId);
+    const confirmation = store.confirmPair(b.nodeId, "https://new");
+    await store[action](a.nodeId);
+    exchange.resolve();
+    await confirmation;
+    assert.equal(store.snapshot().activeNodeId, action === "selectNode" ? a.nodeId : null);
+    assert.equal(store.snapshot().nodes.find((row) => row.nodeId === b.nodeId).status, "connected");
+    store.dispose();
+  }
+});
+test("a background capture never replaces a manual preview resolved during the drain", async () => {
+  const { store, host, a, b, previews } = await fleetFixture();
+  const manual = Promise.withResolvers(),
+    entered = Promise.withResolvers(),
+    os = Promise.withResolvers();
+  host.parsePairUri = () => manual.promise;
+  host.previewCapture = () => {
+    entered.resolve();
+    return os.promise;
+  };
+  const parsing = store.parsePairUri(a.nodeId);
+  const draining = store.drain();
+  await entered.promise;
+  manual.resolve(previews.get(a.nodeId));
+  await parsing;
+  os.resolve(previews.get(b.nodeId));
+  await draining;
+  assert.equal(store.snapshot().pendingPair.id, a.nodeId);
+  store.dispose();
 });
 const observation = await load("integrations/pakka/observation.ts");
 const encode = (s) => new TextEncoder().encode(s);

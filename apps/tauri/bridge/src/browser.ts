@@ -1,8 +1,21 @@
 import { checkedIdentity, type IdentityBinding } from "./identity.ts";
 import type { GuiNativeHost, Ping, PinStatus } from "./index.ts";
 
+// Capture the transport before loading any shared-realm extension code.
+const NativeURL = URL,
+  NativeHeaders = Headers,
+  NativeRequest = Request;
+const setHeader = Function.prototype.call.bind(NativeHeaders.prototype.set) as (
+  headers: Headers,
+  name: string,
+  value: string,
+) => void;
+const requestHeaders = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(NativeRequest.prototype, "headers")!.get!,
+) as (request: Request) => Headers;
+const defaultFetch = globalThis.fetch.bind(globalThis);
 const JSON_CAP = 8 << 20,
-  ASSET_CAP = 32 << 20;
+  ASSET_CAP = 64 << 20;
 const invalid = () => Error("INVALID_INPUT");
 const mismatch = () => Error("FINGERPRINT_MISMATCH");
 const encoder = new TextEncoder();
@@ -15,7 +28,7 @@ function httpFailure(res: Response) {
 }
 function origin(input: string) {
   if (input.length > 2048 || control(input) || /[\s\\]/u.test(input)) throw invalid();
-  const url = new URL(input);
+  const url = new NativeURL(input);
   if (
     !["https:", "http:"].includes(url.protocol) ||
     url.username ||
@@ -40,7 +53,7 @@ function decodedSegment(raw: string) {
 function pathAt(endpoint: string, path: string) {
   let url: URL;
   try {
-    url = new URL(path, endpoint);
+    url = new NativeURL(path, endpoint);
   } catch {
     throw invalid();
   }
@@ -69,7 +82,7 @@ function pathAt(endpoint: string, path: string) {
 function pairUri(raw: string) {
   if (raw.length > 8192 || !raw.startsWith("pakka://pair?") || control(raw) || raw.includes("#"))
     throw invalid();
-  const fields = new URL(raw).searchParams;
+  const fields = new NativeURL(raw).searchParams;
   for (const key of fields.keys()) {
     if (
       key !== "ep" &&
@@ -137,7 +150,7 @@ function protocol(value: unknown): value is Ping["protocol"] {
 function summary(value: unknown): value is Ping["summary"] {
   return object(value) && typeof value.personalMode === "boolean" && uint(value.extensionCount);
 }
-async function verified(value: unknown): Promise<Ping> {
+async function verified(value: unknown, nowMs: number): Promise<Ping> {
   if (
     !object(value) ||
     value.kind !== "pakka.node.ping" ||
@@ -152,6 +165,7 @@ async function verified(value: unknown): Promise<Ping> {
     typeof value.timestamp !== "number" ||
     !Number.isSafeInteger(value.timestamp) ||
     value.timestamp < 0 ||
+    Math.abs(value.timestamp - nowMs) > 300_000 ||
     typeof value.serverId !== "string" ||
     typeof value.displayName !== "string" ||
     !protocol(value.protocol) ||
@@ -229,7 +243,7 @@ export interface BrowserOptions {
   confirmEndpoint?: (nodeId: string, endpoint: string) => boolean;
 }
 export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNativeHost {
-  const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis),
+  const fetcher = options.fetch ?? defaultFetch,
     now = options.now ?? Date.now;
   const confirm = typeof window === "undefined" ? undefined : window.confirm?.bind(window);
   const confirmEndpoint =
@@ -250,15 +264,18 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     sessions.get(id)?.cancel.abort();
     sessions.delete(id);
   }
-  async function send(url: string | URL, init: RequestInit) {
+  async function send(url: string | URL, init: RequestInit, token?: string) {
     try {
-      return await fetcher(url, {
+      const request = new NativeRequest(url, {
         ...init,
         credentials: "omit",
         redirect: "error",
         cache: "no-store",
         referrerPolicy: "no-referrer",
       });
+      if (token !== undefined)
+        setHeader(requestHeaders(request), "authorization", `Bearer ${token}`);
+      return await fetcher(request);
     } catch {
       throw Error("TRANSPORT_OUTCOME_UNKNOWN");
     }
@@ -267,7 +284,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     const res = await send(`${ep}/pakka-webui/ping`, { signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw httpFailure(res);
     try {
-      return await verified(parse((await bounded(res, 16 << 10)).bytes));
+      return await verified(parse((await bounded(res, 16 << 10)).bytes), now());
     } catch (e) {
       const id = origins.get(ep) ?? [...approved].find(([, eps]) => eps.has(ep))?.[0];
       if (id) revoke(id);
@@ -307,19 +324,26 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     const signals = [session.cancel.signal];
     if (init.signal) signals.push(init.signal);
     if (!stream) signals.push(AbortSignal.timeout(30000));
-    const headers = new Headers(init.headers);
-    headers.set("X-Pakka-Node", id);
-    if (binding?.personId) headers.set("X-Pakka-Person", binding.personId);
-    if (binding?.serverId) headers.set("X-Pakka-Server", binding.serverId);
-    headers.set("authorization", `Bearer ${session.token}`);
-    return send(url, { ...init, headers, signal: AbortSignal.any(signals) });
+    const headers = new NativeHeaders(init.headers);
+    setHeader(headers, "X-Pakka-Node", id);
+    if (binding?.personId) setHeader(headers, "X-Pakka-Person", binding.personId);
+    if (binding?.serverId) setHeader(headers, "X-Pakka-Server", binding.serverId);
+    return send(url, { ...init, headers, signal: AbortSignal.any(signals) }, session.token);
   }
   return {
-    async ping(endpoint) {
+    async ping(endpoint, nodeId) {
       const ep = origin(endpoint),
         p = await readPing(ep);
       const status = observe(ep, p);
+      if (nodeId !== undefined && p.nodeId !== nodeId) {
+        revoke(nodeId);
+        throw mismatch();
+      }
       const session = sessions.get(p.nodeId);
+      if (nodeId !== undefined) {
+        if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+        if (!approved.get(nodeId)?.has(ep)) throw Error("ENDPOINT_NOT_APPROVED");
+      }
       if (session && session.expiresAt > now() && approved.get(p.nodeId)?.has(ep))
         session.endpoint = ep;
       return [p, status];
@@ -371,14 +395,6 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         stillCurrent();
         if (p.nodeId !== item.preview.nodeId || p.fingerprint !== item.preview.fingerprint)
           throw mismatch();
-        if (
-          item.preview.endpoints.some(
-            (candidate) =>
-              (origins.has(candidate) && origins.get(candidate) !== node) ||
-              [...approved].some(([id, eps]) => id !== node && eps.has(candidate)),
-          )
-        )
-          throw mismatch();
         observe(ep, p);
         const res = await send(`${ep}/pakka-webui/token-exchange`, {
           method: "POST",
@@ -406,7 +422,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
           throw invalid();
         stillCurrent();
         revoke(p.nodeId);
-        approved.set(node, new Set(item.preview.endpoints));
+        approved.set(node, new Set([ep]));
         sessions.set(p.nodeId, {
           endpoint: ep,
           token: v.sessionToken,

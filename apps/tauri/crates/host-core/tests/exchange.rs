@@ -18,7 +18,14 @@ use tokio::{
 
 #[tokio::test]
 async fn exchange_checks_signature_before_spending_code_and_validates_issued_identity() {
-    for variant in ["valid", "tampered", "wrong-node", "unauthorized"] {
+    for variant in [
+        "stale",
+        "future",
+        "valid",
+        "tampered",
+        "wrong-node",
+        "unauthorized",
+    ] {
         let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", server.local_addr().unwrap());
         let key = SigningKey::from_bytes(&[7; 32]);
@@ -32,8 +39,14 @@ async fn exchange_checks_signature_before_spending_code_and_validates_issued_ide
             "pakka://pair?v=1&node={node}&fp={fp}&token={code}&ep={endpoint}"
         ))
         .unwrap();
-        let signature = key.sign(format!("pakka-ping-v1\n{node}\nboot\n1").as_bytes());
-        let ping = json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"serverId":"boot","bootId":"boot","displayName":"node","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0},"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":fp,"signature":URL_SAFE_NO_PAD.encode(signature.to_bytes()),"timestamp":if variant=="tampered"{2}else{1}});
+        let now = pakka_gui_host_core::error::now_ms();
+        let timestamp = match variant {
+            "stale" => 1,
+            "future" => now + 600_000,
+            _ => now,
+        };
+        let signature = key.sign(format!("pakka-ping-v1\n{node}\nboot\n{timestamp}").as_bytes());
+        let ping = json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"serverId":"boot","bootId":"boot","displayName":"node","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0},"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":fp,"signature":URL_SAFE_NO_PAD.encode(signature.to_bytes()),"timestamp":if variant=="tampered"{timestamp+1}else{timestamp}});
         let issued = json!({"kind":"pakka.token.issued","nodeId":if variant=="wrong-node"{"other"}else{&node},"bootId":"boot","fingerprint":fp,"sessionToken":token,"expiresAt":u64::MAX});
         let task = tokio::spawn(async move {
             for (path, body) in [
@@ -70,7 +83,7 @@ async fn exchange_checks_signature_before_spending_code_and_validates_issued_ide
                 };
                 let wire=format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}");
                 socket.write_all(wire.as_bytes()).await.unwrap();
-                if variant == "tampered" {
+                if matches!(variant, "tampered" | "stale" | "future") {
                     break;
                 }
             }

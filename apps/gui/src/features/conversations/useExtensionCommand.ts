@@ -22,6 +22,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 
 type OriginalCommand = {
+  composer?: string;
   requestId: string;
   title: string;
   text: string;
@@ -54,7 +55,10 @@ export function useExtensionCommand(
     if (
       !value ||
       typeof value !== "object" ||
-      Object.keys(value).sort().join(",") !== "call,requestId,text,title" ||
+      !["call,requestId,text,title", "call,composer,requestId,text,title"].includes(
+        Object.keys(value).sort().join(","),
+      ) ||
+      ("composer" in value && typeof value.composer !== "string") ||
       !("requestId" in value) ||
       typeof value.requestId !== "string" ||
       !("text" in value) ||
@@ -80,6 +84,7 @@ export function useExtensionCommand(
     )
       throw new Error("命令原请求的资源身份不符。");
     return {
+      ...("composer" in value ? { composer: value.composer as string } : {}),
       requestId: value.requestId,
       title: value.title,
       text: value.text,
@@ -87,16 +92,16 @@ export function useExtensionCommand(
     };
   }
   function restore() {
-    for (const key of [conversationKey, appKey]) {
-      const saved = readPending(key, (value) => {
-        const original = decode(value);
-        if (keyFor(original) !== key)
-          throw new Error("命令原请求的作用域不符。");
-        return original;
-      });
-      if (saved) return saved;
-    }
-    return null;
+    return readPending(conversationKey, (value) => {
+      const original = decode(value);
+      if (original.composer !== undefined && original.composer !== conversationKey)
+        throw new Error("命令原请求的作用域不符。");
+      return original;
+    });
+  }
+  function acknowledge(original: OriginalCommand) {
+    if (!original.call.target) clearPending(appKey, original.requestId, decode);
+    clearPending(conversationKey, original.requestId, decode);
   }
   const [pending, setPending] = useState(restore);
   const [result, setResult] = useState<{
@@ -116,7 +121,7 @@ export function useExtensionCommand(
     )
       throw new Error("命令原请求身份未得到确认。");
     if (operation.state === "unknown") return false;
-    clearPending(keyFor(original), original.requestId, decode);
+    acknowledge(original);
     const remaining = restore();
     if (alive()) {
       setPending(remaining);
@@ -139,6 +144,7 @@ export function useExtensionCommand(
     try {
       const requestId = crypto.randomUUID();
       const proposed = decode({
+        ...(!call.target && { composer: conversationKey }),
         requestId,
         text,
         title,
@@ -151,10 +157,21 @@ export function useExtensionCommand(
       }
       if (effect !== "read") {
         const reserved = claimPending(keyFor(proposed), proposed, decode);
-        setPending(reserved);
-        if (reserved === "unreadable" || reserved.requestId !== requestId)
+        // A conflicting app write can be reconciled from its originating composer.
+        if (
+          reserved !== "unreadable" &&
+          reserved.composer !== undefined &&
+          reserved.composer !== conversationKey
+        )
+          throw new Error("请在发起命令的 Conversation 中核对已有命令原请求。");
+        const local =
+          !proposed.call.target && reserved !== "unreadable"
+            ? claimPending(conversationKey, reserved, decode)
+            : reserved;
+        setPending(local);
+        if (local === "unreadable" || local.requestId !== requestId)
           throw new Error("请先核对已有命令原请求。");
-        original = reserved;
+        original = local;
       }
       setResult(null);
       const operation = await connection.extensions.call(proposed.call, {
@@ -174,7 +191,7 @@ export function useExtensionCommand(
         reason.outcome === "denied"
       ) {
         try {
-          clearPending(keyFor(original), original.requestId, decode);
+          acknowledge(original);
           const remaining = restore();
           if (alive()) setPending(remaining);
         } catch {

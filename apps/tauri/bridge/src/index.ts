@@ -47,7 +47,8 @@ export interface HostReply {
 }
 export interface GuiNativeHost {
   approveEndpoint(nodeId: string, endpoint: string): Promise<void>;
-  ping(endpoint: string): Promise<[Ping, PinStatus]>;
+  /** With a nodeId, success also confirms the endpoint is its active, approved relay route. */
+  ping(endpoint: string, nodeId?: string): Promise<[Ping, PinStatus]>;
   parsePairUri(uri: string): Promise<PairPreview>;
   previewCapture(id: string): Promise<PairPreview>;
   exchange(id: string, endpoint: string): Promise<void>;
@@ -84,7 +85,7 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
   };
   return {
     approveEndpoint: (nodeId, endpoint) => call("gui_approve_endpoint", { nodeId, endpoint }),
-    ping: (endpoint) => call("gui_ping_node", { endpoint }),
+    ping: (endpoint, nodeId) => call("gui_ping_node", { endpoint, nodeId }),
     parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),
     previewCapture: (id) => call("gui_pair_uri_parse", { id }),
     exchange: (id, endpoint) => call("gui_exchange_and_vault_token", { id, endpoint }),

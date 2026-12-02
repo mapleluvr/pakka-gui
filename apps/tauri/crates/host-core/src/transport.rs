@@ -9,7 +9,7 @@ use reqwest::{redirect::Policy, Client, Method, Response, Url};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 pub const JSON_CAP: usize = 8 << 20;
-pub const ASSET_CAP: usize = 32 << 20;
+pub const ASSET_CAP: usize = 64 << 20;
 const DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct NativeTransport(Client);
@@ -96,7 +96,7 @@ impl NativeTransport {
             .map_err(net)?;
         let r = bounded(success(response)?, 16 << 10).await?;
         let ping = serde_json::from_slice(&r.bytes).map_err(|_| HostError::InvalidPing)?;
-        verify_ping_signature(&ping, None)?;
+        verify_ping_signature(&ping, None, now_ms())?;
         Ok(ping)
     }
     /// Performs the identity check at the selected URI origin before consuming its
@@ -112,7 +112,7 @@ impl NativeTransport {
             return Err(HostError::InvalidInput);
         }
         let ping = self.ping(&endpoint).await?;
-        verify_ping_signature(&ping, Some(&pair.fingerprint))?;
+        verify_ping_signature(&ping, Some(&pair.fingerprint), now_ms())?;
         if ping.node_id != pair.node_id {
             return Err(HostError::FingerprintMismatch);
         }

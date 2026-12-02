@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import * as f from "@pakka/gui-fleet";
 import { asset, entry } from "./fixtures.ts";
 
-const main = `/* url(missing) */ @import "./base.css" layer(theme); b:before{content:"url(fake)"} b{background:url(https://example.test/bg)}`;
-const base = `@import url('nested/colors.css') screen; .icon{mask:url(../icon.svg#shape)} b{background:url(data:image/png;base64,AAAA)}`;
-const files = new Map([
-  ["entry.js", "export default 1"],
-  ["style/main.css", main],
-  ["style/base.css", base],
-  ["style/nested/colors.css", "b{color:teal}"],
-  ["icon.svg", "<svg/>"],
-]);
-function graph(corrupt?: string) {
+const main = `/* url(missing) */ @import "./base.css" layer(theme); b:before{content:"url(fake)"} b{mask:url(#local)}`;
+const base = `@import url('nested/colors.css') screen; .icon{mask:url(../icon.svg#shape)}`;
+function graph(corrupt?: string, css = main) {
+  const files = new Map([
+    ["entry.js", "export default 1"],
+    ["style/main.css", css],
+    ["style/base.css", base],
+    ["style/nested/colors.css", "b{color:teal}"],
+    ["icon.svg", "<svg/>"],
+  ]);
   const blobs = new Map<string, string>();
   const assets = [...files].map(([path, value]) => ({
     ...asset(path, value),
@@ -59,12 +59,27 @@ test("CSS import and url tokens resolve recursively under their own manifest dir
   assert.match(outer, /layer\(theme\)/);
   assert.match(outer, /\/\* url\(missing\) \*\//);
   assert.match(outer, /content:"url\(fake\)"/);
-  assert.ok(outer.includes("url(https://example.test/bg)"));
-  assert.ok(inner.includes("url(data:image/png;base64,AAAA)"));
+  assert.ok(outer.includes("url(#local)"));
   assert.match(inner, /blob:test\/\d+#shape/);
   sheet.dispose();
   assert.equal(blobs.size, 0);
 });
+for (const ref of [
+  "http://host/x",
+  "https://host/x",
+  "//host/x",
+  "data:text/css,test",
+  "blob:test/1",
+  "/root.css",
+]) {
+  test(`CSS rejects unpinned reference ${ref}`, async () => {
+    for (const css of [`@import "${ref}";`, `b{mask:url(${ref})}`, `b{mask:url("${ref}")}`]) {
+      const { blobs, mounted } = graph(undefined, css);
+      await assert.rejects(mounted, { code: "external-asset-reference" });
+      assert.equal(blobs.size, 0);
+    }
+  });
+}
 for (const path of ["style/nested/colors.css", "icon.svg"])
   test(`digest mismatch in nested CSS dependency ${path} aborts materialization`, async () => {
     const { blobs, mounted } = graph(path);

@@ -74,17 +74,27 @@ fn asset_request(window: &Window, node: &str) -> InvokeRequest {
     }
 }
 
-const NODE: &str = "node_n9lt18BQxAJWTJBdRBT1EA";
-// Public signed ping fixture. The key used to sign it is not needed by the test.
 fn signed_ping() -> serde_json::Value {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+        Engine,
+    };
+    use ed25519_dalek::{pkcs8::EncodePublicKey, Signer, SigningKey};
+    use sha2::{Digest, Sha256};
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let der = key.verifying_key().to_public_key_der().unwrap();
+    let digest = Sha256::digest(der.as_bytes());
+    let node = format!("node_{}", URL_SAFE_NO_PAD.encode(&digest[..16]));
+    let timestamp = pakka_gui_host_core::error::now_ms();
+    let signature = key.sign(format!("pakka-ping-v1\n{node}\nboot\n{timestamp}").as_bytes());
     serde_json::json!({
-        "kind":"pakka.node.ping","schema":1,"nodeId":NODE,"serverId":"boot","bootId":"boot",
-        "timestamp":1,"displayName":"test","protocol":{"pocketVersion":1,"pocketMin":1,
+        "kind":"pakka.node.ping","schema":1,"nodeId":node,"serverId":"boot","bootId":"boot",
+        "timestamp":timestamp,"displayName":"test","protocol":{"pocketVersion":1,"pocketMin":1,
         "pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},
         "summary":{"personalMode":true,"extensionCount":0},
-        "publicKey":"MCowBQYDK2VwAyEAffGIMIn6NxSIgNZa/GQCihABGSuBtK0+ihiBxoEBdCE=",
-        "fingerprint":"ed25519-sha256:9fd96dd7c050c402564c905d4414f510a291d124c5e4eb8dbc75af4dea44e0c8",
-        "signature":"mcWOvQssNicSQO6q8OEREqpduLdDnDuuOXBhYsZoMjXWhBbzQH_QPYO5We7pOl-B5cDil3Equfz00f9QxMlnDw"
+        "publicKey":STANDARD.encode(der.as_bytes()),
+        "fingerprint":format!("ed25519-sha256:{digest:x}"),
+        "signature":URL_SAFE_NO_PAD.encode(signature.to_bytes())
     })
 }
 
@@ -119,12 +129,15 @@ async fn failover_uses_only_authorized_signed_origins() {
         (ep, job)
     };
     let p = signed_ping();
+    let node = p["nodeId"].as_str().unwrap();
     let fp = p["fingerprint"].as_str().unwrap();
-    let issued = serde_json::json!({"kind":"pakka.token.issued","nodeId":NODE,"fingerprint":fp,"sessionToken":"b".repeat(43),"expiresAt":u64::MAX});
+    let issued = serde_json::json!({"kind":"pakka.token.issued","nodeId":node,"fingerprint":fp,"sessionToken":"b".repeat(43),"expiresAt":u64::MAX});
     let (a, ja) = serve(vec![(p.clone(), false), (issued, false)]);
     let mut invalid = p.clone();
     invalid["fingerprint"] = "wrong".into();
     let (b, jb) = serve(vec![
+        (p.clone(), false),
+        (p.clone(), false),
         (p.clone(), false),
         (p.clone(), false),
         ("ok".into(), true),
@@ -134,24 +147,34 @@ async fn failover_uses_only_authorized_signed_origins() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Sessions::open(dir.path().into()).unwrap();
     let pair = Pairing::parse(&format!(
-        "pakka://pair?v=1&node={NODE}&fp={fp}&token={}&ep={a}&ep={b}",
+        "pakka://pair?v=1&node={node}&fp={fp}&token={}&ep={a}&ep={b}",
         "t".repeat(32)
     ))
     .unwrap();
     s.exchange(pair, &a).await.unwrap();
-    s.ping(&proxy).await.unwrap();
-    assert_eq!(s.bindings[NODE].0, a);
-    s.ping(&b).await.unwrap();
-    assert_eq!(s.bindings[NODE].0, b);
-    s.relay(NODE, None)
+    let pin = s.pins.get(node).unwrap();
+    assert_eq!(pin.endpoints, [a.clone(), b.clone()]);
+    assert_eq!(pin.approved_endpoints, [a.clone()]);
+    assert!(s.pins.at_endpoint(&b).is_none());
+    s.ping(&proxy, None).await.unwrap();
+    assert_eq!(s.bindings[node].0, a);
+    assert!(matches!(
+        s.ping(&b, Some(node)).await,
+        Err(pakka_gui_host_core::error::HostError::EndpointNotApproved)
+    ));
+    assert_eq!(s.bindings[node].0, a);
+    s.approve_endpoint(node, &b).await.unwrap();
+    s.ping(&b, Some(node)).await.unwrap();
+    assert_eq!(s.bindings[node].0, b);
+    s.relay(node, None)
         .await
         .unwrap()
         .0
         .asset("/asset")
         .await
         .unwrap();
-    assert!(s.ping(&b).await.is_err());
-    assert!(!s.bindings.contains_key(NODE));
+    assert!(s.ping(&b, Some(node)).await.is_err());
+    assert!(!s.bindings.contains_key(node));
     for j in [ja, jb, jp] {
         j.join().unwrap();
     }
@@ -160,6 +183,8 @@ async fn failover_uses_only_authorized_signed_origins() {
 #[test]
 fn asset_command_forwards_bound_identity_after_signed_ping() {
     let ping = signed_ping();
+    let node = ping["nodeId"].as_str().unwrap().to_owned();
+    let expected_node = node.clone();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -178,7 +203,7 @@ fn asset_command_forwards_bound_identity_after_signed_ping() {
                 for header in [
                     "x-pakka-person: reader",
                     "x-pakka-server: boot",
-                    &format!("x-pakka-node: {NODE}"),
+                    &format!("x-pakka-node: {expected_node}"),
                 ] {
                     assert!(lines.iter().any(|line| line == header));
                 }
@@ -195,15 +220,15 @@ fn asset_command_forwards_bound_identity_after_signed_ping() {
     let mut sessions = Sessions::open(dir.path().into()).unwrap();
     sessions
         .bindings
-        .insert(NODE.into(), (endpoint, tokio::sync::watch::channel(()).0));
+        .insert(node.clone(), (endpoint, tokio::sync::watch::channel(()).0));
     sessions
         .vault
-        .store_token(NODE, Secret::new("X".repeat(43)), u64::MAX)
+        .store_token(&node, Secret::new("X".repeat(43)), u64::MAX)
         .unwrap();
     let window = asset_window(sessions);
     assert_ipc_response(
         &window,
-        asset_request(&window, NODE),
+        asset_request(&window, &node),
         Ok(serde_json::json!({"status":200,"bytes":[111,107]})),
     );
     server.join().unwrap();

@@ -30,11 +30,12 @@ fn safe(error: HostError) -> String {
 async fn gui_ping_node(
     host: State<'_, Host>,
     endpoint: String,
+    node_id: Option<String>,
 ) -> Ipc<(GuiNodePingResponse, PinStatus)> {
     host.sessions
         .lock()
         .await
-        .ping(&endpoint)
+        .ping(&endpoint, node_id.as_deref())
         .await
         .map_err(safe)
 }

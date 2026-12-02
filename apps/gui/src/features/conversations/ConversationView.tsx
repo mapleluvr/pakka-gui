@@ -21,6 +21,8 @@ import { usePeopleSettings } from "../identity/usePeopleSettings.js";
 import { Collaboration } from "./Collaboration.js";
 import { ReadingWidth, useReadingWidth } from "./ReadingWidth.js";
 import { MoreIcon } from "./ReadingIcons.js";
+import { useFleet } from "../fleet/FleetContext.js";
+import { nodeHealthTone, useFleetUi } from "../fleet/FleetUiContext.js";
 import "./conversation.css";
 import "./floating-composer.css";
 
@@ -144,6 +146,17 @@ export function ConversationView({
   }
   const running = history?.status === "loaded" && history.snapshot.live.busy;
   const status = history?.status ?? resolution?.status;
+  const fleet = useFleet();
+  const fleetUi = useFleetUi();
+  const activeNode =
+    (bindings.nodeId
+      ? fleet.nodes.find((item) => item.nodeId === bindings.nodeId)
+      : null) ?? null;
+  const degradedMods =
+    activeNode?.modpack?.negotiation.extensions.filter(
+      (item: { verdict: string }) => item.verdict === "degraded-ui-unsupported",
+    ) ?? [];
+  const primaryDegradedMod = degradedMods[0];
   let stateText = "正在核对原资源…";
   if (status === "loaded") stateText = observationLabels[observation];
   else if (status) stateText = resolutionLabels[status];
@@ -151,7 +164,30 @@ export function ConversationView({
     <ConversationPanelHost style={readingWidth.style}>
       <header className="conversation-heading">
         <div className="conversation-title">
-          <h1>{title}</h1>
+          <div className="conversation-title-row">
+            <h1>{title}</h1>
+            {(activeNode || bindings.nodeName) && (
+              <button
+                type="button"
+                className="conversation-node-pill"
+                title="切换连接的 Pakka 主机"
+                onClick={() => fleetUi.openOverlay("roster")}
+              >
+                <span
+                  className="fleet-dot"
+                  data-tone={activeNode ? nodeHealthTone(activeNode) : "healthy"}
+                />
+                <span>
+                  {activeNode
+                    ? activeNode.alias || activeNode.displayName
+                    : bindings.nodeName}
+                  {activeNode?.rttMs != null
+                    ? ` · ${Math.max(1, Math.round(activeNode.rttMs))}ms`
+                    : ""}
+                </span>
+              </button>
+            )}
+          </div>
           {stateText && (
             <div className="conversation-state" role="status">
               {stateText && <span>{stateText}</span>}
@@ -236,6 +272,21 @@ export function ConversationView({
         aria-label="Conversation 阅读区"
       >
         <div className="conversation-reading-column">
+          {primaryDegradedMod && (
+            <div className="conversation-modpack-banner" role="status">
+              <span>
+                <strong>模组部分降级：</strong>
+                {primaryDegradedMod.id} 的前端界面与当前客户端不兼容，已安全隔离；核心对话与服务端工具正常可用。
+              </span>
+              <button
+                type="button"
+                className="fleet-btn"
+                onClick={() => fleetUi.openOverlay("modpack")}
+              >
+                查看对齐详情
+              </button>
+            </div>
+          )}
           {resolution?.status === "loaded" && (
             <div className="conversation-tools">
               {!personal && (

@@ -9,7 +9,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 import {
   findOriginal,
-  originalDownloadUrl,
+  downloadOriginal,
   readContent,
   readTextOriginal,
   type ContentSource,
@@ -168,14 +168,8 @@ export function OriginalContent({
           isDisabled={busy || reference.byteLength > copyLimit}
           onClick={copyOriginal}
         />
-        <a
-          className="text-action"
-          href={originalDownloadUrl(source)}
-          download
-          rel="noreferrer"
-        >
-          下载完整原文
-        </a>
+        <Button label="下载完整原文" variant="ghost" isDisabled={busy}
+          onClick={() => void run(signal => downloadOriginal(source, "original.txt", signal))} />
         {busy && <Button label="停止读取" variant="ghost" onClick={cancel} />}
       </div>
       {reference.byteLength > copyLimit && (

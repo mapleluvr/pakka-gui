@@ -5,10 +5,14 @@
   "type": "module",
   "description": "Pakka GUI Desktop Fleet Workbench & Mobile Companion application built with React 19, Meta StyleX, and Astryx",
   "scripts": {
-    "check": "tsc -p tsconfig.json --noEmit"
+    "test": "node --test scripts/test-fleet-integration.mjs scripts/test-m23-security.mjs scripts/test-standalone.mjs",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "dependencies": {
     "@pakka/gui-sdk": "0.1.0",
-    "@pakka/gui-fleet": "0.1.0"
+    "@pakka/gui-fleet": "0.1.0",
+    "@pakka/gui-tauri-bridge": "0.1.0",
+    "@pakka/client": "0.1.0",
+    "@pakka/protocol": "0.1.0"
   }
 }

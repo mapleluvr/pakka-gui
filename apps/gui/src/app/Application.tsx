@@ -15,6 +15,7 @@ import {
   type LoginCredential,
 } from "../features/identity/IdentityControls.js";
 import type { usePakkaConnection } from "../features/identity/usePakkaConnection.js";
+import { HOME_HREF } from "../host/links.js";
 import { useViewNavigation } from "./useViewNavigation.js";
 import {
   appearanceMode,
@@ -25,6 +26,16 @@ import { NoticeViewport } from "./NoticeViewport.js";
 import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { BrandMark } from "../ui/BrandMark.js";
 import { HomeView } from "./HomeView.js";
+import { useFleet } from "../features/fleet/FleetContext.js";
+import {
+  FleetUiProvider,
+  nodeHealthTone,
+  useFleetUi,
+} from "../features/fleet/FleetUiContext.js";
+import {
+  FleetExperienceOverlays,
+  MobileCompanionBar,
+} from "../features/fleet/FleetExperience.js";
 import "./workspace.css";
 
 const narrow = matchMedia("(max-width:760px)");
@@ -111,6 +122,58 @@ export function Application({
   });
   return (
     <Theme theme={neutralTheme} mode={themeMode}>
+      <FleetUiProvider>
+        <ApplicationShell
+          registry={registry}
+          state={state}
+          navigation={navigation}
+          mobile={mobile}
+          navOpen={navOpen}
+          setNavOpen={setNavOpen}
+          linkClick={linkClick}
+          select={select}
+          identity={identity}
+          identityControls={identityControls}
+          refreshExtensions={refreshExtensions}
+        />
+      </FleetUiProvider>
+    </Theme>
+  );
+}
+
+function ApplicationShell({
+  registry,
+  state,
+  navigation,
+  mobile,
+  navOpen,
+  setNavOpen,
+  linkClick,
+  select,
+  identity,
+  identityControls,
+  refreshExtensions,
+}: {
+  registry: UiRegistry;
+  state: ReturnType<UiRegistry["getSnapshot"]>;
+  navigation: ReturnType<typeof useViewNavigation>;
+  mobile: boolean;
+  navOpen: boolean;
+  setNavOpen(open: boolean): void;
+  linkClick(event: MouseEvent<HTMLAnchorElement>): void;
+  select(id: string): void;
+  identity: ReturnType<typeof usePakkaConnection>;
+  identityControls: ReturnType<typeof useIdentityControls>;
+  refreshExtensions(): Promise<void>;
+}) {
+  const fleet = useFleet();
+  const fleetUi = useFleetUi();
+  const activeNode =
+    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
+    fleet.nodes[0] ??
+    null;
+  return (
+    <>
       <a className="skip-link" href="#main">
         跳到内容
       </a>
@@ -125,13 +188,33 @@ export function Application({
           />
           <a
             className="brand"
-            href="#/"
+            href={HOME_HREF}
             onClick={linkClick}
             aria-label="Pakka 首页"
           >
             <BrandMark />
             <span>Pakka</span>
           </a>
+          <button
+            type="button"
+            className="conversation-node-pill"
+            style={{ marginLeft: "auto" }}
+            onClick={() =>
+              fleetUi.openOverlay(activeNode ? "roster" : "pair")
+            }
+          >
+            {activeNode && (
+              <span
+                className="fleet-dot"
+                data-tone={nodeHealthTone(activeNode)}
+              />
+            )}
+            <span>
+              {activeNode
+                ? activeNode.alias || activeNode.displayName
+                : "+ 配对"}
+            </span>
+          </button>
         </header>
         <WorkspaceNavigation
           key={identity.connection?.identity ?? "offline"}
@@ -175,8 +258,10 @@ export function Application({
           notices={state.notices}
           announcement={state.announcement}
         />
+        <MobileCompanionBar activeView={navigation.active} />
       </div>
+      <FleetExperienceOverlays />
       {identityControls.dialog}
-    </Theme>
+    </>
   );
 }

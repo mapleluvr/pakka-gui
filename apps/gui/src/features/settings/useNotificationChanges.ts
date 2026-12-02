@@ -56,7 +56,7 @@ export function useNotificationChanges(
 ) {
   const prefix =
     "pakka-notifications:" +
-    JSON.stringify([connection.origin, connection.person.id]) +
+    JSON.stringify([connection.nodeId ?? connection.origin, connection.person.id]) +
     ":";
   const key = (value: string) => prefix + value;
   function slot(original: NotificationRequest) {

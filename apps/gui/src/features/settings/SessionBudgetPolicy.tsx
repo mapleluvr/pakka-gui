@@ -50,7 +50,7 @@ export function SessionBudgetPolicy({
   sessionId: string;
 }) {
   const key = JSON.stringify([
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     "session-budget",
     sessionId,

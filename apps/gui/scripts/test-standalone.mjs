@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { readFile, stat } from "node:fs/promises";
+import test from "node:test";
+
+const dist = new URL("../dist/", import.meta.url);
+test("standalone page and both SDK names resolve to shipped assets", async () => {
+  const html = await readFile(new URL("index.html", dist), "utf8");
+  const { imports } = JSON.parse(html.match(/<script type="importmap">([^<]*)<\/script>/)[1]);
+  for (const suffix of ["", "/react", "/icons"]) {
+    assert.ok(imports["@pakka/gui-sdk" + suffix]);
+    assert.equal(imports["@pakka/webui-sdk" + suffix], imports["@pakka/gui-sdk" + suffix]);
+  }
+  for (const name of ["react", "react-dom/client", "@astryxdesign/core", "@stylexjs/stylex"]) {
+    assert.ok(imports[name], name);
+  }
+  const urls = [
+    ...Object.values(imports),
+    ...Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), (m) => m[1]),
+  ];
+  for (const path of new Set(urls)) {
+    assert.match(path, /^\.\/assets\//);
+    assert.ok((await stat(new URL(path, dist))).isFile(), path);
+  }
+  assert.ok((await stat(new URL("notification-worker.js", dist))).isFile());
+});
+
+test("Tauri permits shared styles, blob modules and IPC within the restricted policy", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../../tauri/src-tauri/tauri.conf.json", import.meta.url)),
+  );
+  const hashes = JSON.parse(await readFile(new URL("runtime-style-hashes.json", import.meta.url)));
+  assert.equal(config.build.frontendDist, "../../gui/dist");
+  const csp = Object.fromEntries(
+    config.app.security.csp.split(";").map((s) => {
+      const [name, ...sources] = s.trim().split(/\s+/);
+      return [name, sources];
+    }),
+  );
+  for (const name of ["script-src", "style-src"]) {
+    for (const source of ["'self'", "blob:"]) assert.ok(csp[name].includes(source));
+  }
+  for (const { sha256 } of hashes) {
+    assert.ok(
+      csp["style-src"].includes("'sha256-" + Buffer.from(sha256, "hex").toString("base64") + "'"),
+    );
+  }
+  for (const source of ["'self'", "ipc:", "http://ipc.localhost"])
+    assert.ok(csp["connect-src"].includes(source));
+  for (const name of ["object-src", "frame-src", "base-uri"])
+    assert.deepEqual(csp[name], ["'none'"]);
+});

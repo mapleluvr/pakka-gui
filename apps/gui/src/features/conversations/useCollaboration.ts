@@ -33,7 +33,7 @@ export function collaborationRecords(
 ) {
   const base = [
     "pakka-collaboration",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,

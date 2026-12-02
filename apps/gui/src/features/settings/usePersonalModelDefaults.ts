@@ -36,7 +36,7 @@ export function usePersonalModelDefaults(
   followConfirmedChanges = true,
 ) {
   const key = JSON.stringify([
-    location.origin,
+    connection.nodeId ?? location.origin,
     connection.person.id,
     "model-defaults",
   ]);

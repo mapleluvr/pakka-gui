@@ -1,38 +1,21 @@
 import { build } from "esbuild";
-import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  decodeWebUiAssetManifest,
-  WEBUI_SERVICE_WORKER_PATH,
-} from "@pakka/protocol/webui-assets";
-
 const root = fileURLToPath(new URL("../", import.meta.url));
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /** Build the application over the independently built shared runtime. */
 export async function buildApplication() {
-  const outdir = join(root, "dist/app");
-  const runtime = join(root, "dist/runtime");
-  let manifest;
-  try {
-    manifest = decodeWebUiAssetManifest(
-      JSON.parse(await readFile(join(runtime, "asset-manifest.json"), "utf8")),
-    );
-  } catch (cause) {
-    throw new Error(
-      "Cannot load the shared runtime manifest. Run npm run build:runtime and check its output.",
-      { cause },
-    );
-  }
-  await rm(outdir, { recursive: true, force: true });
-  await mkdir(outdir, { recursive: true });
-  await cp(runtime, outdir, { recursive: true });
+  const outdir = join(root, "dist");
+  const assets = join(outdir, "assets/app");
+  const manifest = JSON.parse(
+    await readFile(join(outdir, "assets/runtime/asset-manifest.json"), "utf8"),
+  );
+  await rm(assets, { recursive: true, force: true });
   const result = await build({
     absWorkingDir: root,
     entryPoints: ["src/app/main.tsx"],
-    outdir: join(outdir, "app"),
+    outdir: assets,
     entryNames: "[name]-[hash]",
     chunkNames: "chunks/[name]-[hash]",
     assetNames: "assets/[name]-[hash]",
@@ -64,32 +47,15 @@ export async function buildApplication() {
   });
   const inputs = { ...result.metafile.inputs, ...worker.metafile.inputs };
   const unexpected = Object.keys(inputs).filter((path) =>
-    /node_modules\/(?:react(?:-dom)?|@astryxdesign|@stylexjs)\//.test(
-      path.replaceAll("\\", "/"),
-    ),
+    /node_modules\/(?:react(?:-dom)?|@astryxdesign|@stylexjs)\//.test(path.replaceAll("\\", "/")),
   );
-  if (unexpected.length)
-    throw new Error("Application bundled a second shared UI runtime");
-  const files = [];
-  let entry;
-  for (const [path, metadata] of Object.entries({
-    ...result.metafile.outputs,
-    ...worker.metafile.outputs,
-  }).sort(([a], [b]) => a.localeCompare(b))) {
-    const absolute = resolve(root, path);
-    const local = relative(outdir, absolute).replaceAll("\\", "/");
-    const bytes = await readFile(absolute);
-    const type = {
-      css: "text/css; charset=utf-8",
-      svg: "image/svg+xml",
-      js: "text/javascript; charset=utf-8",
-    }[path.split(".").at(-1)];
-    if (!type) throw new Error(`Unsupported application asset: ${path}`);
-    files.push({ path: local, sha256: digest(bytes), type });
-    if (metadata.entryPoint === "src/app/main.tsx" && path.endsWith(".js"))
-      entry = local;
-  }
-  if (!entry) throw new Error("Application entry was not emitted");
+  if (unexpected.length) throw new Error("Application bundled a second shared UI runtime");
+  const outputs = Object.entries(result.metafile.outputs);
+  const url = (path) => `./${relative(outdir, resolve(root, path)).replaceAll("\\", "/")}`;
+  const main = outputs.find(
+    ([path, meta]) => meta.entryPoint === "src/app/main.tsx" && path.endsWith(".js"),
+  );
+  if (!main || !main[1].cssBundle) throw new Error("Application entry or stylesheet missing");
   // Ship notices for the actual bundled dependency closure, including Markdown's transitive packages.
   const dependencies = [
     ...new Set(
@@ -101,18 +67,12 @@ export async function buildApplication() {
       }),
     ),
   ].sort();
-  const bundledLicenses = [];
   for (const directory of dependencies) {
     const absolute = resolve(root, directory);
     let metadata;
     try {
-      metadata = JSON.parse(
-        await readFile(join(absolute, "package.json"), "utf8"),
-      );
-      if (
-        typeof metadata?.name !== "string" ||
-        typeof metadata?.version !== "string"
-      )
+      metadata = JSON.parse(await readFile(join(absolute, "package.json"), "utf8"));
+      if (typeof metadata?.name !== "string" || typeof metadata?.version !== "string")
         throw new Error("Package name/version missing");
     } catch (cause) {
       throw new Error(`Cannot read bundled dependency metadata: ${directory}`, {
@@ -121,106 +81,43 @@ export async function buildApplication() {
     }
     if (metadata.name.startsWith("@pakka/")) continue;
     const names = (await readdir(absolute))
-      .filter((name) => /^licen[sc]e(?:[.-].*)?$/i.test(name))
+      .filter((name) => /^licen[sc]e(?:[._-].*)?$/i.test(name))
       .sort();
-    if (!names.length)
-      throw Error(`Missing bundled dependency license: ${metadata.name}`);
+    if (!names.length) throw Error(`Missing bundled dependency license: ${metadata.name}`);
     for (const name of names) {
       const bytes = await readFile(join(absolute, name));
-      const local = `app/licenses/${metadata.name.replaceAll("@", "").replaceAll("/", "-")}-${metadata.version}-${name}.txt`;
-      await mkdir(join(outdir, "app/licenses"), { recursive: true });
-      await writeFile(join(outdir, local), bytes);
-      files.push({
-        path: local,
-        sha256: digest(bytes),
-        type: "text/plain; charset=utf-8",
-      });
-      bundledLicenses.push({
-        package: metadata.name,
-        version: metadata.version,
-        path: local,
-      });
+      const filename =
+        metadata.name.replaceAll("@", "").replaceAll("/", "-") +
+        "-" +
+        metadata.version +
+        "-" +
+        name +
+        ".txt";
+      await mkdir(join(assets, "licenses"), { recursive: true });
+      await writeFile(join(assets, "licenses", filename), bytes);
     }
   }
-  files.sort((a, b) => a.path.localeCompare(b.path));
-  const prefix = `/pakka-webui/assets/app-${digest(JSON.stringify(files))}/`;
-  const appFiles = files.map((file) => ({
-    ...file,
-    url:
-      file.path === "notification-worker.js"
-        ? WEBUI_SERVICE_WORKER_PATH
-        : prefix + file.path,
-  }));
-  const styles = [
-    ...manifest.styles,
-    ...appFiles
-      .filter((file) => file.type.startsWith("text/css"))
-      .map((file) => file.url),
-  ];
-  const imports = JSON.stringify({ imports: manifest.imports }).replaceAll(
-    "<",
-    "\\u003c",
-  );
-  const icons = ["pakka-logo-", "pakka-logo-dark-"]
+  const styles = [...manifest.styles, url(main[1].cssBundle)];
+  const imports = JSON.stringify({ imports: manifest.imports }).replaceAll("<", "\\u003c");
+  const icons = ["pakka-logo.svg", "pakka-logo-dark.svg"]
     .map((name, index) => {
-      const file = appFiles.find(
-        (file) =>
-          file.path.startsWith(`app/assets/${name}`) &&
-          (index === 1 || !file.path.startsWith("app/assets/pakka-logo-dark-")),
+      const file = outputs.find(
+        ([path, meta]) => path.endsWith(".svg") && Object.hasOwn(meta.inputs, `src/assets/${name}`),
       );
       if (!file) throw new Error(`Missing brand asset: ${name}`);
       const mode = index === 0 ? "light" : "dark";
-      return `<link rel="icon" type="image/svg+xml" data-brand-icon="${mode}" media="(prefers-color-scheme: ${mode})" href="${file.url}">`;
+      return `<link rel="icon" type="image/svg+xml" data-brand-icon="${mode}" media="(prefers-color-scheme: ${mode})" href="${url(file[0])}">`;
     })
     .join("\n");
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f9fb"><title>Pakka</title>${icons}
 ${styles.map((url) => `<link rel="stylesheet" href="${url}">`).join("\n")}
-<script type="importmap">${imports}</script><script type="module" src="${prefix + entry}"></script></head>
+<script type="importmap">${imports}</script><script type="module" src="${url(main[0])}"></script></head>
 <body><div id="app"></div><noscript>Pakka 需要启用 JavaScript 才能使用。</noscript></body></html>\n`;
   await writeFile(join(outdir, "index.html"), html);
-  const output = decodeWebUiAssetManifest({
-    ...manifest,
-    entry: "/",
-    styles,
-    workers: [...new Set([...manifest.workers, WEBUI_SERVICE_WORKER_PATH])],
-    files: [
-      ...manifest.files,
-      ...appFiles,
-      {
-        path: "index.html",
-        url: "/",
-        type: "text/html; charset=utf-8",
-        sha256: digest(html),
-      },
-    ],
-  });
-  const bytes = JSON.stringify(output, null, 2) + "\n";
-  await writeFile(join(outdir, "asset-manifest.json"), bytes);
-  await writeFile(
-    join(outdir, "BUILD.json"),
-    JSON.stringify(
-      {
-        manifestSha256: digest(bytes),
-        runtimeManifestSha256: digest(
-          await readFile(join(runtime, "asset-manifest.json")),
-        ),
-        applicationInputs: Object.keys(inputs).sort(),
-        bundledLicenses,
-        productionJsx: true,
-      },
-      null,
-      2,
-    ) + "\n",
-  );
-  console.log(
-    `Application built: ${relative(root, outdir)} (${digest(bytes)})`,
-  );
+  console.log(`Application built: ${outdir}`);
   return outdir;
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
   await buildApplication();

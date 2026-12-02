@@ -62,7 +62,7 @@ export function useConversationInput(
 ) {
   const key = JSON.stringify([
     "pakka-input",
-    location.origin,
+    connection.nodeId ?? location.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,

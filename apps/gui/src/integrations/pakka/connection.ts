@@ -15,7 +15,31 @@ import {
   type ExtensionClient,
 } from "@pakka/client/extensions";
 
+import type { GuiNativeHost } from "@pakka/gui-tauri-bridge";
+
+import type { ContentAddressedBundleStore } from "@pakka/gui-fleet";
+import type { NodeModpackReport } from "./modpack.js";
+import type { Ping } from "@pakka/gui-tauri-bridge";
+
+export interface FleetConnectionOptions {
+  nodeId: string;
+  nodeName: string;
+  activeEndpoint: string;
+  host: GuiNativeHost;
+  bundles?: ContentAddressedBundleStore;
+  protocol?: Ping["protocol"];
+  onModpackUpdate?(snap: NodeModpackReport): void;
+}
+
 export interface PakkaConnection {
+  readonly bundles?: ContentAddressedBundleStore;
+  readonly protocol?: Ping["protocol"];
+  readonly modpack?: NodeModpackReport;
+  onModpackUpdate?(snap: NodeModpackReport): void;
+  readonly nodeId?: string;
+  readonly nodeName?: string;
+  readonly activeEndpoint?: string;
+  readonly hostBridge?: GuiNativeHost;
   readonly identity: string;
   readonly origin: string;
   readonly person: PocketPerson;
@@ -43,20 +67,51 @@ export function csrf(): string | null {
 
 /** Explicit application connection, with one immutable handshake identity per lifetime. */
 export async function connectPakka(
-  origin: string,
+  sameOrigin: string,
   signal: AbortSignal,
   expired: (message?: string) => void,
+  node?: FleetConnectionOptions,
 ): Promise<PakkaConnection> {
+  let identity: {nodeId: string; personId?: string; serverId?: string} | undefined = node && {nodeId:node.nodeId};
+  let modpack: NodeModpackReport | undefined;
+  const origin = node ? new URL(node.activeEndpoint).origin : sameOrigin;
+  const hostFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (!node || url.origin !== origin || !url.pathname.startsWith("/pakka-webui/"))
+      throw Error("请求与节点端点不符。");
+    const active = AbortSignal.any([request.signal, signal]);
+    const body = request.body ? await request.text() : undefined;
+    active.throwIfAborted();
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(active.reason);
+      active.addEventListener("abort", abort, {once:true});
+    });
+    try {
+      const reply = await Promise.race([cancelled, node.host.request(node.nodeId, request.method, url.pathname + url.search, body, identity)]);
+      return new Response([204,205,304].includes(reply.status) ? null : reply.bytes.slice(), {status:reply.status, headers:{"content-type":"application/json; charset=utf-8"}});
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      if (!active.aborted && ["UNAUTHENTICATED","FINGERPRINT_MISMATCH","INVALID_PING"].includes(code)) expired(code);
+      throw error;
+    } finally { active.removeEventListener("abort",abort); }
+  };
+  const transport = node ? {externalAuth:true, fetch:hostFetch} : {csrf};
   const workbench = createPocketClient({
     endpoint: `${origin}/pakka-webui/rpc`,
-    csrf,
+    ...transport,
   });
   const probe = () =>
-    createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, csrf });
+    createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, ...transport });
   const hello = await workbench.request({ op: "hello" }, { signal });
   if (hello.kind !== "hello") throw new Error("Pakka 身份握手未得到确认。");
+  if (node) {
+    if (hello.nodeId && hello.nodeId !== node.nodeId) throw Error("FINGERPRINT_MISMATCH");
+    identity = {nodeId:node.nodeId, personId:hello.person.id, serverId:hello.serverId};
+  }
   const binding = {
-    csrf,
+    ...transport,
     personId: () => hello.person.id,
     serverId: () => hello.serverId,
   };
@@ -128,7 +183,7 @@ export async function connectPakka(
     signal.throwIfAborted();
     if (result.settings.version >= peopleSettings.version) {
       peopleSettings = result.settings;
-      settingsListeners.forEach((listener) => listener());
+      for (const listener of settingsListeners) listener();
     }
     return peopleSettings;
   }
@@ -159,7 +214,11 @@ export async function connectPakka(
       };
     },
     serviceFeatures: capabilities.capabilities.features,
-    identity: JSON.stringify([hello.serverId, hello.person.id]),
+    identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
+    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, bundles:node.bundles, protocol:node.protocol,
+      onModpackUpdate(snap: NodeModpackReport) { if (!signal.aborted) { modpack = snap; node.onModpackUpdate?.(snap); } }
+    }),
+    get modpack() { return modpack; },
     origin,
     person: hello.person,
     serverId: hello.serverId,

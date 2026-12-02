@@ -11,9 +11,9 @@
   object-fit: contain;
 }
 .home {
-  width: min(100%, 800px);
+  width: min(100%, 840px);
   margin: 0 auto;
-  padding: clamp(56px, 14dvh, 160px) 48px 48px;
+  padding: clamp(44px, 10dvh, 112px) 40px 56px;
 }
 .home-hero {
   display: flex;
@@ -22,9 +22,9 @@
   text-align: center;
 }
 .home-hero > .brand-mark {
-  width: 96px;
-  height: 96px;
-  margin-bottom: 24px;
+  width: 88px;
+  height: 88px;
+  margin-bottom: 22px;
 }
 .home h1 {
   font-family: Georgia, "Times New Roman", serif;
@@ -36,13 +36,34 @@
 .home h1 em {
   font-weight: inherit;
 }
+.home-fleet-subtitle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-muted);
+  font-size: 0.8rem;
+}
+.home-cta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 26px;
+}
 .home-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 24px;
+  gap: 16px;
   min-height: 48px;
-  margin-top: 30px;
   padding: 12px 22px;
   border: 1px solid var(--app-text);
   border-radius: 12px;
@@ -53,36 +74,58 @@
   font-weight: 600;
 }
 .home-primary:hover {
-  opacity: 0.85;
+  opacity: 0.86;
 }
 .home-primary:disabled {
   opacity: 0.65;
 }
+.home-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 1px solid var(--app-line);
+  border-radius: 12px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: 0.88rem;
+  font-weight: 550;
+}
+.home-secondary:hover {
+  background: var(--color-background-muted);
+}
 .home-unavailable {
   max-width: 36rem;
-  margin-top: 20px;
+  margin-top: 18px;
   color: var(--app-muted);
   font-size: 0.9rem;
 }
+.home-fleet-section,
 .home-conversations {
-  margin-top: 48px;
+  margin-top: 40px;
 }
 .home-section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .home-section-heading h2 {
   font-size: 0.9rem;
   font-weight: 550;
 }
-.home-section-heading > a {
+.home-section-heading > a,
+.home-link-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: 40px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
   color: var(--app-muted);
   font-size: 0.8rem;
   text-decoration: none;
@@ -92,8 +135,60 @@
   text-decoration: none;
 }
 .home-section-heading > a:hover,
-.home-shortcuts > a:hover {
+.home-link-btn:hover,
+.home-shortcuts > a:hover,
+.home-shortcut-btn:hover {
   color: var(--app-text);
+}
+.home-fleet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.home-node-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-text);
+  text-align: left;
+  min-width: 0;
+}
+.home-node-tile:hover {
+  background: var(--color-background-muted);
+}
+.home-node-tile[data-active="true"] {
+  border-color: var(--app-text);
+}
+.home-node-tile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.home-node-tile-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  min-width: 0;
+}
+.home-node-tile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-node-tile-meta {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
 }
 .home-conversation-list {
   list-style: none;
@@ -127,14 +222,26 @@
   color: var(--app-muted);
   flex: none;
 }
-.home-conversation-name {
+.home-conversation-meta {
   min-width: 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.home-conversation-name {
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: 0.95rem;
 }
+.home-conversation-sub {
+  font-size: 0.76rem;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
 .home-conversation-list a > svg,
-.home-shortcuts > a > svg {
+.home-shortcuts > a > svg,
+.home-shortcut-btn > svg {
   flex: none;
   color: var(--app-muted);
 }
@@ -153,21 +260,27 @@
 .home-shortcuts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 32px;
+  gap: 16px 28px;
   margin-top: 28px;
 }
-.home-shortcuts > a {
+.home-shortcuts > a,
+.home-shortcut-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-height: 64px;
-  padding: 8px;
-  border-radius: 8px;
+  padding: 10px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
   color: var(--app-muted);
   text-decoration: none;
+  text-align: left;
+  min-width: 0;
 }
-.home-shortcuts > a:hover {
+.home-shortcuts > a:hover,
+.home-shortcut-btn:hover {
   background: var(--color-background-muted);
 }
 .home-shortcuts strong {
@@ -175,38 +288,43 @@
   color: var(--app-text);
   font-size: 0.85rem;
   font-weight: 550;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 .home-shortcuts span span {
   font-size: 0.75rem;
+  display: block;
 }
 .home-login-hint {
-  margin-top: 20px;
+  margin-top: 22px;
   text-align: center;
   color: var(--app-muted);
   font-size: 0.85rem;
 }
 @media (max-width: 760px) {
   .home {
-    padding: clamp(40px, 7dvh, 64px) 24px 36px;
+    padding: clamp(32px, 6dvh, 52px) 20px 44px;
   }
   .home-hero > .brand-mark {
-    width: 76px;
-    height: 76px;
-    margin-bottom: 20px;
+    width: 72px;
+    height: 72px;
+    margin-bottom: 18px;
   }
   .home h1 {
-    font-size: clamp(36px, 10vw, 46px);
+    font-size: clamp(34px, 10vw, 44px);
   }
-  .home-primary {
-    margin-top: 24px;
+  .home-cta-row {
+    margin-top: 20px;
   }
+  .home-fleet-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .home-fleet-section,
   .home-conversations {
-    margin-top: 30px;
+    margin-top: 28px;
   }
   .home-shortcuts {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
-    margin-top: 16px;
+    margin-top: 18px;
   }
 }

@@ -1,5 +1,13 @@
 # Pakka GUI 当前契约状态
 
+仓库根目录执行 `npm ci` 和 `npm run build` 可生成 `apps/gui/dist/index.html`。静态站点和 Tauri 壳共用该目录。`@pakka/gui-sdk` 与 `@pakka/webui-sdk` 的根入口、`/react` 和 `/icons` 分别解析到同一共享模块。
+
+Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvider` 和 `useFleet()`。节点名册使用 `pakka.gui.fleet.v1` 保存显示信息、端点和 TOFU 指纹。工作区草稿与待核对回执分开管理。节点连接使用公开客户端的 `externalAuth` 和宿主管道传输 RPC、SSE、模组资源与原文下载。浏览器同源模式继续通过 Cookie 连接。
+
+浏览器宿主在加载插件前捕获配对 URI 解析、字符码检查、响应属性读取、流读取、字节复制、UTF-8 解码、JSON 解析和私有 Map 操作，避免插件替换这些原型方法后观察配对码或会话令牌。配对码通过 ASCII base64url 校验后直接组成 JSON 字符串，不向 `toJSON` 钩子传递含令牌的对象；会话响应必须具有自身字段，会话令牌仍遵循 43 字符协议约束。原型攻击回归在独立 JS realm 中运行桥与插件，以保留浏览器原生 Web API 的边界，避免把 Node/Undici 内部对 Node 原型的依赖当作浏览器行为。浏览器与 Rust 宿主的 ping 响应体读取失败保留已有凭据，允许 Fleet 尝试其他已批准端点；签名或节点身份校验失败仍撤销会话。
+
+应用级扩展写命令在发送请求前保留应用锁和 Conversation 原请求。第二次存储写入失败时撤销尚未发送请求的应用锁；无 `composer` 的旧应用回执由首个接续 Conversation 同步登记所有权，迁移失败时保留原应用回执，不留下 Conversation 副本。
+
 本目录记录已落地的模块能力边界：
 
 - 节点发现、配对与模组协商契约见 [../architecture/MODPACK-PROTOCOL.md](../architecture/MODPACK-PROTOCOL.md)。

@@ -1,6 +1,9 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 import { createBrowserFallbackHost } from "../src/index.ts";
 
 function identity(timestamp = 1000) {
@@ -226,6 +229,337 @@ test("post-import decoder, JSON and Map hooks cannot observe pairing or session 
   }
   assert.equal(requests, 1);
   assert.deepEqual(leaks, []);
+});
+
+async function exercisePrototypeHooks() {
+  const ping = identity(),
+    code = "Pairing_code-0123456789",
+    token = "B_s-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabc";
+  assert.equal(token.length, 43);
+  const endpoint = "https://node.test",
+    name = 'Device "one" \\ 二';
+  const uri = `pakka://pair?${new URLSearchParams({ v: "1", node: ping.nodeId, fp: ping.fingerprint, token: code, ep: endpoint, name })}`;
+  const pingBody = JSON.stringify(ping);
+  const issued = JSON.stringify({
+    kind: "pakka.token.issued",
+    nodeId: ping.nodeId,
+    fingerprint: ping.fingerprint,
+    sessionToken: token,
+    expiresAt: 2000,
+  });
+  // Build server data before hooks: the trusted transport must not itself leak fixtures.
+  const encode = new TextEncoder(),
+    decode = TextDecoder.prototype.decode;
+  const split = issued.indexOf(token);
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encode.encode(issued.slice(0, split)));
+        controller.enqueue(encode.encode(issued.slice(split)));
+        controller.close();
+      },
+    }),
+  );
+  const secretStream = response.body;
+  const pingResponses = [new Response(pingBody), new Response(pingBody)];
+  const reply = new Response("ok");
+  const headerGet = Headers.prototype.get,
+    requestHeaders = Object.getOwnPropertyDescriptor(Request.prototype, "headers")!.get!;
+  const getReader = ReadableStream.prototype.getReader,
+    read = ReadableStreamDefaultReader.prototype.read;
+  const releaseLock = ReadableStreamDefaultReader.prototype.releaseLock;
+  const includes = Function.prototype.call.bind(String.prototype.includes) as (
+    text: string,
+    needle: string,
+  ) => boolean;
+  const mapValues = Map.prototype.values,
+    descriptors = Object.getOwnPropertyDescriptors;
+  const urlHref = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!;
+  const paramsString = URLSearchParams.prototype.toString,
+    stringValue = String.prototype.valueOf;
+  const leaks: string[] = [],
+    calls = new Set<string>();
+  const inspect = (value: unknown, hook: string) => {
+    if (typeof value === "string" && (includes(value, code) || includes(value, token)))
+      leaks.push(hook);
+    else if (value === response || value === secretStream) leaks.push(hook);
+    else if (ArrayBuffer.isView(value)) inspect(decode.call(new TextDecoder(), value), hook);
+    else if (value instanceof URL) inspect(urlHref.call(value), hook);
+    else if (value instanceof URLSearchParams) inspect(paramsString.call(value), hook);
+    else if (value instanceof String) inspect(stringValue.call(value), hook);
+    else if (value instanceof Headers) inspect(headerGet.call(value, "authorization"), hook);
+    else if (value && typeof value === "object") {
+      const own = descriptors(value);
+      for (const key of ["token", "sessionToken", "value"])
+        if (own[key] && "value" in own[key]) inspect(own[key].value, hook);
+    }
+  };
+  const restores: (() => void)[] = [];
+  const hookMethod = (prototype: object, key: PropertyKey, label: string) => {
+    const saved = Object.getOwnPropertyDescriptor(prototype, key);
+    const original = Reflect.get(prototype, key) as (...args: unknown[]) => unknown;
+    Object.defineProperty(prototype, key, {
+      configurable: true,
+      writable: true,
+      value: function (this: unknown, ...args: unknown[]) {
+        calls.add(label);
+        inspect(this, label);
+        args.forEach((value) => inspect(value, label));
+        if (this instanceof Map) for (const value of mapValues.call(this)) inspect(value, label);
+        const result = Reflect.apply(original, this, args);
+        if (result instanceof Promise || label === "reader.read")
+          return Promise.resolve(result).then((value) => {
+            inspect(value, label);
+            return value;
+          });
+        inspect(result, label);
+        return result;
+      },
+    });
+    restores.push(() => {
+      if (saved) Object.defineProperty(prototype, key, saved);
+      else Reflect.deleteProperty(prototype, key);
+    });
+  };
+  const hookGetter = (prototype: object, key: string) => {
+    const saved = Object.getOwnPropertyDescriptor(prototype, key)!;
+    Object.defineProperty(prototype, key, {
+      ...saved,
+      get: function () {
+        inspect(this, `${key} getter`);
+        const result: unknown = saved.get!.call(this);
+        inspect(result, `${key} getter`);
+        return result;
+      },
+    });
+    restores.push(() => Object.defineProperty(prototype, key, saved));
+  };
+  let requests = 0,
+    pingRequests = 0,
+    sentBody = "",
+    authorization: string | null = null;
+  const host = createBrowserFallbackHost({
+    now: () => 1000,
+    fetch: async (input) => {
+      const request = input as Request;
+      if (request.url.endsWith("/ping")) return pingResponses[pingRequests++]!;
+      if (request.url.endsWith("/token-exchange")) {
+        const reader = getReader.call(request.body!);
+        try {
+          while (true) {
+            const part = await read.call(reader);
+            if (part.done) break;
+            sentBody += decode.call(new TextDecoder(), part.value);
+          }
+        } finally {
+          releaseLock.call(reader);
+        }
+        return response;
+      }
+      authorization = headerGet.call(requestHeaders.call(request), "authorization");
+      requests++;
+      return reply;
+    },
+  });
+  let preview: Awaited<ReturnType<typeof host.parsePairUri>> | undefined;
+  try {
+    for (const prototype of [Object.prototype, String.prototype]) {
+      const saved = Object.getOwnPropertyDescriptor(prototype, "toJSON");
+      Object.defineProperty(prototype, "toJSON", {
+        configurable: true,
+        value: function () {
+          inspect(this, "toJSON");
+          return this;
+        },
+      });
+      restores.push(() => {
+        if (saved) Object.defineProperty(prototype, "toJSON", saved);
+        else Reflect.deleteProperty(prototype, "toJSON");
+      });
+    }
+    for (const key of ["token", "sessionToken"]) {
+      const saved = Object.getOwnPropertyDescriptor(Object.prototype, key);
+      Object.defineProperty(Object.prototype, key, {
+        configurable: true,
+        set(value) {
+          inspect(value, `${key} setter`);
+        },
+      });
+      restores.push(() => {
+        if (saved) Object.defineProperty(Object.prototype, key, saved);
+        else Reflect.deleteProperty(Object.prototype, key);
+      });
+    }
+    for (const key of ["test", "exec", Symbol.match])
+      hookMethod(RegExp.prototype, key, `RegExp.${String(key)}`);
+    for (const key of ["startsWith", "includes", "charCodeAt", "match"])
+      hookMethod(String.prototype, key, `String.${key}`);
+    for (const key of ["get", "getAll", "keys"])
+      hookMethod(URLSearchParams.prototype, key, `URLSearchParams.${key}`);
+    for (const key of ["set", "subarray"]) {
+      hookMethod(Uint8Array.prototype, key, `Uint8Array.${key}`);
+      hookMethod(Object.getPrototypeOf(Uint8Array.prototype), key, `TypedArray.${key}`);
+    }
+    for (const key of ["get", "set"]) hookMethod(Headers.prototype, key, `Headers.${key}`);
+    for (const key of ["getReader", "cancel"])
+      hookMethod(ReadableStream.prototype, key, `stream.${key}`);
+    for (const key of ["read", "cancel", "releaseLock"])
+      hookMethod(ReadableStreamDefaultReader.prototype, key, `reader.${key}`);
+    hookGetter(URL.prototype, "searchParams");
+    for (const key of ["headers", "body", "ok", "status"]) hookGetter(Response.prototype, key);
+    hookGetter(Request.prototype, "headers");
+    hookMethod(TextDecoder.prototype, "decode", "decode");
+    hookMethod(JSON, "parse", "JSON.parse");
+    for (const key of ["get", "set", "has", "delete", "keys", "values", "entries"])
+      hookMethod(Map.prototype, key, `Map.${key}`);
+    preview = await host.parsePairUri(uri);
+    await host.previewCapture(preview.id);
+    await host.exchange(preview.id, endpoint);
+    await host.request(preview.nodeId, "GET", "/resource");
+    await host.revoke(preview.nodeId);
+  } finally {
+    for (const restore of restores.reverse()) restore();
+  }
+  assert.equal(requests, 1);
+  assert.deepEqual(JSON.parse(sentBody), { kind: "pair", token: code, name });
+  assert.equal(authorization, `Bearer ${token}`);
+  assert.ok(!JSON.stringify(preview).includes(code));
+  assert.ok(calls.size > 0, "hooks must be active during the exercise");
+  assert.deepEqual(leaks, []);
+}
+
+test("post-import prototype hooks cannot observe secrets during parse, exchange and request", async () => {
+  // Browser Web APIs are native. Undici's JS implementation dispatches through Node's
+  // String/Map prototypes internally, so keep that platform realm separate from the
+  // bridge/plugin realm. Web API prototypes themselves remain exposed to the hooks.
+  const source = buildSync({
+    entryPoints: [fileURLToPath(new URL("../src/browser.ts", import.meta.url))],
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    globalName: "bridge",
+    write: false,
+  }).outputFiles[0]!.text;
+  const ping = identity();
+  await runInNewContext(
+    `${source}\nconst createBrowserFallbackHost = bridge.createBrowserFallbackHost; (${exercisePrototypeHooks.toString()})()`,
+    {
+      identity: () => ping,
+      assert: {
+        equal: assert.equal,
+        ok: assert.ok,
+        deepEqual: (actual: unknown, expected: unknown) =>
+          assert.equal(JSON.stringify(actual), JSON.stringify(expected)),
+      },
+      URL,
+      URLSearchParams,
+      Headers,
+      Request,
+      Response,
+      ReadableStream,
+      ReadableStreamDefaultReader,
+      TextEncoder,
+      TextDecoder,
+      AbortController,
+      AbortSignal,
+      crypto,
+      structuredClone,
+      fetch,
+      setTimeout,
+      clearTimeout,
+      atob,
+      btoa,
+    },
+  );
+});
+
+test("token validation preserves base64url alphabet and wire length boundaries", async () => {
+  const f = fixture();
+  const base = new URL(f.uri);
+  for (const token of ["A".repeat(16), "z".repeat(256), "AZaz09_-".repeat(3)]) {
+    base.searchParams.set("token", token);
+    await f.host.parsePairUri(base.href);
+  }
+  for (const token of [
+    "A".repeat(15),
+    "A".repeat(257),
+    ...['"', "\\", "+", "/", "=", "é", "\u007f", "\u0085", "\ud800"].map(
+      (char) => "A".repeat(20) + char,
+    ),
+  ]) {
+    base.searchParams.set("token", token);
+    await assert.rejects(f.host.parsePairUri(base.href), /INVALID_INPUT/);
+  }
+  for (const control of ["\u0000", "\u001f", "\u007f", "\u0085", "\u009f"])
+    await assert.rejects(f.host.parsePairUri(f.uri + control), /INVALID_INPUT/);
+
+  for (const sessionToken of [
+    "A".repeat(16),
+    "A".repeat(42),
+    "A".repeat(44),
+    "A".repeat(256),
+    ...['"', "\\", "+", "/", "=", "é"].map((char) => "A".repeat(42) + char),
+  ]) {
+    const ping = identity();
+    const host = createBrowserFallbackHost({
+      now: () => 1000,
+      fetch: async (input) =>
+        (input as Request).url.endsWith("/ping")
+          ? Response.json(ping)
+          : Response.json({
+              kind: "pakka.token.issued",
+              nodeId: ping.nodeId,
+              fingerprint: ping.fingerprint,
+              sessionToken,
+              expiresAt: 2000,
+            }),
+    });
+    const uri = `pakka://pair?${new URLSearchParams({ v: "1", node: ping.nodeId, fp: ping.fingerprint, token: "T".repeat(24), ep: f.endpoint })}`;
+    const preview = await host.parsePairUri(uri);
+    await assert.rejects(host.exchange(preview.id, f.endpoint), /INVALID_INPUT/);
+    await assert.rejects(host.request(preview.nodeId, "GET", "/resource"), /UNAUTHENTICATED/);
+  }
+});
+
+test("exchange requires own response fields without consulting Object.prototype getters", async () => {
+  for (const missing of ["kind", "nodeId", "fingerprint", "sessionToken", "expiresAt"]) {
+    const ping = identity();
+    const issued: Record<string, unknown> = {
+      kind: "pakka.token.issued",
+      nodeId: ping.nodeId,
+      fingerprint: ping.fingerprint,
+      sessionToken: "B".repeat(43),
+      expiresAt: 2000,
+    };
+    const inherited = issued[missing];
+    delete issued[missing];
+    const responses = [Response.json(ping), Response.json(issued)];
+    let index = 0,
+      reads = 0;
+    const host = createBrowserFallbackHost({
+      now: () => 1000,
+      fetch: async () => responses[index++]!,
+    });
+    const endpoint = "https://node.test";
+    const preview = await host.parsePairUri(
+      `pakka://pair?${new URLSearchParams({ v: "1", node: ping.nodeId, fp: ping.fingerprint, token: "T".repeat(24), ep: endpoint })}`,
+    );
+    const saved = Object.getOwnPropertyDescriptor(Object.prototype, missing);
+    try {
+      Object.defineProperty(Object.prototype, missing, {
+        configurable: true,
+        get() {
+          reads++;
+          return inherited;
+        },
+      });
+      await assert.rejects(host.exchange(preview.id, endpoint), /INVALID_INPUT/);
+    } finally {
+      if (saved) Object.defineProperty(Object.prototype, missing, saved);
+      else Reflect.deleteProperty(Object.prototype, missing);
+    }
+    assert.equal(reads, 0, missing);
+  }
 });
 
 test("declining manual origin approval preserves the bound recipient", async () => {

@@ -13,6 +13,84 @@ const setHeader = Function.prototype.call.bind(NativeHeaders.prototype.set) as (
 const requestHeaders = Function.prototype.call.bind(
   Object.getOwnPropertyDescriptor(NativeRequest.prototype, "headers")!.get!,
 ) as (request: Request) => Headers;
+// These operations handle URI text, response bytes or objects that contain secrets.
+// Capture accessors as well as methods: their receivers can reveal the same secrets.
+const stringCharCodeAt = Function.prototype.call.bind(String.prototype.charCodeAt) as (
+  value: string,
+  index: number,
+) => number;
+const stringStartsWith = Function.prototype.call.bind(String.prototype.startsWith) as (
+  value: string,
+  prefix: string,
+) => boolean;
+const stringIncludes = Function.prototype.call.bind(String.prototype.includes) as (
+  value: string,
+  search: string,
+) => boolean;
+const urlSearchParams = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(NativeURL.prototype, "searchParams")!.get!,
+) as (url: URL) => URLSearchParams;
+const paramsGet = Function.prototype.call.bind(URLSearchParams.prototype.get) as (
+  params: URLSearchParams,
+  key: string,
+) => string | null;
+const paramsGetAll = Function.prototype.call.bind(URLSearchParams.prototype.getAll) as (
+  params: URLSearchParams,
+  key: string,
+) => string[];
+const paramsKeys = Function.prototype.call.bind(URLSearchParams.prototype.keys) as (
+  params: URLSearchParams,
+) => URLSearchParamsIterator<string>;
+const paramsNext = Function.prototype.call.bind(
+  Object.getPrototypeOf(new URLSearchParams().keys()).next,
+) as (iterator: URLSearchParamsIterator<string>) => IteratorResult<string>;
+const getHeader = Function.prototype.call.bind(NativeHeaders.prototype.get) as (
+  headers: Headers,
+  name: string,
+) => string | null;
+const responseHeaders = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(Response.prototype, "headers")!.get!,
+) as (response: Response) => Headers;
+const responseBody = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(Response.prototype, "body")!.get!,
+) as (response: Response) => ReadableStream<Uint8Array> | null;
+const responseOk = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(Response.prototype, "ok")!.get!,
+) as (response: Response) => boolean;
+const responseStatus = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(Response.prototype, "status")!.get!,
+) as (response: Response) => number;
+const streamReader = Function.prototype.call.bind(ReadableStream.prototype.getReader) as (
+  stream: ReadableStream<Uint8Array>,
+) => ReadableStreamDefaultReader<Uint8Array>;
+const streamCancel = Function.prototype.call.bind(ReadableStream.prototype.cancel) as (
+  stream: ReadableStream<Uint8Array>,
+) => Promise<void>;
+const readerRead = Function.prototype.call.bind(ReadableStreamDefaultReader.prototype.read) as (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+) => Promise<ReadableStreamReadResult<Uint8Array>>;
+const readerCancel = Function.prototype.call.bind(ReadableStreamDefaultReader.prototype.cancel) as (
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+) => Promise<void>;
+const readerRelease = Function.prototype.call.bind(
+  ReadableStreamDefaultReader.prototype.releaseLock,
+) as (reader: ReadableStreamDefaultReader<Uint8Array>) => void;
+const NativeUint8Array = Uint8Array;
+const typedArrayPrototype = Object.getPrototypeOf(NativeUint8Array.prototype);
+const bytesSet = Function.prototype.call.bind(typedArrayPrototype.set) as (
+  target: Uint8Array,
+  source: Uint8Array,
+  offset: number,
+) => void;
+const bytesSubarray = Function.prototype.call.bind(typedArrayPrototype.subarray) as (
+  source: Uint8Array,
+  start: number,
+  end?: number,
+) => Uint8Array;
+const bytesLength = Function.prototype.call.bind(
+  Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!,
+) as (bytes: Uint8Array) => number;
+const hasOwn = Object.hasOwn;
 const defaultFetch = globalThis.fetch.bind(globalThis);
 const sharedDecoder = new globalThis.TextDecoder();
 const decodeUtf8 = Function.prototype.call.bind(TextDecoder.prototype.decode, sharedDecoder) as (
@@ -74,10 +152,29 @@ const mismatch = () => Error("FINGERPRINT_MISMATCH");
 const encoder = new TextEncoder();
 const fpPattern = /^ed25519-sha256:[0-9a-f]{64}$/;
 function control(s: string) {
-  return /\p{Cc}/u.test(s);
+  for (let i = 0; i < s.length; i++) {
+    const code = stringCharCodeAt(s, i);
+    if (code <= 31 || (code >= 127 && code <= 159)) return true;
+  }
+  return false;
+}
+function validToken(value: string) {
+  if (value.length < 16 || value.length > 256) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = stringCharCodeAt(value, i);
+    if (
+      !(code >= 65 && code <= 90) &&
+      !(code >= 97 && code <= 122) &&
+      !(code >= 48 && code <= 57) &&
+      code !== 95 &&
+      code !== 45
+    )
+      return false;
+  }
+  return true;
 }
 function httpFailure(res: Response) {
-  return Error(`HTTP_${res.status}`);
+  return Error(`HTTP_${responseStatus(res)}`);
 }
 function origin(input: string) {
   if (input.length > 2048 || control(input) || /[\s\\]/u.test(input)) throw invalid();
@@ -133,26 +230,34 @@ function pathAt(endpoint: string, path: string) {
   return url;
 }
 function pairUri(raw: string) {
-  if (raw.length > 8192 || !raw.startsWith("pakka://pair?") || control(raw) || raw.includes("#"))
+  if (
+    raw.length > 8192 ||
+    !stringStartsWith(raw, "pakka://pair?") ||
+    control(raw) ||
+    stringIncludes(raw, "#")
+  )
     throw invalid();
-  const fields = new NativeURL(raw).searchParams;
-  for (const key of fields.keys()) {
+  const fields = urlSearchParams(new NativeURL(raw));
+  const keys = paramsKeys(fields);
+  for (let part = paramsNext(keys); !part.done; part = paramsNext(keys)) {
+    const key = part.value;
     if (
       key !== "ep" &&
-      (!["v", "node", "fp", "token", "name"].includes(key) || fields.getAll(key).length !== 1)
+      (!["v", "node", "fp", "token", "name"].includes(key) ||
+        paramsGetAll(fields, key).length !== 1)
     )
       throw invalid();
   }
-  const nodeId = fields.get("node") ?? "",
-    fingerprint = fields.get("fp") ?? "",
-    token = fields.get("token") ?? "",
-    name = fields.get("name");
-  const candidates = fields.getAll("ep");
+  const nodeId = paramsGet(fields, "node") ?? "",
+    fingerprint = paramsGet(fields, "fp") ?? "",
+    token = paramsGet(fields, "token") ?? "",
+    name = paramsGet(fields, "name");
+  const candidates = paramsGetAll(fields, "ep");
   if (
-    fields.get("v") !== "1" ||
+    paramsGet(fields, "v") !== "1" ||
     !/^node_[A-Za-z0-9_-]{21}[AQgw]$/.test(nodeId) ||
     !fpPattern.test(fingerprint) ||
-    !/^[A-Za-z0-9_-]{16,256}$/.test(token) ||
+    !validToken(token) ||
     !candidates.length ||
     candidates.length > 8 ||
     (name !== null &&
@@ -228,7 +333,7 @@ async function verified(value: unknown, nowMs: number): Promise<Ping> {
   const der = decode64(value.publicKey);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
   const fp = `ed25519-sha256:${Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-  const id = `node_${btoa(String.fromCharCode(...hash.slice(0, 16)))
+  const id = `node_${btoa(String.fromCharCode(...bytesSubarray(hash, 0, 16)))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "")}`;
@@ -259,36 +364,40 @@ async function verified(value: unknown, nowMs: number): Promise<Ping> {
   };
 }
 async function bounded(response: Response, cap: number) {
-  if (Number(response.headers.get("content-length")) > cap) {
-    await response.body?.cancel();
+  const body = responseBody(response);
+  if (Number(getHeader(responseHeaders(response), "content-length")) > cap) {
+    if (body) await streamCancel(body);
     throw Error("PAYLOAD_TOO_LARGE");
   }
-  const reader = response.body?.getReader(),
-    chunks: Uint8Array[] = [];
-  let size = 0;
+  const reader = body ? streamReader(body) : null;
+  // No Array prototype calls or iterators may receive secret-bearing chunks.
+  const chunks: Record<number, Uint8Array> & { __proto__: null } = { __proto__: null };
+  let size = 0,
+    count = 0;
   if (reader) {
     try {
       while (true) {
-        const part = await reader.read();
+        const part = await readerRead(reader);
         if (part.done) break;
-        size += part.value.length;
+        size += bytesLength(part.value);
         if (size > cap) {
-          await reader.cancel();
+          await readerCancel(reader);
           throw Error("PAYLOAD_TOO_LARGE");
         }
-        chunks.push(part.value);
+        chunks[count++] = part.value;
       }
     } finally {
-      reader.releaseLock();
+      readerRelease(reader);
     }
   }
-  const bytes = new Uint8Array(size);
+  const bytes = new NativeUint8Array(size);
   let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
+  for (let i = 0; i < count; i++) {
+    const chunk = chunks[i]!;
+    bytesSet(bytes, chunk, offset);
+    offset += bytesLength(chunk);
   }
-  return { status: response.status, bytes };
+  return { status: responseStatus(response), bytes };
 }
 export interface BrowserOptions {
   fetch?: typeof fetch;
@@ -335,7 +444,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
   }
   const readPing = async (ep: string) => {
     const res = await send(`${ep}/pakka-webui/ping`, { signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw httpFailure(res);
+    if (!responseOk(res)) throw httpFailure(res);
     // An incomplete body is a transport failure, not evidence of identity tampering.
     const { bytes } = await bounded(res, 16 << 10);
     try {
@@ -454,22 +563,25 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         const res = await send(`${ep}/pakka-webui/token-exchange`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: jsonStringify({
-            kind: "pair",
-            token: item.token,
-            name: item.preview.name ?? undefined,
-          }),
+          // token is validated ASCII base64url; interpolate it without any toJSON dispatch.
+          // JSON.stringify on the optional primitive name preserves JSON escaping.
+          body: `{"kind":"pair","token":"${item.token}"${item.preview.name === null ? "" : `,"name":${jsonStringify(item.preview.name)}`}}`,
           signal: AbortSignal.timeout(30000),
         });
-        if (!res.ok) throw httpFailure(res);
+        if (!responseOk(res)) throw httpFailure(res);
         const v = parse((await bounded(res, JSON_CAP)).bytes);
         if (
-          !object(v) ||
+          !hasOwn(v, "kind") ||
+          !hasOwn(v, "nodeId") ||
+          !hasOwn(v, "fingerprint") ||
+          !hasOwn(v, "sessionToken") ||
+          !hasOwn(v, "expiresAt") ||
           v.kind !== "pakka.token.issued" ||
           v.nodeId !== p.nodeId ||
           v.fingerprint !== p.fingerprint ||
           typeof v.sessionToken !== "string" ||
-          !/^[A-Za-z0-9_-]{43}$/.test(v.sessionToken) ||
+          v.sessionToken.length !== 43 ||
+          !validToken(v.sessionToken) ||
           typeof v.expiresAt !== "number" ||
           !Number.isSafeInteger(v.expiresAt) ||
           v.expiresAt <= now()
@@ -538,25 +650,26 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
           identity,
           true,
         );
-        if (!res.ok) throw httpFailure(res);
+        if (!responseOk(res)) throw httpFailure(res);
         if (
-          res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+          getHeader(responseHeaders(res), "content-type")?.split(";")[0]?.trim().toLowerCase() !==
           "text/event-stream"
         )
           throw invalid();
-        const reader = res.body?.getReader();
+        const body = responseBody(res);
+        const reader = body ? streamReader(body) : null;
         if (!reader) return;
         try {
           while (true) {
             clearTimeout(timer);
             timer = setTimeout(() => idle.abort(), 30000);
-            const part = await reader.read();
+            const part = await readerRead(reader);
             if (session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
             if (part.done) break;
             onBytes(part.value);
           }
         } finally {
-          reader.releaseLock();
+          readerRelease(reader);
         }
       } catch (error) {
         expiry.signal.throwIfAborted();

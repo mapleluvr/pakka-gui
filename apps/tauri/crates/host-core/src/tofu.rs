@@ -22,9 +22,36 @@ pub struct GuiNodePingResponse {
     pub fingerprint: String,
     pub timestamp: u64,
     pub signature: String,
+    #[serde(deserialize_with = "deserialize_object")]
     pub protocol: PingProtocol,
+    #[serde(deserialize_with = "deserialize_object")]
     pub summary: PingSummary,
 }
+// Serde's derived struct visitor also accepts positional arrays. Require a map
+// at the wire boundary, then delegate field and duplicate-key checks to T.
+fn deserialize_object<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+    use std::{fmt, marker::PhantomData};
+
+    struct Object<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(Object(PhantomData))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PingProtocol {

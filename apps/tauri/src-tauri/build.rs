@@ -19,4 +19,13 @@ fn main() {
         .expect("register share receiver");
     }
     tauri_build::build();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        // Make Tauri's generated resource.lib available to the IPC test executable.
+        println!(
+            "cargo:rustc-link-search=native={}",
+            env::var("OUT_DIR").unwrap()
+        );
+    }
 }

@@ -15,6 +15,9 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {

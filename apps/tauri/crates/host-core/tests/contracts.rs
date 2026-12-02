@@ -98,6 +98,27 @@ fn valid_signature_requires_complete_protocol_and_summary() {
         }
     }
 }
+#[test]
+fn signed_ping_requires_object_sections() {
+    use serde_json::{from_slice, json, to_value, to_vec};
+    let ping = ping(3, "boot");
+    verify_ping_signature(&ping, None).unwrap();
+    let good = to_value(ping).unwrap();
+    for (field, positional) in [
+        ("protocol", json!([1, 1, 1, 1, 1, [1, 2]])),
+        ("summary", json!([true, 0])),
+    ] {
+        let mut body = good.clone();
+        for invalid in [positional, json!(null), json!(false), json!(42), json!("")] {
+            body[field] = invalid;
+            assert!(
+                from_slice::<GuiNodePingResponse>(&to_vec(&body).unwrap()).is_err(),
+                "accepted {field} = {}",
+                body[field]
+            );
+        }
+    }
+}
 fn exercise(v: &dyn CredentialVault) {
     let token = "A".repeat(43);
     v.store_token("node", Secret::new(token.clone()), 2000)

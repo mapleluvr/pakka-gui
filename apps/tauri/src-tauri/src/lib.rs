@@ -109,10 +109,12 @@ async fn gui_native_request(
 }
 #[tauri::command]
 async fn gui_native_fetch_asset(
+    ipc: Request<'_>,
     host: State<'_, Host>,
     node_id: String,
     path: String,
 ) -> Ipc<Reply> {
+    check_relay_args(&ipc, &["nodeId", "path"])?;
     let (relay, _) = host
         .sessions
         .lock()

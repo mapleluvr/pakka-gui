@@ -4,6 +4,7 @@
 
 ```powershell
 cargo test --manifest-path apps/tauri/Cargo.toml --locked
+cargo test --manifest-path apps/tauri/src-tauri/Cargo.toml --lib --locked
 cargo build --manifest-path apps/tauri/src-tauri/Cargo.toml --features custom-protocol --locked
 npm --prefix apps/tauri/bridge ci
 npm --prefix apps/tauri/bridge run check

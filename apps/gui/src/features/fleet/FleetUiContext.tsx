@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -17,11 +18,95 @@ export interface FleetJumpTarget {
   readonly conversationId?: string;
 }
 
+export interface FleetJumpOptions {
+  readonly expectedSelectionEpoch?: number;
+}
+
+export interface GuardedJumpAuthority {
+  getSnapshot(): {
+    readonly activeNodeId: string | null;
+    readonly activeConnection: {
+      readonly nodeId?: string;
+      readonly signal: AbortSignal;
+    } | null;
+  };
+  selectionEpoch(): number;
+  selectNode(nodeId: string): Promise<boolean>;
+  getHash(): string;
+  setHash(href: string): void;
+  onBeforeNavigate?(): void;
+}
+
+export function createNodeJumpCoordinator(authority: GuardedJumpAuthority) {
+  let jumpSequence = 0;
+
+  return {
+    async jumpToNodeConversation(
+      target: FleetJumpTarget,
+      options?: FleetJumpOptions,
+    ): Promise<boolean> {
+      if (
+        options?.expectedSelectionEpoch !== undefined &&
+        authority.selectionEpoch() !== options.expectedSelectionEpoch
+      ) {
+        return false;
+      }
+
+      const myJump = ++jumpSequence;
+      authority.onBeforeNavigate?.();
+
+      const liveBefore = authority.getSnapshot();
+      const alreadyBound =
+        liveBefore.activeNodeId === target.nodeId &&
+        liveBefore.activeConnection !== null &&
+        liveBefore.activeConnection.nodeId === target.nodeId &&
+        !liveBefore.activeConnection.signal.aborted;
+
+      if (!alreadyBound) {
+        const ok = await authority.selectNode(target.nodeId);
+        if (!ok) return false;
+      }
+
+      // Synchronous post-await identity re-verification (#4560, #4674):
+      // abort stale navigation if another jump started or if active node moved away.
+      if (myJump !== jumpSequence) {
+        return false;
+      }
+      const liveAfter = authority.getSnapshot();
+      if (
+        liveAfter.activeNodeId !== target.nodeId ||
+        liveAfter.activeConnection === null ||
+        liveAfter.activeConnection.nodeId !== target.nodeId ||
+        liveAfter.activeConnection.signal.aborted
+      ) {
+        return false;
+      }
+
+      const href =
+        target.sessionId && target.conversationId
+          ? viewHref({
+              plugin: "conversations",
+              view: "history",
+              resource: conversationResource({
+                sessionId: target.sessionId,
+                conversationId: target.conversationId,
+              }),
+            })
+          : viewHref({ plugin: "conversations", view: "workspace" });
+
+      if (authority.getHash() !== href) {
+        authority.setHash(href);
+      }
+      return true;
+    },
+  };
+}
+
 interface FleetUiValue {
   readonly overlay: FleetOverlayKind;
   openOverlay(kind: Exclude<FleetOverlayKind, null>): void;
   closeOverlay(): void;
-  jumpToNodeConversation(target: FleetJumpTarget): Promise<void>;
+  jumpToNodeConversation(target: FleetJumpTarget, options?: FleetJumpOptions): Promise<boolean>;
 }
 
 const FleetUiContext = createContext<FleetUiValue | null>(null);
@@ -66,29 +151,27 @@ export function FleetUiProvider({ children }: { children: ReactNode }) {
     setOverlay(null);
   }, []);
 
+  const coordinator = useMemo(
+    () =>
+      createNodeJumpCoordinator({
+        getSnapshot: fleet.getSnapshot,
+        selectionEpoch: fleet.selectionEpoch,
+        selectNode: fleet.selectNode,
+        getHash: () => location.hash,
+        setHash: (href: string) => {
+          location.hash = href;
+        },
+        onBeforeNavigate: () => {
+          setOverlay(null);
+        },
+      }),
+    [fleet.getSnapshot, fleet.selectionEpoch, fleet.selectNode],
+  );
+
   const jumpToNodeConversation = useCallback(
-    async (target: FleetJumpTarget) => {
-      setOverlay(null);
-      if (target.nodeId !== fleet.activeNodeId || !fleet.activeConnection) {
-        const ok = await fleet.selectNode(target.nodeId);
-        if (!ok) return;
-      }
-      const href =
-        target.sessionId && target.conversationId
-          ? viewHref({
-              plugin: "conversations",
-              view: "history",
-              resource: conversationResource({
-                sessionId: target.sessionId,
-                conversationId: target.conversationId,
-              }),
-            })
-          : viewHref({ plugin: "conversations", view: "workspace" });
-      if (location.hash !== href) {
-        location.hash = href;
-      }
-    },
-    [fleet],
+    (target: FleetJumpTarget, options?: FleetJumpOptions) =>
+      coordinator.jumpToNodeConversation(target, options),
+    [coordinator],
   );
 
   return (
@@ -106,14 +189,7 @@ export function FleetUiProvider({ children }: { children: ReactNode }) {
 }
 
 export function useFleetUi(): FleetUiValue {
-  const value = useContext(FleetUiContext);
-  if (!value) {
-    return {
-      overlay: null,
-      openOverlay() {},
-      closeOverlay() {},
-      async jumpToNodeConversation() {},
-    };
-  }
-  return value;
+  const ctx = useContext(FleetUiContext);
+  if (!ctx) throw Error("FleetUiProvider 缺失。");
+  return ctx;
 }

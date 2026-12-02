@@ -44,6 +44,8 @@ export function useFleet() {
   if (!store) throw Error("FleetProvider 缺失。");
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
   const {
+    snapshot: getSnapshot,
+    selectionEpoch,
     selectNode,
     parsePairUri,
     confirmPair,
@@ -62,6 +64,8 @@ export function useFleet() {
   } = store;
   return {
     ...state,
+    getSnapshot,
+    selectionEpoch,
     selectNode,
     parsePairUri,
     confirmPair,

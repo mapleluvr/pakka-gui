@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import { UiIcon } from "../../sdk/icons.js";
-import { saveComposerDraft } from "./drafts.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 import {
   endpointKindLabel,
@@ -9,6 +8,11 @@ import {
   useFleetUi,
 } from "./FleetUiContext.js";
 import { endpointKind } from "./roster.js";
+import {
+  consumeClipboardPairInput,
+  SecretPairUriInput,
+} from "./secret-pair-input.js";
+import { executeShareDelivery } from "./share-delivery.js";
 import "./fleet-experience.css";
 
 type Listing = Extract<PocketClientResult, { kind: "list" }>;
@@ -317,7 +321,6 @@ function RosterModal({ onClose }: { onClose: () => void }) {
 
 function PairModal({ onClose }: { onClose: () => void }) {
   const fleet = useFleet();
-  const [uriInput, setUriInput] = useState("");
   const [chosenEndpoint, setChosenEndpoint] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -332,17 +335,17 @@ function PairModal({ onClose }: { onClose: () => void }) {
     }
   }, [preview, chosenEndpoint]);
 
-  async function handleParse(raw: string) {
-    setUriInput(raw);
+  async function handleReadClipboard() {
+    if (busy) return;
     setError(null);
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith("pakka://pair?")) return;
     try {
-      const parsed = await fleet.parsePairUri(trimmed);
-      if (parsed.endpoints[0]) setChosenEndpoint(parsed.endpoints[0]);
+      const res = await consumeClipboardPairInput(fleet.parsePairUri);
+      if (res.matched && res.preview.endpoints[0]) {
+        setChosenEndpoint(res.preview.endpoints[0]);
+      }
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "配对链接格式无效或已损坏。",
+        reason instanceof Error ? reason.message : "读取剪贴板配对链接未成功。",
       );
     }
   }
@@ -394,16 +397,31 @@ function PairModal({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <label style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
-        <span>配对链接（pakka://pair?...）</span>
-        <input
-          className="fleet-input fleet-mono"
-          type="text"
-          placeholder="pakka://pair?v=1&node=node_...&fp=ed25519-sha256:...&token=...&ep=http%3A%2F%2F..."
-          value={uriInput}
-          onChange={(event) => void handleParse(event.target.value)}
+      <div style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <span>配对链接（pakka://pair?... · 封闭隔离输入，提取即擦除令牌）</span>
+          <button
+            type="button"
+            className="fleet-btn"
+            disabled={busy}
+            onClick={() => void handleReadClipboard()}
+          >
+            从剪贴板安全读取
+          </button>
+        </div>
+        <SecretPairUriInput
+          disabled={busy}
+          capturedNodeLabel={preview ? preview.name || preview.nodeId : null}
+          parsePairUri={fleet.parsePairUri}
+          onParsed={(parsed) => {
+            setError(null);
+            if (parsed.endpoints[0]) {
+              setChosenEndpoint(parsed.endpoints[0]);
+            }
+          }}
+          onError={(msg) => setError(msg)}
         />
-      </label>
+      </div>
 
       {preview && (
         <div className="fleet-pair-preview">
@@ -762,9 +780,10 @@ function InboxAndShareModal({
   }, [fleet.activeConnection, targetNodeId]);
 
   async function handleSelectTargetNode(nodeId: string) {
+    if (deliverBusy) return;
     setTargetNodeId(nodeId);
     setDeliverStatus(null);
-    if (nodeId && nodeId !== fleet.activeNodeId) {
+    if (nodeId && nodeId !== fleet.getSnapshot().activeNodeId) {
       await fleet.selectNode(nodeId);
     }
   }
@@ -775,53 +794,25 @@ function InboxAndShareModal({
     setDeliverBusy(true);
     setDeliverStatus(null);
     try {
-      const conn = fleet.activeConnection;
-      if (targetNodeId && targetNodeId !== fleet.activeNodeId) {
-        const ok = await fleet.selectNode(targetNodeId);
-        if (!ok) throw Error("目标主机当前不可达，请检查节点状态。");
-      }
-      let sessionId = "";
-      let conversationId = "";
-      if (selectedConvKey.includes("::")) {
-        const [sId, cId] = selectedConvKey.split("::");
-        sessionId = sId ?? "";
-        conversationId = cId ?? "";
-      } else if (conn) {
-        const list = await conn.workbench.request({ op: "list" });
-        if (list.kind === "list") {
-          const first = (list.navigation ?? []).find((r) => !r.archived);
-          if (first) {
-            sessionId = first.ref.sessionId;
-            conversationId = first.ref.conversationId;
-          }
-        }
-      }
-      if (!sessionId || !conversationId) {
-        throw Error("目标主机暂无可投递的已打开对话，请先进入工作台创建对话。");
-      }
-      const nodeKey = targetNodeId || conn?.nodeId || "same-origin";
-      const personId = conn?.person.id ?? "";
-      const existing = fleet.workspaces.get({
-        nodeId: nodeKey,
-        personId,
-        sessionId,
-        conversationId,
-      }).draft;
-      const merged = existing ? `${existing}\n${text}` : text;
-      saveComposerDraft(
-        fleet.workspaces,
-        { nodeId: nodeKey, personId, sessionId, conversationId },
-        merged,
+      const outcome = await executeShareDelivery(
+        {
+          workspaces: fleet.workspaces,
+          getSnapshot: fleet.getSnapshot,
+          selectionEpoch: fleet.selectionEpoch,
+          selectNode: fleet.selectNode,
+          ackShareItem: fleet.ackShareItem,
+          jumpToNodeConversation: fleetUi.jumpToNodeConversation,
+        },
+        {
+          text,
+          targetNodeId,
+          selectedConvKey,
+          activeShareId,
+        },
       );
-      if (activeShareId) {
-        await fleet.ackShareItem(activeShareId);
+      if (outcome.acknowledged) {
         setActiveShareId(null);
       }
-      await fleetUi.jumpToNodeConversation({
-        nodeId: nodeKey,
-        sessionId,
-        conversationId,
-      });
     } catch (reason) {
       setDeliverStatus(
         reason instanceof Error ? reason.message : "投递未完成，请重试。",
@@ -952,6 +943,7 @@ function InboxAndShareModal({
             <textarea
               className="fleet-input"
               rows={3}
+              disabled={deliverBusy}
               placeholder="粘贴网页链接、代码片段或巡检备注…"
               value={shareText}
               onChange={(event) => setShareText(event.target.value)}
@@ -963,6 +955,7 @@ function InboxAndShareModal({
               <span>目标 Pakka 主机</span>
               <select
                 className="fleet-input"
+                disabled={deliverBusy}
                 value={targetNodeId}
                 onChange={(event) => void handleSelectTargetNode(event.target.value)}
               >
@@ -984,6 +977,7 @@ function InboxAndShareModal({
               <span>目标对话</span>
               <select
                 className="fleet-input"
+                disabled={deliverBusy}
                 value={selectedConvKey}
                 onChange={(event) => setSelectedConvKey(event.target.value)}
               >

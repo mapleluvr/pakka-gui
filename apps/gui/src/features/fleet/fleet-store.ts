@@ -119,6 +119,7 @@ export class FleetStore {
     };
   }
   snapshot = () => this.current;
+  selectionEpoch = () => this.selectionVersion;
   subscribe = (cb: () => void) => {
     this.listeners.add(cb);
     return () => {

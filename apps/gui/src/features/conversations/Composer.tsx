@@ -1,6 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {composerDraft,saveComposerDraft} from "../fleet/drafts.js";
+import {
+  composerDraft,
+  saveComposerDraft,
+  subscribeComposerDraft,
+} from "../fleet/drafts.js";
 import {useFleet} from "../fleet/FleetContext.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { Dictation } from "./Dictation.js";
@@ -70,7 +74,15 @@ function ScopedComposer({
   }), [connection.nodeId, connection.person.id, target.sessionId, target.conversationId]);
   const [draft, setDraft] = useState(() => composerDraft(workspaces, key));
   useLayoutEffect(() => {
-    if (!connection.signal.aborted) saveComposerDraft(workspaces, key, draft);
+    setDraft(composerDraft(workspaces, key));
+    return subscribeComposerDraft(workspaces, key, (next) => {
+      setDraft(next);
+    });
+  }, [workspaces, key]);
+  useLayoutEffect(() => {
+    if (!connection.signal.aborted) {
+      saveComposerDraft(workspaces, key, draft);
+    }
   }, [workspaces, key, draft, connection]);
   const [mode, setMode] = useState<InputMode>(() =>
     delivery.pending && delivery.pending !== "unreadable"

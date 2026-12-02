@@ -84,6 +84,74 @@ for (const change of ["restart", "serverId only"] as const) {
   });
 }
 
+for (const restart of [true, false]) {
+  test(`late probe cannot restore the old serverId (${restart ? "restart" : "same boot"})`, async (t) => {
+    const id = identity(),
+      primary = "https://primary.example",
+      backup = "https://backup.example";
+    const first = { ...id.ping(id.nodeId, time), serverId: "first-server" };
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let holdPrimary = false;
+    const registry = new f.EndpointRegistry({
+      now: () => time,
+      fetch: async (url) => {
+        if (url === `${primary}/pakka-webui/ping`)
+          return holdPrimary ? delayed : Response.json(first);
+        assert.equal(url, `${backup}/pakka-webui/ping`);
+        return Response.json({ ...id.ping(id.nodeId, time), serverId: "second-server" });
+      },
+    });
+    const vault = new f.MemoryTokenVault(async () => new Response());
+    const transport = t.mock.method(vault, "fetchAuthorized");
+    const manager = new f.FleetConnectionManager(registry, vault);
+    registry.register({ ...id, alias: "home", endpoints: [primary, backup] });
+    await manager.connect(id.nodeId, backup);
+    await vault.storeToken(id.nodeId, secret(), Date.now() + 60_000, id.fingerprint, "owner");
+
+    holdPrimary = true;
+    const late = registry.probe(id.nodeId, backup);
+    if (restart) id.bootId = randomUUID();
+    const current = await registry.probe(id.nodeId, primary);
+    assert.equal(current.ping.serverId, "second-server");
+    assert.equal(current.ping.bootId, id.bootId);
+    release(Response.json(first));
+    const [lateResult] = await Promise.allSettled([late]);
+
+    registry.assertCurrentRoute(id.nodeId, current);
+    const key = { nodeId: id.nodeId, sessionId: "s", conversationId: "c" };
+    await assert.rejects(manager.get(id.nodeId, "/pakka-webui/read"), { code: "stale-route" });
+    await assert.rejects(manager.mutate(key, "r", "/pakka-webui/rpc", {}), { code: "stale-route" });
+    assert.equal(transport.mock.callCount(), 0);
+    assert.deepEqual(manager.workspaces.get(key).pendingReceipts, []);
+    assert.equal(lateResult.status, "rejected");
+    assert.equal(lateResult.reason.code, "probe-superseded");
+  });
+}
+
+test("an unseen boot with an older signed timestamp cannot replace a newer boot", async () => {
+  const id = identity();
+  const unseen = id.ping(id.nodeId, time - 1);
+  id.bootId = randomUUID();
+  let ping = id.ping(id.nodeId, time);
+  const registry = new f.EndpointRegistry({
+    now: () => time,
+    fetch: async () => Response.json(ping),
+  });
+  registry.register({ ...id, alias: "home", endpoints: ["https://primary.example"] });
+  const current = await registry.probe(id.nodeId);
+  ping = unseen;
+  await assert.rejects(
+    registry.probe(id.nodeId),
+    (error) =>
+      error instanceof f.ProbeError &&
+      error.failures.some((failure) => failure.code === "stale-ping"),
+  );
+  registry.assertCurrentRoute(id.nodeId, current);
+});
+
 for (const restart of [false, true]) {
   test(`exchange crossing ping age limit with ${restart ? "a new" : "the same"} boot`, async (t) => {
     const id = identity(),

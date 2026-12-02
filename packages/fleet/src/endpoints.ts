@@ -35,7 +35,8 @@ export class ProbeError extends FleetError {
 export class EndpointRegistry {
   readonly #nodes = new Map<string, RegisteredNode>();
   readonly #pending = new Map<string, Promise<VerifiedRoute>>();
-  readonly #serverIds = new Map<string, string>();
+  readonly #probeGeneration = new Map<string, number>();
+  readonly #committed = new Map<string, Pick<GuiNodePingResponse, "serverId" | "timestamp">>();
   readonly #trust: TofuVerifier;
   readonly #fetch: typeof fetch;
   readonly #timeout: number;
@@ -79,7 +80,7 @@ export class EndpointRegistry {
       !this.#nodes.get(nodeId)?.endpoints.includes(endpoint) ||
       this.#trust.fingerprint(nodeId) !== ping.fingerprint ||
       this.#trust.currentBoot(nodeId) !== ping.bootId ||
-      this.#serverIds.get(nodeId) !== ping.serverId
+      this.#committed.get(nodeId)?.serverId !== ping.serverId
     )
       throw new FleetError("stale-route");
   }
@@ -101,6 +102,8 @@ export class EndpointRegistry {
   async #probe(nodeId: string, skipEndpoint?: string): Promise<VerifiedRoute> {
     const row = this.#nodes.get(nodeId);
     if (!row) throw new FleetError("unregistered-node");
+    const generation = (this.#probeGeneration.get(nodeId) ?? 0) + 1;
+    this.#probeGeneration.set(nodeId, generation);
     const successes: {
         index: number;
         endpoint: string;
@@ -135,16 +138,21 @@ export class EndpointRegistry {
       Array.from({ length: Math.min(row.endpoints.length, this.#concurrency) }, worker),
     );
     if (row !== this.#nodes.get(nodeId)) throw new FleetError("registration-changed");
+    if (generation !== this.#probeGeneration.get(nodeId)) throw new FleetError("probe-superseded");
+    const previous = this.#committed.get(nodeId);
     for (const candidate of successes.sort(
       (a, b) => a.latencyMs - b.latencyMs || a.index - b.index,
     )) {
       try {
+        const { ping } = candidate.verified;
+        if (previous && ping.timestamp < previous.timestamp) throw new FleetError("stale-ping");
+        // commit() rechecks the live TOFU pin and retired boots before publishing the identity.
         const trust = candidate.verified.commit();
-        this.#serverIds.set(nodeId, candidate.verified.ping.serverId);
+        this.#committed.set(nodeId, { serverId: ping.serverId, timestamp: ping.timestamp });
         return {
           endpoint: candidate.endpoint,
           latencyMs: candidate.latencyMs,
-          ping: candidate.verified.ping,
+          ping,
           trust,
           failures,
         };

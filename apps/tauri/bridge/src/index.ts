@@ -1,0 +1,127 @@
+import { checkedIdentity, type IdentityBinding } from "./identity.ts";
+export type { IdentityBinding } from "./identity.ts";
+export { createBrowserFallbackHost } from "./browser.ts";
+
+export interface PairPreview {
+  readonly id: string;
+  readonly nodeId: string;
+  readonly fingerprint: string;
+  readonly endpoints: readonly string[];
+  readonly name: string | null;
+}
+export interface Ping {
+  readonly kind: "pakka.node.ping";
+  readonly schema: 1;
+  readonly nodeId: string;
+  readonly bootId: string;
+  readonly fingerprint: string;
+  readonly publicKey: string;
+  readonly signature: string;
+  readonly timestamp: number;
+  readonly serverId: string;
+  readonly displayName: string;
+  readonly protocol: {
+    readonly pocketVersion: number;
+    readonly pocketMin: number;
+    readonly pocketMax: number;
+    readonly webuiServiceApi: number;
+    readonly extensionRpcApi: number;
+    readonly uiApiSupported: readonly number[];
+  };
+  readonly summary: { readonly personalMode: boolean; readonly extensionCount: number };
+}
+export type PinStatus = "FirstPin" | "VerifiedMatch" | "VerifiedReboot";
+export interface SharedCaptureItem {
+  readonly id: string;
+  readonly receivedAt: number;
+  readonly files?: readonly string[];
+  readonly title: string | null;
+  readonly text: string | null;
+  readonly url: string | null;
+  readonly targetHint: string | null;
+}
+export interface HostReply {
+  readonly status: number;
+  readonly bytes: Uint8Array;
+}
+export interface GuiNativeHost {
+  ping(endpoint: string): Promise<[Ping, PinStatus]>;
+  parsePairUri(uri: string): Promise<PairPreview>;
+  previewCapture(id: string): Promise<PairPreview>;
+  exchange(id: string, endpoint: string): Promise<void>;
+  request(
+    nodeId: string,
+    method: string,
+    path: string,
+    body?: string,
+    identity?: IdentityBinding,
+  ): Promise<HostReply>;
+  fetchAsset(nodeId: string, path: string): Promise<HostReply>;
+  stream(
+    nodeId: string,
+    path: string,
+    onBytes: (chunk: Uint8Array) => void,
+    signal: AbortSignal,
+    identity?: IdentityBinding,
+  ): Promise<void>;
+  shareDrain(): Promise<SharedCaptureItem[]>;
+  shareAck(id: string): Promise<void>;
+  revoke(nodeId: string): Promise<void>;
+  approveRotation(nodeId: string, oldFingerprint: string): Promise<void>;
+}
+export interface NativeIpc {
+  invoke<T>(command: string, args: Record<string, unknown>): Promise<T>;
+  /** Return a Tauri v2 Channel<number[]> with onmessage set to receive. */
+  channel?(receive: (chunk: number[]) => void): object;
+}
+export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
+  const call = <T>(command: string, args: Record<string, unknown>) => ipc.invoke<T>(command, args);
+  const reply = async (command: string, args: Record<string, unknown>) => {
+    const { status, bytes } = await call<{ status: number; bytes: number[] }>(command, args);
+    return { status, bytes: Uint8Array.from(bytes) };
+  };
+  return {
+    ping: (endpoint) => call("gui_ping_node", { endpoint }),
+    parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),
+    previewCapture: (id) => call("gui_pair_uri_parse", { id }),
+    exchange: (id, endpoint) => call("gui_exchange_and_vault_token", { id, endpoint }),
+    async request(nodeId, method, path, body, identity) {
+      return reply("gui_native_request", {
+        nodeId,
+        method,
+        path,
+        body,
+        identity: checkedIdentity(identity),
+      });
+    },
+    fetchAsset: (nodeId, path) => reply("gui_native_fetch_asset", { nodeId, path }),
+    async stream(nodeId, path, onBytes, signal, identity) {
+      signal.throwIfAborted();
+      if (!ipc.channel) throw Error("CHANNEL_REQUIRED");
+      const streamId = crypto.randomUUID();
+      const channel = ipc.channel((bytes) => {
+        if (!signal.aborted) onBytes(Uint8Array.from(bytes));
+      });
+      const cancel = () => {
+        void call("gui_stream_cancel", { streamId }).catch(() => {});
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        await call("gui_native_stream", {
+          nodeId,
+          path,
+          streamId,
+          channel,
+          identity: checkedIdentity(identity),
+        });
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    shareDrain: () => call("gui_share_drain", {}),
+    shareAck: (id) => call("gui_share_ack", { id }),
+    revoke: (nodeId) => call("gui_vault_revoke", { nodeId }),
+    approveRotation: (nodeId, oldFingerprint) =>
+      call("gui_tofu_approve_rotation", { nodeId, oldFingerprint }),
+  };
+}

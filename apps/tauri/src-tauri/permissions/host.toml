@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "host-commands"
+description = "Use the native node relay and consume local shares."
+commands.allow = ["gui_ping_node", "gui_pair_uri_parse", "gui_exchange_and_vault_token",
+ "gui_native_request", "gui_native_fetch_asset", "gui_native_stream", "gui_stream_cancel",
+ "gui_share_drain", "gui_share_ack", "gui_vault_revoke", "gui_tofu_approve_rotation"]

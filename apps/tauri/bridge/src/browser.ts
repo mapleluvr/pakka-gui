@@ -1,0 +1,471 @@
+import { checkedIdentity, type IdentityBinding } from "./identity.ts";
+import type { GuiNativeHost, Ping, PinStatus } from "./index.ts";
+
+const JSON_CAP = 8 << 20,
+  ASSET_CAP = 32 << 20;
+const invalid = () => Error("INVALID_INPUT");
+const mismatch = () => Error("FINGERPRINT_MISMATCH");
+const encoder = new TextEncoder();
+const fpPattern = /^ed25519-sha256:[0-9a-f]{64}$/;
+function control(s: string) {
+  return /\p{Cc}/u.test(s);
+}
+function httpFailure(res: Response) {
+  return Error(`HTTP_${res.status}`);
+}
+function origin(input: string) {
+  if (input.length > 2048 || control(input) || /[\s\\]/u.test(input)) throw invalid();
+  const url = new URL(input);
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.href.includes("?") ||
+    url.href.includes("#")
+  )
+    throw invalid();
+  return url.origin;
+}
+function decodedSegment(raw: string) {
+  let segment: string;
+  try {
+    segment = decodeURIComponent(raw);
+  } catch {
+    throw invalid();
+  }
+  if (control(segment) || /[/%\\?#]/u.test(segment)) throw invalid();
+  return segment;
+}
+function pathAt(endpoint: string, path: string) {
+  let url: URL;
+  try {
+    url = new URL(path, endpoint);
+  } catch {
+    throw invalid();
+  }
+  if (
+    url.origin !== endpoint ||
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    control(path) ||
+    /[\\#]/u.test(path)
+  )
+    throw invalid();
+  // WHATWG parsing erases encoded dot segments. Disallow them in the source too.
+  for (const raw of path.split("?")[0]!.split("/")) {
+    const segment = decodedSegment(raw);
+    if (segment !== raw && (segment === "." || segment === "..")) throw invalid();
+  }
+  const decoded = url.pathname.split("/").map(decodedSegment).join("/").replace(/\/+$/, "");
+  if (
+    url.pathname.includes("//") ||
+    decoded === "/pakka-webui/token-exchange" ||
+    decoded === "/pakka-webui/exchange"
+  )
+    throw invalid();
+  return url;
+}
+function pairUri(raw: string) {
+  if (raw.length > 8192 || !raw.startsWith("pakka://pair?") || control(raw) || raw.includes("#"))
+    throw invalid();
+  const fields = new URL(raw).searchParams;
+  for (const key of fields.keys()) {
+    if (
+      key !== "ep" &&
+      (!["v", "node", "fp", "token", "name"].includes(key) || fields.getAll(key).length !== 1)
+    )
+      throw invalid();
+  }
+  const nodeId = fields.get("node") ?? "",
+    fingerprint = fields.get("fp") ?? "",
+    token = fields.get("token") ?? "",
+    name = fields.get("name");
+  const candidates = fields.getAll("ep");
+  if (
+    fields.get("v") !== "1" ||
+    !/^node_[A-Za-z0-9_-]{21}[AQgw]$/.test(nodeId) ||
+    !fpPattern.test(fingerprint) ||
+    !/^[A-Za-z0-9_-]{16,256}$/.test(token) ||
+    !candidates.length ||
+    candidates.length > 8 ||
+    (name !== null &&
+      (encoder.encode(name).length > 256 || control(name) || name.includes("\ufffd")))
+  )
+    throw invalid();
+  return {
+    preview: {
+      id: crypto.randomUUID(),
+      nodeId,
+      fingerprint,
+      name,
+      endpoints: [...new Set(candidates.map(origin))],
+    },
+    token,
+  };
+}
+function object(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+function parse(bytes: Uint8Array): Record<string, unknown> {
+  try {
+    const decoded: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (object(decoded)) return decoded;
+  } catch {
+    /* Malformed response. */
+  }
+  throw invalid();
+}
+function decode64(s: string) {
+  return Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+}
+function uint(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+}
+function protocol(value: unknown): value is Ping["protocol"] {
+  return (
+    object(value) &&
+    uint(value.pocketVersion) &&
+    uint(value.pocketMin) &&
+    uint(value.pocketMax) &&
+    uint(value.webuiServiceApi) &&
+    uint(value.extensionRpcApi) &&
+    Array.isArray(value.uiApiSupported) &&
+    value.uiApiSupported.every(uint)
+  );
+}
+function summary(value: unknown): value is Ping["summary"] {
+  return object(value) && typeof value.personalMode === "boolean" && uint(value.extensionCount);
+}
+async function verified(value: unknown): Promise<Ping> {
+  if (
+    !object(value) ||
+    value.kind !== "pakka.node.ping" ||
+    value.schema !== 1 ||
+    typeof value.nodeId !== "string" ||
+    typeof value.bootId !== "string" ||
+    !value.bootId ||
+    value.bootId.length > 128 ||
+    control(value.bootId) ||
+    typeof value.publicKey !== "string" ||
+    typeof value.signature !== "string" ||
+    typeof value.timestamp !== "number" ||
+    !Number.isSafeInteger(value.timestamp) ||
+    value.timestamp < 0 ||
+    typeof value.serverId !== "string" ||
+    typeof value.displayName !== "string" ||
+    !protocol(value.protocol) ||
+    !summary(value.summary)
+  )
+    throw Error("INVALID_PING");
+  const der = decode64(value.publicKey);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
+  const fp = `ed25519-sha256:${Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  const id = `node_${btoa(String.fromCharCode(...hash.slice(0, 16)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "")}`;
+  if (value.nodeId !== id || value.fingerprint !== fp) throw mismatch();
+  const key = await crypto.subtle.importKey("spki", der, "Ed25519", false, ["verify"]);
+  if (
+    !(await crypto.subtle.verify(
+      "Ed25519",
+      key,
+      decode64(value.signature),
+      encoder.encode(["pakka-ping-v1", id, value.bootId, value.timestamp].join("\n")),
+    ))
+  )
+    throw Error("INVALID_PING");
+  return {
+    kind: value.kind,
+    schema: value.schema,
+    nodeId: id,
+    bootId: value.bootId,
+    publicKey: value.publicKey,
+    signature: value.signature,
+    timestamp: value.timestamp,
+    fingerprint: fp,
+    serverId: value.serverId,
+    displayName: value.displayName,
+    protocol: value.protocol,
+    summary: value.summary,
+  };
+}
+async function bounded(response: Response, cap: number) {
+  if (Number(response.headers.get("content-length")) > cap) {
+    await response.body?.cancel();
+    throw Error("PAYLOAD_TOO_LARGE");
+  }
+  const reader = response.body?.getReader(),
+    chunks: Uint8Array[] = [];
+  let size = 0;
+  if (reader) {
+    try {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        size += part.value.length;
+        if (size > cap) {
+          await reader.cancel();
+          throw Error("PAYLOAD_TOO_LARGE");
+        }
+        chunks.push(part.value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { status: response.status, bytes };
+}
+export interface BrowserOptions {
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNativeHost {
+  const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis),
+    now = options.now ?? Date.now;
+  const sessions = new Map<
+    string,
+    { token: string; expiresAt: number; endpoint: string; cancel: AbortController }
+  >();
+  const pins = new Map<string, { fingerprint: string; bootId: string }>(),
+    origins = new Map<string, string>();
+  const pending = new Map<string, ReturnType<typeof pairUri>>();
+  const issuing = new Map<string, symbol>();
+  function revoke(id: string) {
+    issuing.delete(id);
+    sessions.get(id)?.cancel.abort();
+    sessions.delete(id);
+  }
+  async function send(url: string | URL, init: RequestInit) {
+    try {
+      return await fetcher(url, {
+        ...init,
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+      });
+    } catch {
+      throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+    }
+  }
+  const readPing = async (ep: string) => {
+    const res = await send(`${ep}/pakka-webui/ping`, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw httpFailure(res);
+    try {
+      return await verified(parse((await bounded(res, 16 << 10)).bytes));
+    } catch (e) {
+      const id = origins.get(ep);
+      if (id) revoke(id);
+      throw e;
+    }
+  };
+  function observe(ep: string, p: Ping): PinStatus {
+    const prior = pins.get(p.nodeId),
+      owner = origins.get(ep);
+    if ((owner && owner !== p.nodeId) || (prior && prior.fingerprint !== p.fingerprint)) {
+      if (owner) revoke(owner);
+      throw mismatch();
+    }
+    pins.set(p.nodeId, { fingerprint: p.fingerprint, bootId: p.bootId });
+    origins.set(ep, p.nodeId);
+    if (!prior) return "FirstPin";
+    return prior.bootId === p.bootId ? "VerifiedMatch" : "VerifiedReboot";
+  }
+  async function authorized(
+    id: string,
+    path: string,
+    init: RequestInit,
+    identity?: IdentityBinding,
+    stream = false,
+  ) {
+    const binding = checkedIdentity(identity);
+    const session = sessions.get(id);
+    if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+    const url = pathAt(session.endpoint, path);
+    observe(session.endpoint, await readPing(session.endpoint));
+    if (sessions.get(id) !== session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+    const signals = [session.cancel.signal];
+    if (init.signal) signals.push(init.signal);
+    if (!stream) signals.push(AbortSignal.timeout(30000));
+    const headers = new Headers(init.headers);
+    headers.set("X-Pakka-Node", id);
+    if (binding?.personId) headers.set("X-Pakka-Person", binding.personId);
+    if (binding?.serverId) headers.set("X-Pakka-Server", binding.serverId);
+    headers.set("authorization", `Bearer ${session.token}`);
+    return send(url, { ...init, headers, signal: AbortSignal.any(signals) });
+  }
+  return {
+    async ping(endpoint) {
+      const ep = origin(endpoint),
+        p = await readPing(ep);
+      return [p, observe(ep, p)];
+    },
+    async parsePairUri(uri) {
+      const item = pairUri(uri);
+      if (pending.size >= 32) pending.delete(pending.keys().next().value!);
+      pending.set(item.preview.id, item);
+      return structuredClone(item.preview);
+    },
+    async previewCapture(id) {
+      const item = pending.get(id);
+      if (!item) throw invalid();
+      return structuredClone(item.preview);
+    },
+    async exchange(id, endpoint) {
+      const item = pending.get(id);
+      pending.delete(id);
+      if (!item) throw invalid();
+      const ep = origin(endpoint);
+      if (!item.preview.endpoints.includes(ep)) throw invalid();
+      const node = item.preview.nodeId;
+      const attempt = Symbol();
+      issuing.set(node, attempt);
+      const stillCurrent = () => {
+        if (issuing.get(node) !== attempt) throw Error("UNAUTHENTICATED");
+      };
+      try {
+        const p = await readPing(ep);
+        stillCurrent();
+        if (p.nodeId !== item.preview.nodeId || p.fingerprint !== item.preview.fingerprint)
+          throw mismatch();
+        observe(ep, p);
+        const res = await send(`${ep}/pakka-webui/token-exchange`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            kind: "pair",
+            token: item.token,
+            name: item.preview.name ?? undefined,
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (!res.ok) throw httpFailure(res);
+        const v = parse((await bounded(res, JSON_CAP)).bytes);
+        if (
+          !object(v) ||
+          v.kind !== "pakka.token.issued" ||
+          v.nodeId !== p.nodeId ||
+          v.fingerprint !== p.fingerprint ||
+          typeof v.sessionToken !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(v.sessionToken) ||
+          typeof v.expiresAt !== "number" ||
+          !Number.isSafeInteger(v.expiresAt) ||
+          v.expiresAt <= now()
+        )
+          throw invalid();
+        stillCurrent();
+        revoke(p.nodeId);
+        sessions.set(p.nodeId, {
+          endpoint: ep,
+          token: v.sessionToken,
+          expiresAt: v.expiresAt,
+          cancel: new AbortController(),
+        });
+      } finally {
+        if (issuing.get(node) === attempt) issuing.delete(node);
+      }
+    },
+    async request(id, method, path, body, identity) {
+      if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) throw invalid();
+      if (body !== undefined && encoder.encode(body).length > JSON_CAP)
+        throw Error("PAYLOAD_TOO_LARGE");
+      return bounded(
+        await authorized(
+          id,
+          path,
+          {
+            method,
+            ...(body === undefined
+              ? {}
+              : { headers: { "content-type": "application/json" }, body }),
+          },
+          identity,
+        ),
+        JSON_CAP,
+      );
+    },
+    async fetchAsset(id, path) {
+      return bounded(await authorized(id, path, {}), ASSET_CAP);
+    },
+    async stream(id, path, onBytes, signal, identity) {
+      const session = sessions.get(id);
+      if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+      const expiry = new AbortController();
+      let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+      function scheduleExpiry(expiresAt: number) {
+        const remaining = expiresAt - now();
+        if (remaining <= 0) expiry.abort(Error("UNAUTHENTICATED"));
+        else
+          expiryTimer = setTimeout(
+            () => scheduleExpiry(expiresAt),
+            Math.min(remaining, 0x7fffffff),
+          );
+      }
+      scheduleExpiry(session.expiresAt);
+      const idle = new AbortController();
+      let timer = setTimeout(() => idle.abort(), 30000);
+      try {
+        const res = await authorized(
+          id,
+          path,
+          {
+            signal: AbortSignal.any([idle.signal, expiry.signal, signal]),
+            headers: { accept: "text/event-stream" },
+          },
+          identity,
+          true,
+        );
+        if (!res.ok) throw httpFailure(res);
+        if (
+          res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+          "text/event-stream"
+        )
+          throw invalid();
+        const reader = res.body?.getReader();
+        if (!reader) return;
+        try {
+          while (true) {
+            clearTimeout(timer);
+            timer = setTimeout(() => idle.abort(), 30000);
+            const part = await reader.read();
+            if (session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+            if (part.done) break;
+            onBytes(part.value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } catch (error) {
+        expiry.signal.throwIfAborted();
+        throw error;
+      } finally {
+        clearTimeout(expiryTimer);
+        clearTimeout(timer);
+        idle.abort();
+      }
+    },
+    async shareDrain() {
+      return [];
+    },
+    async shareAck(id) {
+      pending.delete(id);
+    },
+    async revoke(id) {
+      revoke(id);
+    },
+    async approveRotation(id, expected) {
+      if (pins.get(id)?.fingerprint !== expected) throw mismatch();
+      revoke(id);
+      pins.delete(id);
+      for (const [ep, owner] of origins) if (owner === id) origins.delete(ep);
+    },
+  };
+}

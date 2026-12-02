@@ -1,0 +1,444 @@
+.model-reference {
+  --app-bg: var(--color-background-body);
+  --app-surface: var(--color-background-surface);
+  --app-text: var(--color-text-primary);
+  --app-muted: var(--color-text-secondary);
+  --app-line: var(--color-border);
+  font-family: var(--reading-font, var(--font-family-body));
+  color: var(--app-text);
+  background: var(--app-surface);
+  display: flex;
+  flex-direction: column;
+  height: min(790px, calc(100dvh - 32px));
+  border-radius: 18px;
+  overflow: hidden;
+  min-width: 0;
+}
+.model-reference * {
+  box-sizing: border-box;
+}
+.model-reference h2,
+.model-reference h3,
+.model-reference p {
+  margin: 0;
+}
+.model-reference button:not(:where(.reference-source *)),
+.model-reference input:not(:where(.reference-source *)) {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+.model-reference button:not(:where(.reference-source *)) {
+  border: 1px solid var(--app-line);
+  border-radius: 9px;
+  background: transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+  min-height: 40px;
+}
+.model-reference button:disabled:not(:where(.reference-source *)) {
+  opacity: 0.5;
+  cursor: default;
+}
+.model-reference button:focus-visible:not(:where(.reference-source *)),
+.model-reference input:focus-visible:not(:where(.reference-source *)) {
+  outline: 2px solid var(--color-border-emphasized);
+  outline-offset: 2px;
+}
+.reference-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--app-line);
+}
+.reference-heading h2 {
+  font-size: 21px;
+  margin: 5px 0 9px;
+}
+.reference-target {
+  font-size: 12px;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
+.reference-target strong {
+  color: var(--app-text);
+  font-weight: 500;
+}
+.model-reference .reference-close {
+  border: 0;
+  font-size: 24px;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+.model-reference .eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--app-muted);
+}
+.model-reference .muted {
+  color: var(--app-muted);
+}
+.reference-body {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.reference-search {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 16px;
+  min-height: 0;
+  border-right: 1px solid var(--app-line);
+}
+.reference-search .field {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+}
+.reference-search > .field > input {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--app-line);
+  border-radius: 9px;
+  background: var(--app-bg);
+}
+.reference-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reference-source {
+  flex: 1;
+  min-width: 0;
+}
+.reference-source-control,
+.reference-filters > button {
+  min-height: 44px;
+}
+.model-settings .astryx-selector-search input:focus-visible {
+  outline: none;
+}
+.model-settings .astryx-selector-search:focus-within {
+  outline: 2px solid var(--color-border-emphasized);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+.reference-list-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+.reference-list-status span {
+  display: block;
+  width: 100%;
+}
+.reference-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  min-height: 0;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.model-reference .reference-result {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  padding: 13px 12px;
+  border-color: transparent;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+.model-reference .reference-result[aria-pressed="true"] {
+  background: var(--app-bg);
+  border-color: var(--color-border-emphasized);
+}
+.reference-result strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.reference-result code {
+  font-size: 11px;
+  white-space: normal;
+}
+.reference-result span,
+.reference-result small {
+  font-size: 11px;
+  color: var(--app-muted);
+}
+.reference-detail {
+  padding: 24px;
+  overflow: auto;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+.reference-detail header {
+  display: grid;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.reference-detail h3 {
+  font-size: 22px;
+}
+.reference-detail header code {
+  font-size: 12px;
+}
+.reference-detail header .muted {
+  font-size: 12px;
+}
+.reference-explanation {
+  font-size: 12px;
+  color: var(--app-muted);
+  line-height: 1.7;
+  margin: 18px 0 !important;
+}
+.reference-quick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.reference-quick button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.reference-quick span {
+  margin-left: auto;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+.reference-group {
+  border-top: 1px solid var(--app-line);
+}
+.reference-group summary {
+  cursor: pointer;
+  min-height: 48px;
+  padding: 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.reference-group summary span {
+  float: right;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--app-muted);
+}
+.reference-group > p {
+  font-size: 12px;
+  line-height: 1.6;
+  padding-bottom: 14px;
+}
+.reference-field {
+  padding: 13px 0;
+  border-top: 1px solid color-mix(in srgb, var(--app-line) 55%, transparent);
+}
+.reference-field > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.reference-field input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.reference-field label small {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+.reference-values {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0 0 24px;
+  font-size: 12px;
+}
+.reference-values > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reference-values small {
+  font-size: 10px;
+  color: var(--app-muted);
+}
+.reference-values pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.65;
+  margin: 0;
+  font-family: var(--font-family-mono, monospace);
+  padding: 8px;
+  border-radius: 7px;
+  background: var(--app-bg);
+}
+.reference-values strong {
+  font-weight: 500;
+}
+.reference-warning {
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 8px 0 0 24px !important;
+  color: var(--app-muted);
+}
+.reference-unchanged .reference-values {
+  opacity: 0.65;
+}
+.reference-placeholder {
+  padding: 70px 10px;
+  display: grid;
+  gap: 18px;
+  line-height: 1.8;
+}
+.reference-placeholder h3 {
+  font-size: 19px;
+}
+.reference-placeholder p {
+  font-size: 13px;
+}
+.reference-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--app-line);
+  flex-shrink: 0;
+}
+.reference-footer > div {
+  margin-right: auto;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.reference-footer small {
+  font-size: 10px;
+  color: var(--app-muted);
+}
+.model-reference .primary-action {
+  background: var(--app-text);
+  color: var(--app-surface);
+  border-color: transparent;
+}
+.reference-back {
+  display: none;
+}
+.reference-applied {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+@media (max-width: 700px) {
+  .model-reference {
+    height: calc(100dvh - 24px);
+    border-radius: 14px;
+  }
+  .reference-heading {
+    padding: 15px 14px 12px;
+  }
+  .reference-heading h2 {
+    font-size: 18px;
+    margin: 4px 0 8px;
+  }
+  .reference-target {
+    font-size: 11px;
+  }
+  .reference-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .reference-search {
+    flex: 1;
+    border: 0;
+    padding: 14px;
+    overflow: hidden;
+  }
+  .reference-detail {
+    display: none;
+    flex: 1;
+    padding: 14px;
+  }
+  .reference-show-detail .reference-search {
+    display: none;
+  }
+  .reference-show-detail .reference-detail {
+    display: block;
+  }
+  .reference-back {
+    display: block;
+    margin-bottom: 8px;
+  }
+  .reference-detail header {
+    gap: 3px;
+  }
+  .reference-explanation {
+    margin: 10px 0 !important;
+    font-size: 11px;
+  }
+  .reference-quick {
+    margin-bottom: 6px;
+  }
+  .reference-detail h3 {
+    font-size: 20px;
+  }
+  .reference-field > label {
+    min-height: 44px;
+  }
+  .reference-field input {
+    width: 20px;
+    height: 20px;
+  }
+  .reference-values {
+    padding-left: 0;
+    gap: 9px;
+  }
+  .reference-warning {
+    margin-left: 0 !important;
+  }
+  .reference-footer {
+    padding: 10px;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .reference-footer > div {
+    width: 100%;
+    font-size: 11px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .reference-footer small {
+    display: none;
+  }
+  .reference-footer button {
+    min-height: 44px;
+  }
+  .reference-footer .primary-action {
+    flex: 1;
+  }
+  .model-reference button:not(:where(.reference-source *)),
+  .model-reference input[type="search"]:not(:where(.reference-source *)) {
+    min-height: 44px;
+  }
+  .reference-quick {
+    gap: 5px;
+  }
+  .reference-quick button {
+    font-size: 11px;
+  }
+}

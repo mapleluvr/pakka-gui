@@ -1,0 +1,22 @@
+{
+  "name": "@pakka/gui-fleet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless multi-host endpoint registry, TOFU verifier, Modpack ABI negotiator, content-addressed bundle store, and fleet inbox for Pakka GUI",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@pakka/client": "0.1.0",
+    "@pakka/protocol": "0.1.0"
+  }
+}

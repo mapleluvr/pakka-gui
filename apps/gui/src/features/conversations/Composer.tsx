@@ -1,0 +1,613 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ComposerIcon } from "./ComposerIcons.js";
+import { Dictation } from "./Dictation.js";
+import { ThinkingPicker } from "./ThinkingPicker.js";
+import { Button } from "@astryxdesign/core/Button";
+import { MoreMenu } from "@astryxdesign/core/MoreMenu";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import type { UiContext } from "@pakka/webui-sdk";
+import type { AgentRef } from "@pakka/client/pocket";
+import type { ModelCatalogItem } from "@pakka/protocol/webui";
+import {
+  describeFailure,
+  requestSignal,
+  type PakkaConnection,
+} from "../../integrations/pakka/connection.js";
+import { exactModel, modelKey, modelSelectionProblem } from "./modelCatalog.js";
+import { ConversationModelPicker } from "./ConversationModelPicker.js";
+import { dispatchExtensionCommand } from "../../integrations/pakka/extensions.js";
+import { useConversationConfiguration } from "./useConversationConfiguration.js";
+import { useExtensionCommand } from "./useExtensionCommand.js";
+import { ConversationSettings } from "./ConversationSettings.js";
+import {
+  useConversationInput,
+  type InputMode,
+} from "./useConversationInput.js";
+
+import {
+  inputModeLabel,
+  inputModeDescription,
+  sendLabel,
+} from "./input-labels.js";
+
+export function Composer({
+  ui,
+  connection,
+  target,
+  changed,
+  onSubmitted,
+  disabled,
+  running,
+  settingsTarget,
+  stopTarget,
+}: {
+  settingsTarget: HTMLElement | null;
+  stopTarget(element: HTMLDivElement | null): void;
+  ui: UiContext;
+  connection: PakkaConnection;
+  target: AgentRef;
+  changed(): void;
+  onSubmitted?(): void;
+  disabled: boolean;
+  running: boolean;
+}) {
+  const config = useConversationConfiguration(ui, connection, target, changed);
+  const delivery = useConversationInput(ui, connection, target, changed);
+  const extensionCommand = useExtensionCommand(ui, connection, target, changed);
+  const [draft, setDraft] = useState(() => {
+    for (const pending of [delivery.pending, extensionCommand.pending]) {
+      if (pending && pending !== "unreadable") return pending.text;
+    }
+    return "";
+  });
+  const [mode, setMode] = useState<InputMode>(() =>
+    delivery.pending && delivery.pending !== "unreadable"
+      ? delivery.pending.mode
+      : "prompt",
+  );
+  const [picker, setPicker] = useState<"model" | "thinking" | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [multiline, setMultiline] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const commandPending = useRef(false);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const composerSignal = useMemo(
+    () => AbortSignal.any([ui.signal, connection.signal]),
+    [ui.signal, connection.signal],
+  );
+  const busy =
+    disabled ||
+    config.busy ||
+    delivery.busy ||
+    extensionCommand.busy ||
+    resolving;
+  const configurable =
+    !!config.configuration?.canConfigure &&
+    config.supportsRequests &&
+    !config.unconfirmed &&
+    !busy &&
+    !running;
+  const alive = () => !ui.signal.aborted && !connection.signal.aborted;
+  function closePicker() {
+    setPicker(null);
+    input.current?.focus();
+  }
+  async function choose(item: ModelCatalogItem, command = false) {
+    const problem = modelSelectionProblem(item);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (await config.configure({ model: modelKey(item) })) {
+      if (command) setDraft("");
+      closePicker();
+    }
+  }
+  const setThinkingOpen = useCallback((open: boolean) => {
+    setPicker((previous) =>
+      open ? "thinking" : previous === "thinking" ? null : previous,
+    );
+  }, []);
+  function canChooseThinking() {
+    if (!configurable) {
+      setError("当前 Conversation 不能修改模型设置，请先读取配置并核对权限。");
+      return false;
+    }
+    if (!config.model?.thinkingLevels.length) {
+      setError("当前模型没有可配置的 Thinking 级别。");
+      return false;
+    }
+    return true;
+  }
+  async function thinking(value: string, command = false) {
+    if (!canChooseThinking()) return;
+    const level = config.model?.thinkingLevels.find((item) => item === value);
+    if (!level) {
+      setError("当前模型不支持该 Thinking 级别。");
+      return;
+    }
+    setError(null);
+    if (await config.configure({ thinkingLevel: level })) {
+      if (command) setDraft((current) => (current === draft ? "" : current));
+      setThinkingOpen(false);
+    }
+  }
+  async function submit(selectedMode: InputMode = mode) {
+    if (
+      draft.trim() === "/model" &&
+      !delivery.pending &&
+      !extensionCommand.pending
+    ) {
+      setPicker("model");
+      return;
+    }
+    if (
+      busy ||
+      config.unconfirmed ||
+      commandPending.current ||
+      !draft.trim() ||
+      delivery.pending ||
+      extensionCommand.pending
+    )
+      return;
+    const text = draft.trim();
+    setError(null);
+    if (text === "/thinking") {
+      if (canChooseThinking()) setThinkingOpen(true);
+      return;
+    }
+    if (text.startsWith("/model ")) {
+      commandPending.current = true;
+      setResolving(true);
+      try {
+        const item = await exactModel(
+          connection,
+          text.slice(7).trim(),
+          requestSignal(ui.signal, connection),
+        );
+        if (alive()) await choose(item, true);
+      } catch (reason) {
+        if (alive()) setError(describeFailure(reason));
+      } finally {
+        commandPending.current = false;
+        if (alive()) setResolving(false);
+      }
+      return;
+    }
+    if (text.startsWith("/thinking ")) {
+      await thinking(text.slice(10).trim(), true);
+      return;
+    }
+    if (text.startsWith("/")) {
+      commandPending.current = true;
+      setResolving(true);
+      try {
+        const handled = await dispatchExtensionCommand(
+          connection,
+          ui,
+          text,
+          config.currentTarget(),
+          (call, title, effect) =>
+            extensionCommand.run(call, draft, title, effect),
+        );
+        if (!alive()) return;
+        if (handled) {
+          setDraft((current) => (current === draft ? "" : current));
+          return;
+        }
+      } catch (reason) {
+        if (alive()) setError(describeFailure(reason));
+        return;
+      } finally {
+        commandPending.current = false;
+        if (alive()) setResolving(false);
+      }
+    }
+    if (await delivery.submit(config.currentTarget(), draft, selectedMode)) {
+      setDraft((current) => (current === draft ? "" : current));
+      onSubmitted?.();
+    }
+  }
+  useLayoutEffect(() => {
+    const element = input.current;
+    if (!element) return;
+    // Measure wrapping at the compact width so expanding cannot make the
+    // same text collapse again on the next ResizeObserver callback.
+    const probe = element.cloneNode() as HTMLTextAreaElement;
+    probe.removeAttribute("id");
+    probe.removeAttribute("placeholder");
+    probe.setAttribute("aria-hidden", "true");
+    probe.tabIndex = -1;
+    probe.disabled = true;
+    Object.assign(probe.style, {
+      position: "absolute",
+      visibility: "hidden",
+      pointerEvents: "none",
+      height: "0px",
+      minHeight: "0px",
+      overflow: "hidden",
+    });
+    element.parentElement?.append(probe);
+    const update = () => {
+      const width = element.clientWidth;
+      if (!width) return;
+      const form = element.closest("form")!;
+      const actions = form.querySelector(".composer-actions")!;
+      // The expanded grid stretches the actions container. Measure its visible
+      // controls so both layouts use the same compact-width reference.
+      const controls = Array.from(actions.children)
+        .map((child) => child.getBoundingClientRect().width)
+        .filter((width) => width > 0);
+      const actionWidth =
+        controls.reduce((sum, width) => sum + width, 0) +
+        Math.max(0, controls.length - 1) *
+          (parseFloat(getComputedStyle(actions).columnGap) || 0);
+      const compactWidth = matchMedia("(max-width: 700px)").matches
+        ? width
+        : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
+      probe.style.width = compactWidth + "px";
+      probe.value = draft;
+      const style = getComputedStyle(element);
+      const singleLine =
+        parseFloat(style.lineHeight) +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom);
+      setMultiline(
+        draft.length > 0 &&
+          (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
+      );
+      element.style.height = "0px";
+      element.style.height =
+        Math.min(element.scrollHeight, Math.min(240, innerHeight * 0.28)) +
+        "px";
+    };
+    update();
+    let lastWidth = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (lastWidth !== element.clientWidth) {
+        lastWidth = element.clientWidth;
+        update();
+      }
+    });
+    observer.observe(element);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      probe.remove();
+      window.removeEventListener("resize", update);
+    };
+  }, [draft, expanded]);
+  const cannotSend =
+    busy ||
+    !!config.unconfirmed ||
+    !draft.trim() ||
+    !!delivery.pending ||
+    !!extensionCommand.pending;
+  const modelLabel = config.configuration?.current?.model ?? "选择模型";
+  return (
+    <section className="composer flow" aria-label="Conversation 输入">
+      {settingsTarget &&
+        createPortal(
+          <ConversationSettings
+            compact
+            ui={ui}
+            connection={connection}
+            config={config}
+            disabled={busy}
+            running={running}
+          />,
+          settingsTarget,
+        )}
+      {config.unconfirmed && (
+        <div role="status" className="flow compact">
+          <p className="identifier">
+            {config.pending === "unreadable"
+              ? "本地配置原请求不可读，请保留记录；当前已阻止继续提交。"
+              : `配置原请求 ${config.pending?.requestId} 的结果尚未确认，当前已阻止重复保存。`}
+          </p>
+          <Button
+            label="核对配置原请求"
+            variant="ghost"
+            isDisabled={config.busy || config.pending === "unreadable"}
+            onClick={() => {
+              void config.reconcile();
+            }}
+          />
+        </div>
+      )}
+      <form
+        className="floating-composer"
+        data-multiline={multiline || undefined}
+        data-running={running || undefined}
+        onSubmit={(event) => {
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          if (!running) void submit();
+        }}
+      >
+        <div className="composer-mode">
+          <MoreMenu
+            label={`输入方式：${inputModeLabel[mode]}`}
+            alignment="start"
+            placement="above"
+            icon={<ComposerIcon name="plus" />}
+            items={[
+              ...(["prompt", "steer", "followUp"] as const).map((value) => ({
+                label: inputModeLabel[value],
+                description: inputModeDescription[value],
+                onClick: () => setMode(value),
+              })),
+              ...(running
+                ? [
+                    {
+                      label: "以 Steering 发送当前草稿",
+                      description: "在下一次可介入时调整当前工作",
+                      isDisabled: cannotSend,
+                      onClick: () => {
+                        void submit("steer");
+                      },
+                    },
+                    {
+                      label: "以 Follow-up 发送当前草稿",
+                      description: "等待当前这轮结束后执行",
+                      isDisabled: cannotSend,
+                      onClick: () => {
+                        void submit("followUp");
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {mode !== "prompt" && (
+            <span className="composer-mode-mark" aria-hidden="true">
+              {mode === "steer" ? "S" : "F"}
+            </span>
+          )}
+        </div>
+        <div className="composer-draft">
+          <textarea
+            ref={input}
+            aria-label="消息或命令"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            rows={1}
+            placeholder="Where all miracles begin."
+            autoComplete="off"
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.repeat &&
+                !event.nativeEvent.isComposing &&
+                event.nativeEvent.keyCode !== 229
+              ) {
+                event.preventDefault();
+                if (!running || mode !== "prompt") void submit();
+              }
+            }}
+          />
+        </div>
+        <button
+          type="button"
+          className="composer-expand reader-action"
+          aria-label="展开编辑"
+          title="展开编辑"
+          onClick={() => setExpanded(true)}
+        >
+          <ComposerIcon name="expand" />
+        </button>
+        <div className="composer-actions">
+          <div className="composer-model-group">
+            <button
+              type="button"
+              className="toolbar-choice composer-model-control"
+              onClick={() => setPicker("model")}
+              aria-label={`选择模型：${modelLabel}`}
+              title={modelLabel}
+            >
+              {modelLabel.slice(modelLabel.indexOf("/") + 1)}
+            </button>
+            <ThinkingPicker
+              owner={input}
+              levels={config.model?.thinkingLevels ?? []}
+              current={config.configuration?.current?.thinkingLevel}
+              disabled={!configurable}
+              open={picker === "thinking"}
+              onOpenChange={setThinkingOpen}
+              onChoose={(level) => {
+                void thinking(level, draft.trim() === "/thinking");
+              }}
+              signal={composerSignal}
+            />
+          </div>
+          {!running && (
+            <Dictation
+              compact
+              key={JSON.stringify(config.currentTarget())}
+              box={input}
+              signal={composerSignal}
+              enabled={
+                !busy &&
+                !config.unconfirmed &&
+                !delivery.pending &&
+                !extensionCommand.pending &&
+                !expanded
+              }
+              onText={setDraft}
+            />
+          )}
+          <div className="composer-primary-slot" ref={stopTarget}>
+            {!running && !!draft.trim() && (
+              <button
+                type="submit"
+                className="composer-primary"
+                aria-label={sendLabel[mode]}
+                title={sendLabel[mode]}
+                disabled={cannotSend}
+              >
+                <ComposerIcon name="send" />
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+      <Dialog
+        isOpen={expanded}
+        onOpenChange={setExpanded}
+        aria-label="展开编辑消息"
+        width="min(960px, calc(100vw - 24px))"
+      >
+        <div className="dialog-content flow composer-editor">
+          <header className="pane-heading">
+            <h2>编辑消息</h2>
+            <button
+              className="reader-action"
+              type="button"
+              aria-label="收起编辑"
+              onClick={() => setExpanded(false)}
+            >
+              <ComposerIcon name="close" />
+            </button>
+          </header>
+          <TextArea
+            label="消息草稿"
+            isLabelHidden
+            value={draft}
+            onChange={setDraft}
+            rows={14}
+            placeholder="Where all miracles begin."
+          />
+          <div className="actions">
+            <Button
+              label="完成编辑"
+              onClick={() => {
+                setExpanded(false);
+                input.current?.focus();
+              }}
+            />
+          </div>
+        </div>
+      </Dialog>
+      {(error ?? config.error ?? delivery.error ?? extensionCommand.error) && (
+        <p role="alert" className="error-text">
+          {error ?? config.error ?? delivery.error ?? extensionCommand.error}
+        </p>
+      )}
+      {extensionCommand.result && (
+        <details className="pending-input-original command-result">
+          <summary>
+            命令已返回 · {extensionCommand.result.original.title}
+          </summary>
+          <p className="muted">
+            这里只确认命令返回；后续工作的状态请在所属页面核对。
+          </p>
+          <pre>
+            {JSON.stringify(extensionCommand.result.operation.value, null, 2)}
+          </pre>
+          <p className="identifier">
+            原请求 {extensionCommand.result.original.requestId}
+          </p>
+        </details>
+      )}
+      {extensionCommand.pending && (
+        <div
+          role="status"
+          className="input-pending flow compact command-pending"
+        >
+          {extensionCommand.pending === "unreadable" ? (
+            <p>本地命令原请求不可读。请保留记录，当前已阻止重复提交。</p>
+          ) : (
+            <>
+              <p>命令结果尚未确认，已保留原请求并阻止重复提交。</p>
+              <details className="pending-input-original">
+                <summary>原命令 · {extensionCommand.pending.title}</summary>
+                <pre>{extensionCommand.pending.text}</pre>
+                <p className="identifier">
+                  原请求 {extensionCommand.pending.requestId}
+                </p>
+              </details>
+              <Button
+                label="核对命令原请求"
+                variant="ghost"
+                isDisabled={extensionCommand.busy}
+                onClick={() => {
+                  setError(null);
+                  void extensionCommand.check().then((acceptedText) => {
+                    if (alive() && acceptedText !== undefined)
+                      setDraft((current) =>
+                        current === acceptedText ? "" : current,
+                      );
+                  });
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
+      {delivery.pending && (!delivery.busy || delivery.checking) && (
+        <section
+          aria-label="待确认的消息"
+          className="input-pending flow compact"
+        >
+          {delivery.pending === "unreadable" ? (
+            <p>本地待核对记录不可读。请保留原记录，当前已阻止重复提交。</p>
+          ) : (
+            <>
+              <p>还不能确认这条消息是否已送达。</p>
+              <details className="pending-input-original">
+                <summary>
+                  {inputModeLabel[delivery.pending.mode]} · 「
+                  {delivery.pending.text.slice(0, 32)}
+                  {delivery.pending.text.length > 32 ? "…" : ""}」
+                </summary>
+                <pre>{delivery.pending.text}</pre>
+                <p className="identifier">
+                  原请求 {delivery.pending.requestId}
+                </p>
+              </details>
+              {delivery.pending.receiptId || delivery.pending.target ? (
+                <Button
+                  label={
+                    delivery.checking ? "正在查看发送状态…" : "查看发送状态"
+                  }
+                  variant="ghost"
+                  isDisabled={busy}
+                  onClick={() => {
+                    void delivery.check().then((acceptedText) => {
+                      if (alive() && acceptedText !== undefined)
+                        setDraft((current) =>
+                          current === acceptedText ? "" : current,
+                        );
+                    });
+                  }}
+                />
+              ) : (
+                <p className="muted">
+                  原记录缺少提交时的运行绑定，请保留原请求记录。
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
+      {picker === "model" && (
+        <ConversationModelPicker
+          key={JSON.stringify(target)}
+          currentModel={config.configuration?.current?.model}
+          connection={connection}
+          ui={ui}
+          close={closePicker}
+          choose={(item) => choose(item, draft.trim() === "/model")}
+          disabled={!configurable}
+        />
+      )}
+    </section>
+  );
+}

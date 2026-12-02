@@ -1,0 +1,159 @@
+.provider-overview {
+  min-width: 0;
+}
+.provider-navigation section {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 8px;
+}
+.provider-navigation h3 {
+  margin: 6px 8px;
+  color: var(--app-muted);
+  font-size: 0.78rem;
+}
+.model-settings .provider-navigation button {
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
+  min-height: 44px;
+  text-align: start;
+}
+.model-settings .provider-navigation button[aria-pressed="true"] {
+  background: var(--color-background-muted);
+  border-color: var(--app-line);
+}
+.provider-navigation small {
+  color: var(--app-muted);
+}
+.directory-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.directory-heading h3 small,
+.row-copy small,
+.row-marks,
+.model-defaults,
+.provider-account small {
+  color: var(--app-muted);
+}
+.provider-account {
+  padding: 16px 0;
+  border-block: 1px solid var(--app-line);
+}
+.provider-models h3 small {
+  font-weight: 400;
+  font-size: 0.8em;
+  margin-inline-start: 5px;
+}
+.directory-rows {
+  display: grid;
+  min-width: 0;
+}
+.model-settings .directory-rows button.directory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 63px;
+  text-align: start;
+  border: 0;
+  border-bottom: 1px solid var(--app-line);
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 6px;
+}
+.model-settings .directory-rows .directory-row:hover:not(:disabled) {
+  background: var(--color-background-muted);
+}
+.row-copy,
+.model-defaults {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.row-copy strong {
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+.row-copy small,
+.row-marks,
+.model-defaults small {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.row-marks {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+.row-marks:empty {
+  display: none;
+}
+.directory-row > svg {
+  grid-column: 3;
+  justify-self: end;
+}
+.model-defaults {
+  border-inline-start: 2px solid var(--app-line);
+  padding-inline-start: 12px;
+}
+@media (min-width: 701px) {
+  .model-settings .connection-layout {
+    grid-template-columns: minmax(178px, 0.82fr) minmax(0, 2.5fr);
+  }
+  .model-settings .connection-nav {
+    padding-inline: 14px;
+  }
+}
+@media (max-width: 700px) {
+  /* Directory-level controls stay on the provider list. Keep pending/error feedback visible in detail. */
+  .model-settings:has(.connection-layout[data-list="false"]) > .feature-heading,
+  .model-settings:has(.connection-layout[data-list="false"])
+    > .feature-heading
+    + .muted {
+    display: none;
+  }
+  .model-settings .provider-overview > .directory-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .model-settings .back-list {
+    justify-self: start;
+  }
+  .directory-row .row-copy small {
+    overflow-wrap: anywhere;
+  }
+  .model-settings .directory-rows button.directory-row {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    gap: 4px 8px;
+  }
+  .directory-row > .row-copy {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .directory-row > .row-marks {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .directory-row > svg {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .directory-heading {
+    gap: 8px;
+  }
+  .provider-overview {
+    gap: 14px;
+  }
+  .connection-nav .connection-list {
+    max-height: none;
+  }
+}

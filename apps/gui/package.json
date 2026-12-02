@@ -1,0 +1,14 @@
+{
+  "name": "@pakka/gui-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pakka GUI Desktop Fleet Workbench & Mobile Companion application built with React 19, Meta StyleX, and Astryx",
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@pakka/gui-sdk": "0.1.0",
+    "@pakka/gui-fleet": "0.1.0"
+  }
+}

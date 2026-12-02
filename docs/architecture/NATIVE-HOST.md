@@ -1,0 +1,26 @@
+# Pakka GUI 原生宿主契约（Tauri v2 & Native Bridge）
+
+本文档定义 `apps/tauri/` 中 Rust 原生宿主（`pakka-gui-native`）与 TypeScript 桥接层（`@pakka/gui-tauri-bridge`）的能力边界与接口规范。
+
+## 1. 设计目标
+
+1. **跨网段无障碍直连**：在桌面（Windows / macOS / Linux）与移动端（Android / iOS）通过 Rust 原生 HTTP/SSE 客户端直连本机、局域网或 EasyTier P2P（如 `http://10.144.x.x:8854`）节点，绕过浏览器 WebView 的 CORS、HTTPS Mixed Content 与 Private Network Access 限制。
+2. **TOFU（Trust On First Use）节点公钥指纹锁定**：首次配对或连接某 `nodeId` 时锁定其 `ed25519-sha256:<hex>` 指纹，并在 Rust 层直接用 Ed25519 公钥校验 `/pakka-webui/ping` 签名；若同一 `nodeId` 后续返回不同公钥指纹，立即硬阻断请求并要求用户显式人工复核。
+3. **凭据零进入页面存储**：各节点的 `sessionToken`（Bearer 令牌）仅保存在原生安全凭据仓（支持加密持久化后端与内存隔离测试后端），前端 JS 仅以 `nodeId` 引用已授信会话，由原生层在出站请求自动注入 `Authorization: Bearer <token>`！
+4. **配对 URI 与系统分享队列**：解析 `pakka://pair?...` 深度链接与移动端系统 Share Sheet 投递载荷（文本、URL、文件引用），供 GUI 前台消费。
+
+## 2. Rust 核心模块划分（`apps/tauri/src-tauri` 或 `apps/tauri/crates/host-core`）
+
+为保证无 GUI 窗口环境下也能通过 `cargo test` 100% 验证核心逻辑，将纯宿主能力抽离为独立 Rust 库 crate `pakka-gui-host-core`，再由 Tauri 壳层薄封装为 `#[tauri::command]`：
+
+1. `pairing`：严格解析与校验 `pakka://pair?v=1&...` URI（校验 `nodeId` 格式、`ed25519-sha256` 指纹格式、候选 `http/https` URL 规范性、一次性 `token` 长度边界）。
+2. `tofu`：管理 `nodeId -> PinnedNode { nodeId, fingerprint, publicKeySpkiBase64, pinnedAt, alias, endpoints }`，并实现 `verify_ping_signature(ping_payload, expected_fingerprint)`（使用 `ed25519-dalek` + `sha2` + `base64` 完整校验 SPKI 公钥哈希与 `pakka-ping-v1\n...` 签名！）。
+3. `vault`：定义 `CredentialVault` trait（提供 `MemoryVault` 与基于文件锁/系统凭据的受保护实现），支持 `store_token(node_id, token, expires_at)`、`get_valid_token(node_id, now_ms)`、`revoke_token(node_id)`；令牌绝不序列化进普通日志或 Debug 输出（实现自定义 `Debug` 脱敏）。
+4. `transport`：基于 `reqwest`（`rustls-tls`）实现有界 HTTP JSON/Binary 请求与分块 SSE 转发，自动从 `vault` 注入 `Authorization: Bearer <token>`，限制最大响应体积（默认 JSON 8 MiB、插件资产 32 MiB）与连接超时。
+5. `share_inbox`：有界 FIFO 队列（上限 32 条），暂存来自系统 Share Sheet 或 Deep Link 的待投递项 `SharedCaptureItem { id, receivedAt, title, text, url, targetHint }`，支持幂等消费确认 `ack_share_item(id)`。
+
+## 3. TypeScript 桥接包（`apps/tauri/bridge` — `@pakka/gui-tauri-bridge`）
+
+提供运行时无关的 `GuiNativeHost` 接口及两种适配器：
+- `createTauriNativeHost(invoke, listen)`：对接 Tauri v2 IPC。
+- `createBrowserFallbackHost(options)`：在纯浏览器 / PWA 开发预览下仅使用内存 `Map` 保管当次会话令牌（不写 `localStorage`），通过标准 `fetch` 工作，使 `apps/gui` 在浏览器与原生 App 中共享完全一致的调用代码。

@@ -1,0 +1,85 @@
+.conversation-plugin-menu {
+  border-top: 1px solid var(--app-line);
+  margin-block: 0.5rem;
+  padding-top: 0.5rem;
+  min-width: 0;
+}
+.plugin-menu-entry {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  min-height: 48px;
+  padding: 0.4rem 0.5rem;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.plugin-menu-entry:hover {
+  background: color-mix(in srgb, var(--app-accent) 7%, transparent);
+}
+.plugin-menu-entry > svg {
+  flex-shrink: 0;
+}
+.plugin-menu-entry > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-menu-entry small {
+  display: block;
+  color: var(--app-muted);
+  font-size: 0.76rem;
+  margin-top: 0.15rem;
+}
+.plugin-entry-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1rem;
+  max-height: calc(100dvh - 48px);
+  min-height: 0;
+}
+.plugin-entry-picker h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.plugin-entry-picker p {
+  margin: 0;
+}
+.plugin-entry-filters {
+  display: flex;
+  gap: 0.6rem;
+}
+.plugin-entry-filters > * {
+  flex: 1;
+  min-width: 0;
+}
+.plugin-entry-results {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.plugin-entry-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--app-line);
+}
+.plugin-entry-row > .icon-button {
+  flex-shrink: 0;
+}
+.plugin-entry-row [aria-pressed="true"] {
+  color: var(--app-accent);
+}
+@media (max-width: 480px) {
+  .plugin-entry-filters {
+    flex-direction: column;
+  }
+  .plugin-entry-filters select {
+    max-width: 100%;
+  }
+}

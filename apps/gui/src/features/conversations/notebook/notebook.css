@@ -1,0 +1,389 @@
+.notebook {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.notebook button {
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-height: 44px;
+}
+.notebook button:hover {
+  background: var(--color-background-muted);
+}
+.notebook button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.notebook-tabs,
+.notebook-tools,
+.note-editor nav,
+.note-editor footer,
+.pin-card header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.notebook-tabs {
+  border-bottom: 1px solid var(--app-line);
+  margin-bottom: 12px;
+}
+.notebook-tabs[hidden] {
+  display: none;
+}
+.notebook-tabs button {
+  border-radius: 0;
+  color: var(--app-muted);
+  border-bottom: 2px solid transparent;
+  padding-inline: 4px;
+  margin-inline-end: 18px;
+}
+.notebook-tabs [aria-selected="true"] {
+  color: var(--app-text);
+  border-color: currentColor;
+}
+.notebook-tabs small {
+  margin-inline-start: 6px;
+}
+.notebook-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.notebook-view[data-editing] {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.notebook-tools {
+  margin-bottom: 12px;
+}
+.notebook-tools input,
+.note-editor input,
+.note-editor textarea {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--app-line);
+  padding: 10px;
+  border-radius: 8px;
+  font: inherit;
+}
+.notebook-tools input {
+  flex: 1;
+  min-height: 44px;
+  font-size: 0.85rem;
+}
+.notebook .note-create {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding-inline: 6px;
+  font-size: 0.85rem;
+}
+.notebook svg {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.notebook .note-primary {
+  background: var(--app-accent);
+  color: var(--app-background);
+  white-space: nowrap;
+  font-weight: 600;
+}
+.note-row,
+.pin-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--app-line);
+}
+.notebook .note-main,
+.notebook button.note-row {
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 6px;
+}
+.notebook button.note-row {
+  display: block;
+  width: 100%;
+  border-radius: 0;
+}
+.note-main strong,
+.note-row > strong,
+.pin-card strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.notebook-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--app-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+  margin: 7px 0;
+  font-size: 0.85rem;
+}
+.notebook small {
+  color: var(--app-muted);
+  font-size: 0.75rem;
+  line-height: 1.65;
+}
+.notebook .note-pin {
+  color: var(--app-muted);
+  margin-top: 4px;
+  min-width: 44px;
+}
+.pin-card {
+  display: block;
+}
+.pin-card header {
+  margin-bottom: 6px;
+  color: var(--app-muted);
+}
+.pin-card header button {
+  margin-inline-start: auto;
+}
+.notebook-link {
+  color: var(--app-accent) !important;
+}
+.note-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.note-editor nav {
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 12px;
+}
+.note-editor nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  padding-inline: 6px;
+}
+.note-editor nav button:first-child {
+  margin-inline-end: auto;
+}
+.note-back {
+  transform: rotate(180deg);
+}
+.note-editor-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scrollbar-gutter: stable;
+}
+.note-editor .note-title {
+  border: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 8px 0;
+}
+.note-editor textarea {
+  min-height: 230px;
+  border: 0;
+  resize: vertical;
+  line-height: 1.9;
+  padding: 14px 0;
+  font-size: 0.9rem;
+}
+.note-editor pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.note-source {
+  border-inline-start: 2px solid var(--app-line);
+  padding-inline: 12px;
+  margin: 16px 0;
+}
+.note-source strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+.note-editor footer {
+  border-top: 1px solid var(--app-line);
+  margin-top: 14px;
+  padding-top: 12px;
+  gap: 6px;
+}
+.note-editor footer small {
+  margin-inline-end: auto;
+}
+.note-editor footer small span {
+  display: block;
+  font-size: 0.65rem;
+}
+.note-editor footer button {
+  font-size: 0.8rem;
+  padding-inline: 8px;
+}
+.note-editor [role="alert"] {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+}
+.notebook-empty {
+  padding: 36px 8px;
+  color: var(--app-muted);
+  text-align: left;
+  line-height: 1.8;
+  font-size: 0.85rem;
+}
+.notebook-empty strong {
+  display: block;
+  color: var(--app-text);
+  font-weight: 500;
+}
+.notebook-empty p {
+  margin: 10px 0;
+}
+.conversation-panel[data-kind="notes"] .conversation-panel-body {
+  padding: 10px 22px 20px;
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.conversation-panel[data-kind="notes"] .conversation-panel-heading {
+  border-bottom: 0;
+  padding: 10px 12px 4px 22px;
+}
+.notebook-entry[aria-expanded="true"] {
+  background: var(--color-background-muted);
+  color: var(--app-accent);
+}
+.pin-card[data-selected] {
+  border-inline-start: 2px solid var(--app-accent);
+  padding-inline-start: 10px;
+}
+.located-content {
+  padding: 12px;
+  border: 1px solid var(--app-accent);
+  border-radius: 10px;
+}
+.located-content header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel-subtitle {
+  display: block;
+  font-weight: 400;
+  color: var(--app-muted);
+  font-size: 0.73rem;
+  margin-bottom: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .notebook-view {
+    animation: notebook-enter 180ms ease-out;
+  }
+  @keyframes notebook-enter {
+    from {
+      opacity: 0;
+      transform: translateY(7px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+@media (min-width: 1280px) {
+  .conversation-view:has(.conversation-panel[data-kind="notes"]) {
+    grid-template-columns: minmax(0, 1fr) min(404px, 36%);
+    column-gap: 12px;
+  }
+  .conversation-view:has(.conversation-panel[data-kind="notes"])
+    > .conversation-heading {
+    grid-column: 1/-1;
+  }
+  .conversation-view:has(.conversation-panel[data-kind="notes"])
+    > :is(
+      .conversation-reading,
+      .compose-pane,
+      .conversation-reading-controls
+    ) {
+    grid-column: 1;
+  }
+  .conversation-view .conversation-panel[data-kind="notes"] {
+    z-index: 1;
+    grid-column: 2;
+    grid-row: 2/-1;
+    position: relative;
+    inset: auto;
+    margin: 0;
+    width: auto;
+    height: 100%;
+    max-width: none;
+    min-height: 0;
+    border-radius: 0;
+    border-width: 0 0 0 1px;
+    border-image: linear-gradient(
+        transparent,
+        var(--app-line) 8%,
+        var(--app-line) 90%,
+        transparent
+      )
+      1;
+    box-shadow: none;
+    background: transparent;
+  }
+  .conversation-panel[data-kind="notes"] .panel-reset {
+    display: none;
+  }
+  .conversation-panel[data-kind="notes"] .conversation-panel-handle {
+    cursor: default;
+  }
+}
+@media (max-width: 1279px) and (min-width: 641px) {
+  .conversation-panel[data-kind="notes"] {
+    height: 620px;
+  }
+}
+@media (max-width: 640px) {
+  .conversation-panel[data-kind="notes"] {
+    height: var(--notebook-height, calc(100dvh - var(--notebook-top, 104px)));
+    bottom: 0 !important;
+    top: var(--notebook-top, 104px) !important;
+    left: 0 !important;
+    width: 100% !important;
+    max-height: none !important;
+    border-radius: 16px 16px 0 0;
+  }
+  .conversation-panel[data-kind="notes"] .conversation-panel-body {
+    padding-inline: 16px;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .conversation-panel[data-kind="notes"] .conversation-panel-heading {
+    padding-inline: 16px 8px;
+  }
+}

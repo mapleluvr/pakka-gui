@@ -1,0 +1,13 @@
+/* Custom plugin content owns its geometry; the root contributes no backdrop or focus trap. */
+.plugin-surface-root {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+.plugin-surface-root > * {
+  pointer-events: auto;
+}
+.plugin-surface-root:empty {
+  display: none;
+}

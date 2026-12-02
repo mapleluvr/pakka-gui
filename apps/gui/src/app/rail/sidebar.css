@@ -1,0 +1,385 @@
+.workspace > .rail-sidebar {
+  padding: 0;
+  gap: 0;
+}
+.rail-shell {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-family: inherit;
+}
+.rail-shell button,
+.rail-dialog button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.rail-shell :is(a, button):focus-visible,
+.rail-dialog :is(a, button, input):focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: -2px;
+}
+.rail-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: color-mix(in srgb, var(--app-text) 4%, var(--app-surface));
+  border-right: 1px solid var(--app-line);
+  padding: 4px 0;
+}
+.rail-track > button,
+.rail-track > a,
+.rail-content > header button,
+.rail-end,
+.rail-dialog > header button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 7px;
+  position: relative;
+}
+.rail-track .rail-brand {
+  margin-bottom: 4px;
+}
+.rail-brand img,
+.rail-brand svg,
+.rail-brand picture {
+  width: 27px;
+  height: 27px;
+}
+.rail-track > button {
+  color: var(--app-muted);
+}
+.rail-track > button[aria-pressed="true"],
+.rail-row[data-current] {
+  color: var(--app-text);
+  background: color-mix(in srgb, var(--app-accent) 14%, var(--app-surface));
+}
+.rail-track > button:hover,
+.rail-row:hover,
+.rail-group:hover,
+.rail-content button:hover,
+.rail-dialog button:hover {
+  background-color: color-mix(in srgb, var(--app-accent) 9%, transparent);
+}
+.rail-track > .rail-account {
+  margin-top: auto;
+  font-family: Georgia, serif;
+  font-weight: bold;
+  color: var(--app-text);
+  font-size: 1.1rem;
+}
+.rail-account i {
+  position: absolute;
+  bottom: 6px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  background: var(--app-muted);
+  border: 1px solid var(--app-surface);
+  border-radius: 50%;
+}
+.rail-account i[data-online="true"] {
+  background: var(--app-accent);
+}
+.rail-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.rail-content > header,
+.rail-dialog > header {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: 52px;
+  border-bottom: 1px solid var(--app-line);
+  padding: 0 5px 0 12px;
+}
+.rail-content h2,
+.rail-dialog h2 {
+  font-size: 0.99rem;
+  margin: 0;
+  flex: 1;
+  line-height: 1.3;
+}
+.rail-content > header > h2 {
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+.rail-content svg,
+.rail-dialog svg {
+  display: block;
+  flex: none;
+}
+.rail-mode {
+  --app-selector-min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 8px 4px 12px;
+  color: var(--app-muted);
+  font-size: 0.76rem;
+}
+.rail-filter,
+.rail-dialog input {
+  font: inherit;
+  background: var(--app-surface);
+  color: var(--app-text);
+  border: 1px solid var(--app-line);
+  border-radius: 7px;
+  padding: 6px;
+  min-width: 0;
+}
+.rail-mode > :last-child {
+  flex: 0 1 8rem;
+  min-width: 0;
+}
+.rail-mode .astryx-selector {
+  font-size: inherit;
+  line-height: 20px;
+  padding: 3px 8px;
+}
+@media (pointer: coarse) {
+  .rail-mode {
+    --app-selector-min-height: 44px;
+  }
+}
+.rail-filter {
+  margin: 8px;
+  font-size: 0.83rem;
+}
+.rail-scroll {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 5px 8px;
+}
+.rail-scroll section + section {
+  margin-top: 7px;
+}
+button.rail-group {
+  padding: 4px;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 4px;
+  width: 100%;
+  font-size: 0.72rem;
+  color: var(--app-muted);
+  border-radius: 5px;
+}
+.rail-group svg {
+  width: 14px;
+  height: 14px;
+}
+.rail-group[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+.rail-group strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-group small {
+  margin-left: auto;
+}
+.rail-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 6px;
+}
+.rail-row > :is(a, .rail-entry-action) {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 0.85rem;
+  padding: 4px 6px 4px 9px;
+}
+.rail-row > :is(a, .rail-entry-action) > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--app-muted);
+}
+.rail-row > :is(a, .rail-entry-action) > span,
+.rail-content footer > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-row > :is(a, .rail-entry-action) small {
+  display: block;
+  color: var(--app-muted);
+  font-size: 0.7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail-entry-action {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+.rail-row[data-current] > a {
+  font-weight: 600;
+}
+.rail-end {
+  opacity: 0;
+}
+.rail-row:hover .rail-end,
+.rail-row:focus-within .rail-end,
+.rail-end.show {
+  opacity: 1;
+}
+.rail-end svg {
+  width: 19px;
+  height: 19px;
+}
+.rail-empty {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  padding: 8px;
+  line-height: 1.5;
+}
+.rail-content footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 8px;
+  border-top: 1px solid var(--app-line);
+  color: var(--app-muted);
+  font-size: 0.73rem;
+}
+.rail-content footer a,
+.rail-content footer button,
+.rail-text {
+  color: var(--app-accent);
+  font-weight: 600;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+}
+.rail-content footer button {
+  flex: none;
+}
+.rail-dialog,
+.rail-drawer {
+  color: var(--app-text);
+  background: var(--app-surface);
+  border: 1px solid var(--app-line);
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.rail-dialog::backdrop,
+.rail-drawer::backdrop {
+  background: #10181666;
+}
+.rail-dialog {
+  border-radius: 12px;
+  width: min(365px, calc(100vw - 24px));
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 12px;
+  box-shadow: 0 14px 48px #0002;
+}
+.rail-dialog header {
+  margin: -6px -4px 10px;
+  padding-left: 7px;
+}
+.rail-dialog > p {
+  margin: 8px 4px;
+}
+.rail-dialog input {
+  width: 100%;
+  height: 40px;
+}
+.rail-options {
+  max-height: 48dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 6px 0;
+}
+.rail-options > button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+  min-height: 44px;
+}
+.rail-dialog button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--app-accent) 13%, transparent);
+}
+.rail-dialog form {
+  border-top: 1px solid var(--app-line);
+  display: grid;
+  gap: 8px;
+  padding: 10px 4px;
+}
+.rail-dialog form label {
+  display: grid;
+  gap: 5px;
+  font-size: 0.85rem;
+}
+.rail-dialog form button {
+  color: var(--app-accent);
+  min-height: 44px;
+}
+.rail-dialog button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.rail-dialog .identity {
+  margin: 0;
+}
+.rail-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(324px, calc(100vw - 12px));
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: 0;
+  border-right: 1px solid var(--app-line);
+  border-radius: 0;
+}
+.rail-drawer .rail-end {
+  opacity: 1;
+}
+.rail-drawer footer {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (min-width: 761px) {
+  .workspace {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+}
+@media (pointer: coarse) {
+  .rail-end {
+    opacity: 1;
+  }
+}

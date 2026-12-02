@@ -371,6 +371,9 @@ export function attachPakkaExtensions(
           pack.errors.push({id:item.id,message:reason.message});
         }
       }
+      if (!signal.aborted) {
+        reports.update(reportScope, pack);
+      }
     }
     const rows = await connection.extensions.list(scope?.target, { signal });
     signal.throwIfAborted();

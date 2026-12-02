@@ -26,6 +26,13 @@ import {
   type Mode,
 } from "./rail/catalog.js";
 import { viewHref } from "../host/links.js";
+import { useFleet } from "../features/fleet/FleetContext.js";
+import {
+  endpointKindLabel,
+  nodeHealthTone,
+  useFleetUi,
+} from "../features/fleet/FleetUiContext.js";
+import { endpointKind } from "../features/fleet/roster.js";
 import "./rail/sidebar.css";
 type Ticket = NonNullable<ReturnType<UiRegistry["reopenTicket"]>>;
 type Props = {
@@ -276,6 +283,12 @@ export function WorkspaceNavigation({
           (e) => e.key === overlay.key,
         )
       : null;
+  const fleet = useFleet();
+  const fleetUi = useFleetUi();
+  const activeNode =
+    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
+    fleet.nodes[0] ??
+    null;
   const content = (
     <div className="rail-shell">
       <RailTrack
@@ -288,8 +301,49 @@ export function WorkspaceNavigation({
           dismiss();
         }}
         openAccount={() => show({ type: "account" })}
+        dismiss={dismiss}
       />
       <div className="rail-content">
+        {activeNode && (
+          <div className="rail-host-bar">
+            <button
+              type="button"
+              className="rail-host-switch"
+              onClick={() => {
+                dismiss();
+                fleetUi.openOverlay("roster");
+              }}
+              title="切换连接的 Pakka 主机"
+            >
+              <span
+                className="fleet-dot"
+                data-tone={nodeHealthTone(activeNode)}
+              />
+              <span className="rail-host-name">
+                {activeNode.alias || activeNode.displayName}
+              </span>
+              <span className="rail-host-rtt">
+                {activeNode.activeEndpoint
+                  ? endpointKindLabel(endpointKind(activeNode.activeEndpoint))
+                  : "离线"}
+                {activeNode.rttMs != null
+                  ? ` · ${Math.max(1, Math.round(activeNode.rttMs))}ms`
+                  : ""}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="rail-host-mod"
+              onClick={() => {
+                dismiss();
+                fleetUi.openOverlay("modpack");
+              }}
+              title="查看当前主机 Modpack 模组对齐"
+            >
+              Mods
+            </button>
+          </div>
+        )}
         <header>
           <h2>{labels[zone]}</h2>
           <button

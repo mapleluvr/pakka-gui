@@ -1,0 +1,457 @@
+/* Pakka GUI Fleet overlays, status indicators, Modpack inspector, pairing & mobile companion */
+
+.fleet-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--app-muted);
+}
+.fleet-dot[data-tone="healthy"] {
+  background: var(--color-text-success, #22c55e);
+}
+.fleet-dot[data-tone="degraded"] {
+  background: var(--color-text-warning, #f59e0b);
+}
+.fleet-dot[data-tone="blocked"] {
+  background: var(--color-text-error, #ef4444);
+}
+.fleet-dot[data-tone="idle"] {
+  background: var(--app-muted);
+}
+
+.fleet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--app-line);
+  background: var(--color-background-muted);
+  color: var(--app-muted);
+  font-size: 0.72rem;
+  font-weight: 550;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.fleet-pill[data-tone="ok"] {
+  color: var(--color-text-success, #1d6b42);
+  background: var(--color-success-muted, color-mix(in srgb, var(--app-surface) 88%, #22c55e));
+  border-color: color-mix(in srgb, var(--color-text-success, #22c55e) 28%, var(--app-line));
+}
+.fleet-pill[data-tone="warn"] {
+  color: var(--color-text-warning, #945c0c);
+  background: var(--color-warning-muted, color-mix(in srgb, var(--app-surface) 88%, #f59e0b));
+  border-color: color-mix(in srgb, var(--color-text-warning, #f59e0b) 28%, var(--app-line));
+}
+.fleet-pill[data-tone="err"] {
+  color: var(--color-text-error, #b42318);
+  background: var(--color-error-muted, color-mix(in srgb, var(--app-surface) 88%, #ef4444));
+  border-color: color-mix(in srgb, var(--color-text-error, #ef4444) 28%, var(--app-line));
+}
+.fleet-pill[data-tone="info"] {
+  color: var(--color-text-info, #26598f);
+  background: var(--color-info-muted, color-mix(in srgb, var(--app-surface) 88%, #3b82f6));
+  border-color: color-mix(in srgb, var(--color-text-info, #3b82f6) 28%, var(--app-line));
+}
+
+.fleet-mono {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* Modal Dialog Shell */
+.fleet-modal {
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(86dvh, 760px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--app-line);
+  border-radius: 14px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  box-shadow: var(--shadow-high, 0 18px 48px rgba(0, 0, 0, 0.35));
+}
+.fleet-modal::backdrop {
+  background: rgba(15, 17, 20, 0.48);
+  backdrop-filter: blur(2px);
+}
+.fleet-modal-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86dvh, 760px);
+  min-width: 0;
+}
+.fleet-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--app-line);
+}
+.fleet-modal-header h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+.fleet-modal-sub {
+  font-size: 0.78rem;
+  color: var(--app-muted);
+  margin-top: 2px;
+}
+.fleet-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.fleet-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--app-line);
+  font-size: 0.78rem;
+  color: var(--app-muted);
+}
+
+/* Buttons inside Fleet dialogs */
+.fleet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: 0.82rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+.fleet-btn:hover:not(:disabled) {
+  background: var(--color-background-muted);
+}
+.fleet-btn-primary {
+  background: var(--app-text);
+  color: var(--app-background);
+  border-color: var(--app-text);
+}
+.fleet-btn-primary:hover:not(:disabled) {
+  opacity: 0.88;
+  background: var(--app-text);
+}
+.fleet-btn-danger {
+  color: var(--color-text-error, #b42318);
+  border-color: color-mix(in srgb, var(--color-text-error, #ef4444) 35%, var(--app-line));
+}
+.fleet-icon-close {
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-muted);
+  display: inline-grid;
+  place-items: center;
+}
+.fleet-icon-close:hover {
+  background: var(--color-background-muted);
+  color: var(--app-text);
+}
+
+/* Roster Node Cards */
+.fleet-node-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  min-width: 0;
+}
+.fleet-node-card[data-selected="true"] {
+  border-color: var(--app-text);
+  background: color-mix(in srgb, var(--app-text) 4%, var(--app-surface));
+}
+.fleet-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fleet-node-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  min-width: 0;
+}
+.fleet-node-title span {
+  overflow-wrap: anywhere;
+}
+.fleet-route-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fleet-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
+.fleet-route-chip[data-elected="true"] {
+  color: var(--app-text);
+  border-color: var(--app-text);
+  font-weight: 600;
+}
+.fleet-node-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.fleet-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fleet-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  color: var(--app-text);
+  font-size: 0.84rem;
+}
+
+/* Pairing Preview Box */
+.fleet-pair-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+}
+.fleet-qr-mark {
+  width: 68px;
+  height: 68px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: #fff;
+  display: block;
+}
+.fleet-endpoint-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  cursor: pointer;
+  font-size: 0.82rem;
+}
+
+/* Modpack Inspector Rows */
+.fleet-mod-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  font-size: 0.78rem;
+}
+.fleet-mod-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+}
+.fleet-mod-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+/* Inbox & Share Triage Cards */
+.fleet-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--app-line);
+}
+.fleet-tab {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--app-muted);
+  font-size: 0.84rem;
+  font-weight: 550;
+}
+.fleet-tab[aria-selected="true"] {
+  color: var(--app-text);
+  border-bottom-color: var(--app-text);
+}
+.fleet-triage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+}
+.fleet-triage-card[data-unread="true"] {
+  border-color: color-mix(in srgb, var(--app-text) 42%, var(--app-line));
+}
+
+/* Conversation Node Pill & Modpack Degraded Banner */
+.conversation-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.conversation-node-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  max-width: min(46vw, 220px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  color: var(--app-muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conversation-node-pill:hover {
+  color: var(--app-text);
+  border-color: var(--app-text);
+}
+.conversation-modpack-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-text-warning, #f59e0b) 30%, var(--app-line));
+  background: var(--color-warning-muted, color-mix(in srgb, var(--app-surface) 90%, #f59e0b));
+  color: var(--app-text);
+  font-size: 0.8rem;
+}
+
+/* Mobile Companion Bottom Bar (<=760px) */
+.mobile-companion-bar {
+  display: none;
+}
+@media (max-width: 760px) {
+  .fleet-pair-preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fleet-mod-row {
+    flex-direction: column;
+  }
+  .workspace:has(.mobile-companion-bar) > .main {
+    padding-bottom: 64px;
+  }
+  .mobile-companion-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 15;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--app-line);
+    background: var(--app-surface);
+    padding: 2px 4px env(safe-area-inset-bottom, 2px);
+  }
+  .mobile-companion-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--app-muted);
+    font-size: 0.7rem;
+    position: relative;
+  }
+  .mobile-companion-tab[aria-current="true"] {
+    color: var(--app-text);
+    font-weight: 600;
+  }
+  .mobile-companion-badge {
+    position: absolute;
+    top: 4px;
+    right: calc(50% - 18px);
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--color-text-error, #ef4444);
+    color: var(--app-background);
+    font-size: 0.64rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}

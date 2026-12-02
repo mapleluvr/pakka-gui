@@ -1,7 +1,15 @@
 import type { MouseEvent, ReactNode } from "react";
 import { Glyph } from "./Controls.js";
 import { labels, type Zone, type Entry, type Group } from "./catalog.js";
+import { HOME_HREF } from "../../host/links.js";
 import { BrandMark } from "../../ui/BrandMark.js";
+import { UiIcon } from "../../sdk/icons.js";
+import { useFleet } from "../../features/fleet/FleetContext.js";
+import {
+  nodeHealthTone,
+  shortNodeBadge,
+  useFleetUi,
+} from "../../features/fleet/FleetUiContext.js";
 export function RailTrack({
   zones,
   zone,
@@ -9,6 +17,7 @@ export function RailTrack({
   person,
   home,
   openAccount,
+  dismiss,
 }: {
   zones: readonly Zone[];
   zone: Zone;
@@ -16,18 +25,57 @@ export function RailTrack({
   person?: string;
   home(e: MouseEvent<HTMLAnchorElement>): void;
   openAccount(): void;
+  dismiss?: () => void;
 }) {
+  const fleet = useFleet();
+  const fleetUi = useFleetUi();
+  const activeNode =
+    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
+    fleet.nodes[0] ??
+    null;
   return (
     <nav className="rail-track" aria-label="导航分区">
       <a
         className="rail-brand"
-        href="#/"
+        href={HOME_HREF}
         title="Pakka 首页"
         aria-label="Pakka 首页"
         onClick={home}
       >
         <BrandMark />
       </a>
+      <button
+        type="button"
+        className="rail-node-trigger"
+        aria-label={
+          activeNode
+            ? `切换 Pakka 主机（当前 ${activeNode.alias || activeNode.displayName}）`
+            : "配对或切换 Pakka 主机"
+        }
+        title={
+          activeNode
+            ? `${activeNode.alias || activeNode.displayName} · 点击切换主机`
+            : "配对新的 Pakka 主机"
+        }
+        onClick={() => {
+          dismiss?.();
+          fleetUi.openOverlay(activeNode ? "roster" : "pair");
+        }}
+      >
+        <span>
+          {activeNode
+            ? shortNodeBadge(activeNode.alias || activeNode.displayName)
+            : "+"}
+        </span>
+        {activeNode && (
+          <i
+            className="fleet-dot"
+            data-tone={nodeHealthTone(activeNode)}
+            aria-hidden="true"
+          />
+        )}
+      </button>
+      <span className="rail-divider" aria-hidden="true" />
       {zones.map((z) => (
         <button
           type="button"
@@ -40,6 +88,25 @@ export function RailTrack({
           <Glyph name={z} />
         </button>
       ))}
+      <button
+        type="button"
+        className="rail-inbox-btn"
+        aria-label={
+          fleet.totalUnread > 0
+            ? `跨主机关注收件箱（${fleet.totalUnread} 条未读）`
+            : "跨主机关注收件箱"
+        }
+        title="跨主机关注收件箱与快速投递"
+        onClick={() => {
+          dismiss?.();
+          fleetUi.openOverlay("inbox");
+        }}
+      >
+        <UiIcon name="thought" />
+        {fleet.totalUnread > 0 && (
+          <b className="rail-unread-badge">{fleet.totalUnread}</b>
+        )}
+      </button>
       <button
         type="button"
         className="rail-account"

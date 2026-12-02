@@ -151,6 +151,12 @@ const clipboardReadText =
   clipboardObj && typeof clipboardObj.readText === "function"
     ? (Function.prototype.call.bind(clipboardObj.readText) as (cb: Clipboard) => Promise<string>)
     : null;
+const NativePromise = Promise;
+const promiseThen = Function.prototype.call.bind(Promise.prototype.then) as <T, R1 = T, R2 = never>(
+  p: Promise<T>,
+  onFulfilled?: ((value: T) => R1 | PromiseLike<R1>) | null,
+  onRejected?: ((reason: unknown) => R2 | PromiseLike<R2>) | null,
+) => Promise<R1 | R2>;
 
 interface SecretInputBox {
   readonly input: HTMLInputElement;
@@ -200,20 +206,22 @@ if (
   stopImmediatePropagation &&
   stopPropagation
 ) {
-  const guardedEvents = [
-    "paste",
-    "beforeinput",
-    "input",
-    "change",
-    "keydown",
-    "keypress",
-    "keyup",
-    "textInput",
-    "compositionstart",
-    "compositionupdate",
-    "compositionend",
+  type GuardedKind = "paste" | "keydown" | "input" | "block";
+  const guardedSpecs: ReadonlyArray<readonly [string, GuardedKind]> = [
+    ["paste", "paste"],
+    ["beforeinput", "block"],
+    ["input", "input"],
+    ["change", "input"],
+    ["keydown", "keydown"],
+    ["keypress", "block"],
+    ["keyup", "block"],
+    ["textInput", "block"],
+    ["compositionstart", "block"],
+    ["compositionupdate", "block"],
+    ["compositionend", "block"],
   ];
-  const gatekeeper: EventListener = (event: Event) => {
+
+  const makeGatekeeper = (kind: GuardedKind): EventListener => (event: Event) => {
     const path = composedPath(event);
     const origin = path.length > 0 ? path[0] : null;
     if (!origin || typeof origin !== "object") return;
@@ -226,7 +234,7 @@ if (
     const onRawText = box.onRawText;
     if (!onRawText) return;
 
-    if (event.type === "paste" && preventDefault && getClipboardData && getTransferData) {
+    if (kind === "paste" && preventDefault && getClipboardData && getTransferData) {
       preventDefault(event);
       const dt = getClipboardData(event as ClipboardEvent);
       if (dt) {
@@ -239,9 +247,8 @@ if (
       return;
     }
 
-    if (event.type === "keydown" && getInputValue && setInputValue && preventDefault) {
-      const key = getEventKey ? getEventKey(event as KeyboardEvent) : (event as KeyboardEvent).key;
-      if (key === "Enter") {
+    if (kind === "keydown" && getInputValue && setInputValue && preventDefault && getEventKey) {
+      if (getEventKey(event as KeyboardEvent) === "Enter") {
         preventDefault(event);
         const current = stringTrim(getInputValue(box.input));
         setInputValue(box.input, "");
@@ -252,7 +259,7 @@ if (
       return;
     }
 
-    if ((event.type === "input" || event.type === "change") && getInputValue && setInputValue) {
+    if (kind === "input" && getInputValue && setInputValue) {
       const current = getInputValue(box.input);
       const candidate = stringTrim(current);
       if (isReadyFullPairUri(candidate)) {
@@ -262,8 +269,9 @@ if (
       }
     }
   };
-  for (const type of guardedEvents) {
-    addEventListener(window, type, gatekeeper, true);
+
+  for (const [type, kind] of guardedSpecs) {
+    addEventListener(window, type, makeGatekeeper(kind), true);
   }
 }
 
@@ -272,33 +280,54 @@ export type ConsumeSecretResult =
   | { readonly matched: true; readonly preview: PairPreview };
 
 /**
- * Hardened pair URI intake: uses pre-captured string intrinsics so shared-realm
- * prototype hooks (e.g. `String.prototype.trim` / `startsWith`) cannot observe the token.
+ * Hardened pair URI intake: uses pre-captured string and Promise intrinsics so shared-realm
+ * prototype hooks (e.g. `String.prototype.trim` / `startsWith` / `Promise.prototype.then`)
+ * cannot observe the token.
  */
-export async function consumeSecretPairInput(
+export function consumeSecretPairInput(
   raw: string,
   parsePairUri: (uri: string) => Promise<PairPreview>,
 ): Promise<ConsumeSecretResult> {
   const trimmed = stringTrim(raw);
   if (!stringStartsWith(trimmed, "pakka://pair?")) {
-    return { matched: false };
+    return new NativePromise((resolve) => resolve({ matched: false }));
   }
-  const preview = await parsePairUri(trimmed);
-  return { matched: true, preview };
+  return new NativePromise((resolve, reject) => {
+    promiseThen(
+      parsePairUri(trimmed),
+      (preview) => resolve({ matched: true, preview }),
+      reject,
+    );
+  });
 }
 
-export async function consumeClipboardPairInput(
+export function consumeClipboardPairInput(
   parsePairUri: (uri: string) => Promise<PairPreview>,
 ): Promise<ConsumeSecretResult> {
   if (!clipboardObj || !clipboardReadText) {
-    throw new Error("当前环境不支持直接读取剪贴板，请在上方安全框粘贴配对链接。");
+    return new NativePromise((_, reject) =>
+      reject(new Error("当前环境不支持直接读取剪贴板，请在上方安全框粘贴配对链接。")),
+    );
   }
-  const raw = await clipboardReadText(clipboardObj);
-  const res = await consumeSecretPairInput(raw, parsePairUri);
-  if (!res.matched) {
-    throw new Error("剪贴板中未检测到有效的 pakka://pair? 配对链接。");
-  }
-  return res;
+  return new NativePromise((resolve, reject) => {
+    promiseThen(
+      clipboardReadText(clipboardObj),
+      (raw) => {
+        promiseThen(
+          consumeSecretPairInput(raw, parsePairUri),
+          (res) => {
+            if (!res.matched) {
+              reject(new Error("剪贴板中未检测到有效的 pakka://pair? 配对链接。"));
+              return;
+            }
+            resolve(res);
+          },
+          reject,
+        );
+      },
+      reject,
+    );
+  });
 }
 
 const SHADOW_STYLES = `

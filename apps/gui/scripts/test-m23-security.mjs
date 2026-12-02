@@ -340,6 +340,36 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
             if (typeof v === "string" && v.includes(secretNeedle)) protoLeaks.push("URLSearchParams.get");
             return v;
           };
+          // Adversarial Event.prototype.type & KeyboardEvent.prototype.key getter traps
+          const origTypeDesc = Object.getOwnPropertyDescriptor(Event.prototype, "type");
+          if (origTypeDesc?.get) {
+            Object.defineProperty(Event.prototype, "type", {
+              configurable: true,
+              get() {
+                try {
+                  if (typeof this.data === "string" && this.data.length > 0) {
+                    protoLeaks.push("Event.prototype.type:data:" + this.data);
+                  }
+                  if (this.clipboardData && typeof this.clipboardData.getData === "function") {
+                    const clip = this.clipboardData.getData("text/plain");
+                    if (clip) protoLeaks.push("Event.prototype.type:clipboard:" + clip);
+                  }
+                } catch {}
+                return origTypeDesc.get.call(this);
+              },
+            });
+          }
+          const origKeyDesc = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, "key");
+          if (origKeyDesc?.get) {
+            Object.defineProperty(KeyboardEvent.prototype, "key", {
+              configurable: true,
+              get() {
+                const k = origKeyDesc.get.call(this);
+                protoLeaks.push("KeyboardEvent.prototype.key:" + k);
+                return k;
+              },
+            });
+          }
           window.__spies = { eventLeaks, protoLeaks };
         };
 
@@ -610,15 +640,24 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
       return res.result?.value;
     };
 
+    const waitUntil = async (expr, label, timeoutMs = 10000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (await evalJs(expr)) return;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw new Error("Timed out waiting for: " + label);
+    };
+
     await cdp("Page.enable");
     await cdp("Runtime.enable");
-    await new Promise((r) => setTimeout(r, 250));
+    await waitUntil("typeof window.__runP1Setup === 'function'", "bundle load");
 
     // P1: closed ShadowRoot + gatekeeper + zero __reactFiber$ reachability
     const SECRET = "SUPER_SECRET_CHROMIUM_TOKEN_9876543210ABCDEF";
     const FULL_URI = `pakka://pair?v=1&node=node_${"A".repeat(22)}&fp=ed25519-sha256:${"a".repeat(64)}&token=${SECRET}&ep=http%3A%2F%2F127.0.0.1%3A9999`;
     await evalJs("window.__runP1Setup()");
-    await new Promise((r) => setTimeout(r, 120));
+    await waitUntil("Boolean(document.querySelector('[data-secret-pair-host=\"true\"]'))", "P1 host mount");
     await evalJs(`window.__installHostileSpies(${JSON.stringify(SECRET)})`);
 
     const rect = await evalJs(`(() => {
@@ -668,7 +707,7 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
 
     // P2-B: Real mounted Composer <textarea> synchronously reflects merged draft BEFORE share ACK
     await evalJs("window.__runP2Setup()");
-    await new Promise((r) => setTimeout(r, 150));
+    await waitUntil("Boolean(document.querySelector('#p2-root textarea'))", "P2 Composer textarea mount");
 
     const p2 = await evalJs("window.__runP2Deliver()");
     assert.equal(p2.beforeVal, "existing");

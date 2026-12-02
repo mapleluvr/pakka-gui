@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import {
   composerDraft,
   saveComposerDraft,
@@ -76,7 +76,9 @@ function ScopedComposer({
   useLayoutEffect(() => {
     setDraft(composerDraft(workspaces, key));
     return subscribeComposerDraft(workspaces, key, (next) => {
-      setDraft(next);
+      flushSync(() => {
+        setDraft(next);
+      });
     });
   }, [workspaces, key]);
   useLayoutEffect(() => {

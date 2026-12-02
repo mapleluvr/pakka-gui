@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import { UiIcon } from "../../sdk/icons.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
@@ -335,6 +335,20 @@ function PairModal({ onClose }: { onClose: () => void }) {
     }
   }, [preview, chosenEndpoint]);
 
+  const handleSecretParsed = useCallback(
+    (parsed: { readonly endpoints: readonly string[] }) => {
+      setError(null);
+      if (parsed.endpoints[0]) {
+        setChosenEndpoint(parsed.endpoints[0]);
+      }
+    },
+    [],
+  );
+
+  const handleSecretError = useCallback((msg: string) => {
+    setError(msg);
+  }, []);
+
   async function handleReadClipboard() {
     if (busy) return;
     setError(null);
@@ -413,13 +427,8 @@ function PairModal({ onClose }: { onClose: () => void }) {
           disabled={busy}
           capturedNodeLabel={preview ? preview.name || preview.nodeId : null}
           parsePairUri={fleet.parsePairUri}
-          onParsed={(parsed) => {
-            setError(null);
-            if (parsed.endpoints[0]) {
-              setChosenEndpoint(parsed.endpoints[0]);
-            }
-          }}
-          onError={(msg) => setError(msg)}
+          onParsed={handleSecretParsed}
+          onError={handleSecretError}
         />
       </div>
 

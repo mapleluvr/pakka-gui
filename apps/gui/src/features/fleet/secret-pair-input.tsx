@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { PairPreview } from "@pakka/gui-tauri-bridge";
 
-// Pre-capture string, collection, event, and DOM intrinsics at module evaluation time,
+// Pre-capture string, URL, collection, event, and DOM intrinsics at module evaluation time,
 // before any shared-realm extension module is materialized or executed.
 const stringTrim = Function.prototype.call.bind(String.prototype.trim) as (value: string) => string;
 const stringStartsWith = Function.prototype.call.bind(String.prototype.startsWith) as (
@@ -21,40 +21,27 @@ const paramsGet = Function.prototype.call.bind(URLSearchParams.prototype.get) as
   k: string,
 ) => string | null;
 
-function isReadyFullPairUri(candidate: string): boolean {
-  if (!urlSearchParams || !stringStartsWith(candidate, "pakka://pair?")) return false;
-  try {
-    const p = urlSearchParams(new NativeURL(candidate));
-    const node = paramsGet(p, "node");
-    const fp = paramsGet(p, "fp");
-    const tok = paramsGet(p, "token");
-    const ep = paramsGet(p, "ep");
-    return (
-      paramsGet(p, "v") === "1" &&
-      node !== null &&
-      node.length === 27 &&
-      fp !== null &&
-      fp.length === 79 &&
-      tok !== null &&
-      tok.length >= 32 &&
-      ep !== null &&
-      ep.length >= 8
-    );
-  } catch {
-    return false;
-  }
-}
-const weakSetAdd = Function.prototype.call.bind(WeakSet.prototype.add) as <T extends object>(
-  set: WeakSet<T>,
-  value: T,
-) => WeakSet<T>;
-const weakSetHas = Function.prototype.call.bind(WeakSet.prototype.has) as <T extends object>(
-  set: WeakSet<T>,
-  value: T,
-) => boolean;
-const weakSetDelete = Function.prototype.call.bind(WeakSet.prototype.delete) as <T extends object>(
-  set: WeakSet<T>,
-  value: T,
+const weakMapSet = Function.prototype.call.bind(WeakMap.prototype.set) as <
+  K extends object,
+  V,
+>(
+  map: WeakMap<K, V>,
+  key: K,
+  value: V,
+) => WeakMap<K, V>;
+const weakMapGet = Function.prototype.call.bind(WeakMap.prototype.get) as <
+  K extends object,
+  V,
+>(
+  map: WeakMap<K, V>,
+  key: K,
+) => V | undefined;
+const weakMapDelete = Function.prototype.call.bind(WeakMap.prototype.delete) as <
+  K extends object,
+  V,
+>(
+  map: WeakMap<K, V>,
+  key: K,
 ) => boolean;
 
 const attachShadow =
@@ -106,6 +93,10 @@ const stopImmediatePropagation =
   typeof Event !== "undefined"
     ? (Function.prototype.call.bind(Event.prototype.stopImmediatePropagation) as (ev: Event) => void)
     : null;
+const stopPropagation =
+  typeof Event !== "undefined"
+    ? (Function.prototype.call.bind(Event.prototype.stopPropagation) as (ev: Event) => void)
+    : null;
 const preventDefault =
   typeof Event !== "undefined"
     ? (Function.prototype.call.bind(Event.prototype.preventDefault) as (ev: Event) => void)
@@ -146,49 +137,94 @@ const getTransferData =
         format: string,
       ) => string)
     : null;
+const keyGetter =
+  typeof KeyboardEvent !== "undefined"
+    ? Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, "key")?.get
+    : undefined;
+const getEventKey = keyGetter
+  ? (Function.prototype.call.bind(keyGetter) as (ev: KeyboardEvent) => string)
+  : null;
 
-interface RegisteredSecretInput {
-  onRawText(raw: string): void;
+const clipboardObj =
+  typeof navigator !== "undefined" && navigator.clipboard ? navigator.clipboard : null;
+const clipboardReadText =
+  clipboardObj && typeof clipboardObj.readText === "function"
+    ? (Function.prototype.call.bind(clipboardObj.readText) as (cb: Clipboard) => Promise<string>)
+    : null;
+
+interface SecretInputBox {
+  readonly input: HTMLInputElement;
+  onRawText: ((raw: string) => void) | null;
 }
 
-const secretInputs = new WeakSet<EventTarget>();
-const inputHandlers = new WeakMap<EventTarget, RegisteredSecretInput>();
-const weakMapSet = Function.prototype.call.bind(WeakMap.prototype.set) as <
-  K extends object,
-  V,
->(
-  map: WeakMap<K, V>,
-  key: K,
-  value: V,
-) => WeakMap<K, V>;
-const weakMapGet = Function.prototype.call.bind(WeakMap.prototype.get) as <
-  K extends object,
-  V,
->(
-  map: WeakMap<K, V>,
-  key: K,
-) => V | undefined;
-const weakMapDelete = Function.prototype.call.bind(WeakMap.prototype.delete) as <
-  K extends object,
-  V,
->(
-  map: WeakMap<K, V>,
-  key: K,
-) => boolean;
+// Module-private WeakMap keyed ONLY by the public shadow-host <div>.
+// Neither the closed ShadowRoot nor the inner <input> is ever placed in React state,
+// React refs (which are traversable via __reactFiber$), or light DOM attributes.
+const secretBoxesByHost = new WeakMap<EventTarget, SecretInputBox>();
+const shadowInputsByHost = new WeakMap<EventTarget, HTMLInputElement>();
 
-// Install first-responder window capture gatekeeper before any extension code runs,
-// preventing shared-realm window/document event listeners from observing keystrokes or pastes.
-if (typeof window !== "undefined" && addEventListener && composedPath && stopImmediatePropagation) {
-  const guardedEvents = ["paste", "input", "beforeinput", "change", "keydown", "keyup"];
+function isReadyFullPairUri(candidate: string): boolean {
+  if (!urlSearchParams || !stringStartsWith(candidate, "pakka://pair?")) return false;
+  try {
+    const p = urlSearchParams(new NativeURL(candidate));
+    const node = paramsGet(p, "node");
+    const fp = paramsGet(p, "fp");
+    const tok = paramsGet(p, "token");
+    const ep = paramsGet(p, "ep");
+    return (
+      paramsGet(p, "v") === "1" &&
+      node !== null &&
+      node.length === 27 &&
+      fp !== null &&
+      fp.length === 79 &&
+      tok !== null &&
+      tok.length >= 32 &&
+      ep !== null &&
+      ep.length >= 8
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Install first-responder window capture gatekeeper before any extension code runs.
+// For a closed ShadowRoot, window-level composedPath()[0] is the shadow host <div>.
+// Calling BOTH stopImmediatePropagation() and stopPropagation() at window capture prevents
+// any later window/document/body/ancestor listener from ever observing paste, beforeinput,
+// input, keydown, keyup, change, or composition events, while still allowing the browser's
+// default editing action on the inner <input> when preventDefault() is NOT called.
+if (
+  typeof window !== "undefined" &&
+  addEventListener &&
+  composedPath &&
+  stopImmediatePropagation &&
+  stopPropagation
+) {
+  const guardedEvents = [
+    "paste",
+    "beforeinput",
+    "input",
+    "change",
+    "keydown",
+    "keypress",
+    "keyup",
+    "textInput",
+    "compositionstart",
+    "compositionupdate",
+    "compositionend",
+  ];
   const gatekeeper: EventListener = (event: Event) => {
     const path = composedPath(event);
     const origin = path.length > 0 ? path[0] : null;
-    if (!origin || typeof origin !== "object" || !weakSetHas(secretInputs, origin)) {
-      return;
-    }
+    if (!origin || typeof origin !== "object") return;
+    const box = weakMapGet(secretBoxesByHost, origin);
+    if (!box) return;
+
     stopImmediatePropagation(event);
-    const handler = weakMapGet(inputHandlers, origin);
-    if (!handler) return;
+    stopPropagation(event);
+
+    const onRawText = box.onRawText;
+    if (!onRawText) return;
 
     if (event.type === "paste" && preventDefault && getClipboardData && getTransferData) {
       preventDefault(event);
@@ -196,33 +232,33 @@ if (typeof window !== "undefined" && addEventListener && composedPath && stopImm
       if (dt) {
         const pasted = getTransferData(dt, "text/plain");
         if (setInputValue) {
-          setInputValue(origin as HTMLInputElement, "");
+          setInputValue(box.input, "");
         }
-        handler.onRawText(pasted);
+        onRawText(pasted);
       }
       return;
     }
 
     if (event.type === "keydown" && getInputValue && setInputValue && preventDefault) {
-      const key = (event as KeyboardEvent).key;
+      const key = getEventKey ? getEventKey(event as KeyboardEvent) : (event as KeyboardEvent).key;
       if (key === "Enter") {
         preventDefault(event);
-        const current = stringTrim(getInputValue(origin as HTMLInputElement));
-        setInputValue(origin as HTMLInputElement, "");
+        const current = stringTrim(getInputValue(box.input));
+        setInputValue(box.input, "");
         if (current) {
-          handler.onRawText(current);
+          onRawText(current);
         }
       }
       return;
     }
 
     if ((event.type === "input" || event.type === "change") && getInputValue && setInputValue) {
-      const current = getInputValue(origin as HTMLInputElement);
+      const current = getInputValue(box.input);
       const candidate = stringTrim(current);
       if (isReadyFullPairUri(candidate)) {
         // Scrub the DOM input synchronously before crossing any async boundary.
-        setInputValue(origin as HTMLInputElement, "");
-        handler.onRawText(candidate);
+        setInputValue(box.input, "");
+        onRawText(candidate);
       }
     }
   };
@@ -239,13 +275,6 @@ export type ConsumeSecretResult =
  * Hardened pair URI intake: uses pre-captured string intrinsics so shared-realm
  * prototype hooks (e.g. `String.prototype.trim` / `startsWith`) cannot observe the token.
  */
-const clipboardObj =
-  typeof navigator !== "undefined" && navigator.clipboard ? navigator.clipboard : null;
-const clipboardReadText =
-  clipboardObj && typeof clipboardObj.readText === "function"
-    ? (Function.prototype.call.bind(clipboardObj.readText) as (cb: Clipboard) => Promise<string>)
-    : null;
-
 export async function consumeSecretPairInput(
   raw: string,
   parsePairUri: (uri: string) => Promise<PairPreview>,
@@ -298,6 +327,73 @@ input:disabled {
 }
 `;
 
+function mountSecretHost(
+  host: HTMLDivElement,
+  onRawText: (raw: string) => void,
+  disabled: boolean,
+): void {
+  if (!attachShadow || !createElement || !appendChild || !setAttribute || !setInputValue) {
+    return;
+  }
+  let input = weakMapGet(shadowInputsByHost, host);
+  if (!input) {
+    const root = attachShadow(host, { mode: "closed" });
+    const style = createElement(document, "style");
+    style.textContent = SHADOW_STYLES;
+    input = createElement(document, "input") as HTMLInputElement;
+    setAttribute(input, "type", "password");
+    setAttribute(input, "autocomplete", "off");
+    setAttribute(input, "autocapitalize", "off");
+    setAttribute(input, "spellcheck", "false");
+    setAttribute(input, "aria-label", "配对链接（粘贴后自动擦除一次性令牌）");
+    setAttribute(
+      input,
+      "placeholder",
+      "粘贴 pakka://pair?v=1&node=...（提取指纹后立即自动擦除令牌）",
+    );
+    appendChild(root, style);
+    appendChild(root, input);
+    weakMapSet(shadowInputsByHost, host, input);
+  }
+  const box: SecretInputBox = { input, onRawText };
+  weakMapSet(secretBoxesByHost, host, box);
+  if (focusElement && !disabled) {
+    focusElement(box.input);
+  }
+}
+
+function updateSecretHost(
+  host: HTMLDivElement,
+  disabled: boolean,
+  capturedNodeLabel?: string | null,
+): void {
+  const box = weakMapGet(secretBoxesByHost, host);
+  if (!box || !setAttribute || !removeAttribute) return;
+  if (disabled) {
+    setAttribute(box.input, "disabled", "");
+  } else {
+    removeAttribute(box.input, "disabled");
+  }
+  setAttribute(
+    box.input,
+    "placeholder",
+    capturedNodeLabel
+      ? `已安全提取节点 ${capturedNodeLabel} 指纹（令牌已从输入框擦除，可粘贴新链接替换）`
+      : "粘贴 pakka://pair?v=1&node=...（提取指纹后立即自动擦除令牌）",
+  );
+}
+
+function unmountSecretHost(host: HTMLDivElement): void {
+  const box = weakMapGet(secretBoxesByHost, host);
+  if (!box) return;
+  if (setInputValue) {
+    setInputValue(box.input, "");
+  }
+  box.onRawText = null;
+  // Keep WeakMap entry only if host stays in DOM; on unmount scrub & delete so no stale handler remains.
+  weakMapDelete(secretBoxesByHost, host);
+}
+
 export interface SecretPairUriInputProps {
   readonly disabled?: boolean;
   readonly capturedNodeLabel?: string | null;
@@ -308,8 +404,10 @@ export interface SecretPairUriInputProps {
 
 /**
  * Closed-ShadowRoot transient credential input.
- * - Never stores raw `pakka://pair?...&token=...` in React state or light DOM.
- * - Scrubs `.value` synchronously upon recognizing `pakka://pair?` before async parsing.
+ * - Never stores the closed ShadowRoot, inner <input>, or raw `pakka://pair?` string
+ *   in React state, React refs, or light DOM (preventing __reactFiber$ traversal leaks).
+ * - Blocks shared-realm window/document listeners at window capture via shadow-host matching.
+ * - Scrubs `.value` synchronously upon recognizing a complete URI or pressing Enter.
  */
 export function SecretPairUriInput({
   disabled = false,
@@ -319,97 +417,39 @@ export function SecretPairUriInput({
   onError,
 }: SecretPairUriInputProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const callbacksRef = useRef({ parsePairUri, onParsed, onError });
-  callbacksRef.current = { parsePairUri, onParsed, onError };
 
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (
-      !host ||
-      !attachShadow ||
-      !createElement ||
-      !appendChild ||
-      !setAttribute ||
-      !setInputValue
-    ) {
-      return;
-    }
-    let input = inputRef.current;
-    if (!input) {
-      const root = attachShadow(host, { mode: "closed" });
-      const style = createElement(document, "style");
-      style.textContent = SHADOW_STYLES;
-      input = createElement(document, "input") as HTMLInputElement;
-      setAttribute(input, "type", "password");
-      setAttribute(input, "autocomplete", "off");
-      setAttribute(input, "autocapitalize", "off");
-      setAttribute(input, "spellcheck", "false");
-      setAttribute(
-        input,
-        "aria-label",
-        "配对链接（粘贴后自动擦除一次性令牌）",
-      );
-      setAttribute(
-        input,
-        "placeholder",
-        "粘贴 pakka://pair?v=1&node=...（提取指纹后立即自动擦除令牌）",
-      );
-      appendChild(root, style);
-      appendChild(root, input);
-      inputRef.current = input;
-    }
-
-    const activeInput = input;
-    weakSetAdd(secretInputs, activeInput);
-    weakMapSet(inputHandlers, activeInput, {
-      onRawText(raw: string) {
-        const { parsePairUri: parse, onParsed: ok, onError: fail } = callbacksRef.current;
-        void consumeSecretPairInput(raw, parse).then(
+    if (!host) return;
+    // Capture parsePairUri/callbacks directly into the module-private WeakMap on mount/update;
+    // no mutable callback ref or inner DOM reference is ever stored on the React Fiber.
+    mountSecretHost(
+      host,
+      (raw: string) => {
+        void consumeSecretPairInput(raw, parsePairUri).then(
           (res) => {
             if (res.matched) {
-              ok(res.preview);
+              onParsed(res.preview);
+            } else {
+              onError("配对链接必须以 pakka://pair? 开头。");
             }
           },
           (reason: unknown) => {
-            fail(reason instanceof Error ? reason.message : "配对链接格式无效或已损坏。");
+            onError(reason instanceof Error ? reason.message : "配对链接格式无效或已损坏。");
           },
         );
       },
-    });
-
-    if (focusElement && !disabled) {
-      focusElement(activeInput);
-    }
-
+      disabled,
+    );
     return () => {
-      setInputValue(activeInput, "");
-      weakMapDelete(inputHandlers, activeInput);
-      weakSetDelete(secretInputs, activeInput);
+      unmountSecretHost(host);
     };
-  }, []);
+  }, [parsePairUri, onParsed, onError]);
 
   useLayoutEffect(() => {
-    const input = inputRef.current;
-    if (!input || !setAttribute || !removeAttribute) return;
-    if (disabled) {
-      setAttribute(input, "disabled", "");
-    } else {
-      removeAttribute(input, "disabled");
-    }
-    if (capturedNodeLabel && setAttribute) {
-      setAttribute(
-        input,
-        "placeholder",
-        `已安全提取节点 ${capturedNodeLabel} 指纹（令牌已从输入框擦除，可粘贴新链接替换）`,
-      );
-    } else if (setAttribute) {
-      setAttribute(
-        input,
-        "placeholder",
-        "粘贴 pakka://pair?v=1&node=...（提取指纹后立即自动擦除令牌）",
-      );
-    }
+    const host = hostRef.current;
+    if (!host) return;
+    updateSecretHost(host, disabled, capturedNodeLabel);
   }, [disabled, capturedNodeLabel]);
 
   return <div ref={hostRef} className="fleet-secret-host" data-secret-pair-host="true" />;

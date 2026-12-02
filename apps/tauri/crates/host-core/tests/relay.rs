@@ -43,7 +43,14 @@ async fn sse_stream_and_json_use_scoped_bearer() {
                 .into_bytes(),
         )
         .await;
-        let relay = http.authorized(&origin, "node", &vault()).unwrap();
+        let relay = http
+            .authorized(&origin, "node", &vault())
+            .unwrap()
+            .with_identity(IdentityBinding {
+                person_id: Some("person1".into()),
+                server_id: Some("server1".into()),
+            })
+            .unwrap();
         let mut out = vec![];
         if sse {
             relay
@@ -62,7 +69,17 @@ async fn sse_stream_and_json_use_scoped_bearer() {
         }
         assert_eq!(out, body.as_bytes());
         let header = req.await.unwrap();
+        assert!(header.contains("x-pakka-node: node\r\n"));
+        assert!(header.contains("x-pakka-person: person1\r\n"));
+        assert!(header.contains("x-pakka-server: server1\r\n"));
         assert!(header.contains(&format!("authorization: Bearer {}", "A".repeat(43))));
+    }
+}
+#[test]
+fn identity_binding_refuses_caller_credentials() {
+    for key in ["Authorization", "Cookie", "nodeId"] {
+        let binding = serde_json::json!({(key): "unexpected"});
+        assert!(serde_json::from_value::<IdentityBinding>(binding).is_err());
     }
 }
 #[tokio::test]
@@ -103,7 +120,7 @@ async fn caps_scoping_and_redirects() {
         };
         assert!(matches!(error, Some(HostError::TooLarge)));
     }
-    let (origin, _) = server(
+    let (origin, wire) = server(
         b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/other\r\nContent-Length: 0\r\n\r\n"
             .to_vec(),
     )
@@ -115,15 +132,32 @@ async fn caps_scoping_and_redirects() {
         "https://elsewhere",
         "/pakka-webui/token-exchange",
         "/foo/../pakka-webui/token-exchange",
+        "/pakka-webui/foo/../token-exchange",
+        "/pakka-webui/%74oken-exchange",
+        "/pakka-webui/exchange",
+        "/pakka-webui/%65xchange/?v=1",
+        "/safe/%2e%2e/asset",
+        "/asset%5cref",
+        "/a%2fb",
     ] {
-        assert!(relay.request("POST", bad, None).await.is_err());
+        assert!(
+            matches!(
+                relay.request("POST", bad, None).await,
+                Err(HostError::InvalidInput)
+            ),
+            "{bad}"
+        );
     }
     assert_eq!(
         relay
-            .request("GET", "/resource", None)
+            .request("GET", "/tmp/../asset%20name?q=2", None)
             .await
             .unwrap()
             .status,
         302
     );
+    assert!(wire
+        .await
+        .unwrap()
+        .starts_with("GET /asset%20name?q=2 HTTP/1.1\r\n"));
 }

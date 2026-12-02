@@ -33,9 +33,19 @@ impl fmt::Debug for Secret {
     }
 }
 
+pub struct ValidToken {
+    pub secret: Secret,
+    pub expires_at_ms: u64,
+}
+
 pub trait CredentialVault: Send + Sync {
     fn store_token(&self, node_id: &str, token: Secret, expires_at: u64) -> Result<()>;
-    fn get_valid_token(&self, node_id: &str, now_ms: u64) -> Result<Option<Secret>>;
+    fn get_valid_session(&self, node_id: &str, now_ms: u64) -> Result<Option<ValidToken>>;
+    fn get_valid_token(&self, node_id: &str, now_ms: u64) -> Result<Option<Secret>> {
+        Ok(self
+            .get_valid_session(node_id, now_ms)?
+            .map(|entry| entry.secret))
+    }
     fn revoke_token(&self, node_id: &str) -> Result<()>;
     fn list_authenticated_nodes(&self, now_ms: u64) -> Result<Vec<String>>;
 }
@@ -72,12 +82,15 @@ impl<S: Storage + Send + Sync> CredentialVault for S {
             );
         })
     }
-    fn get_valid_token(&self, id: &str, now: u64) -> Result<Option<Secret>> {
+    fn get_valid_session(&self, id: &str, now: u64) -> Result<Option<ValidToken>> {
         self.access(false, |entries| {
             entries
                 .get(id)
                 .filter(|e| e.expires_at > now)
-                .map(|e| Secret::new(e.token.clone()))
+                .map(|e| ValidToken {
+                    secret: Secret::new(e.token.clone()),
+                    expires_at_ms: e.expires_at,
+                })
         })
     }
     fn revoke_token(&self, id: &str) -> Result<()> {

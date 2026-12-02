@@ -3,7 +3,7 @@ use crate::{
     error::{now_ms, Result},
     pairing::{origin, Pairing},
     tofu::{verify_ping_signature, GuiNodePingResponse},
-    vault::{CredentialVault, Secret},
+    vault::{CredentialVault, Secret, ValidToken},
 };
 use reqwest::{redirect::Policy, Client, Method, Response, Url};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,16 @@ const DEADLINE: Duration = Duration::from_secs(30);
 pub struct NativeTransport(Client);
 pub struct AuthorizedRelay {
     http: NativeTransport,
-    origin: String,
-    token: Secret,
+    origin: Url,
+    node_id: String,
+    identity: IdentityBinding,
+    session: ValidToken,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IdentityBinding {
+    pub person_id: Option<String>,
+    pub server_id: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Reply {
@@ -31,6 +39,15 @@ struct Issued {
     fingerprint: String,
     session_token: String,
     expires_at: u64,
+}
+fn decode_segment(raw: &str) -> Result<std::borrow::Cow<'_, str>> {
+    let decoded = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .map_err(|_| HostError::InvalidInput)?;
+    if decoded.contains(['/', '\\', '%', '?', '#']) || decoded.chars().any(char::is_control) {
+        return Err(HostError::InvalidInput);
+    }
+    Ok(decoded)
 }
 fn net(_: reqwest::Error) -> HostError {
     HostError::Transport
@@ -149,47 +166,87 @@ impl NativeTransport {
     ) -> Result<AuthorizedRelay> {
         Ok(AuthorizedRelay {
             http: self.clone(),
-            origin: origin(endpoint)?,
-            token: vault
-                .get_valid_token(id, now_ms())?
+            origin: Url::parse(&origin(endpoint)?).map_err(|_| HostError::InvalidInput)?,
+            node_id: id.to_owned(),
+            identity: IdentityBinding::default(),
+            session: vault
+                .get_valid_session(id, now_ms())?
                 .ok_or(HostError::Unauthenticated)?,
         })
     }
 }
 impl AuthorizedRelay {
+    pub fn with_identity(mut self, identity: IdentityBinding) -> Result<Self> {
+        for value in [&identity.person_id, &identity.server_id]
+            .into_iter()
+            .flatten()
+        {
+            if value.is_empty() || value.len() > 256 || !value.bytes().all(|b| b.is_ascii_graphic())
+            {
+                return Err(HostError::InvalidInput);
+            }
+        }
+        self.identity = identity;
+        Ok(self)
+    }
     fn target(&self, path: &str) -> Result<Url> {
-        let pathname = path.split('?').next().unwrap_or_default();
-        if !path.starts_with('/')
+        let invalid = HostError::InvalidInput;
+        let url = self.origin.join(path).map_err(|_| invalid)?;
+        if url.origin() != self.origin.origin()
+            || !path.starts_with('/')
             || path.starts_with("//")
             || path.contains(['\\', '#'])
             || path.chars().any(char::is_control)
-            || pathname.contains('%')
-            || pathname.split('/').any(|s| s == ".." || s == ".")
-            || pathname.trim_end_matches('/') == "/pakka-webui/token-exchange"
         {
-            return Err(HostError::InvalidInput);
+            return Err(invalid);
         }
-        Url::parse(&format!("{}{path}", self.origin)).map_err(|_| HostError::InvalidInput)
+        // The URL parser removes encoded dot segments, so check the source as well.
+        for raw in path.split('?').next().unwrap_or_default().split('/') {
+            let decoded = decode_segment(raw)?;
+            if raw != decoded && matches!(decoded.as_ref(), "." | "..") {
+                return Err(invalid);
+            }
+        }
+        let decoded = url
+            .path_segments()
+            .ok_or(invalid)?
+            .map(decode_segment)
+            .collect::<Result<Vec<_>>>()?
+            .join("/");
+        if url.path().contains("//")
+            || matches!(
+                decoded.trim_end_matches('/'),
+                "pakka-webui/token-exchange" | "pakka-webui/exchange"
+            )
+        {
+            return Err(invalid);
+        }
+        Ok(url)
     }
-    fn get(&self, path: &str) -> Result<reqwest::RequestBuilder> {
-        Ok(self
+    fn build(&self, method: Method, path: &str) -> Result<reqwest::RequestBuilder> {
+        let mut req = self
             .http
             .0
-            .get(self.target(path)?)
-            .bearer_auth(self.token.expose()))
+            .request(method, self.target(path)?)
+            .header("x-pakka-node", &self.node_id)
+            .bearer_auth(self.session.secret.expose());
+        if let Some(person) = &self.identity.person_id {
+            req = req.header("x-pakka-person", person);
+        }
+        if let Some(server) = &self.identity.server_id {
+            req = req.header("x-pakka-server", server);
+        }
+        Ok(req)
     }
     pub async fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<Reply> {
         if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD") {
             return Err(HostError::InvalidInput);
         }
         let mut request = self
-            .http
-            .0
-            .request(
+            .build(
                 Method::from_bytes(method.as_bytes()).map_err(|_| HostError::InvalidInput)?,
-                self.target(path)?,
-            )
-            .bearer_auth(self.token.expose())
+                path,
+            )?
             .timeout(DEADLINE);
         if let Some(body) = body {
             if body.len() > JSON_CAP {
@@ -203,7 +260,7 @@ impl AuthorizedRelay {
     }
     pub async fn asset(&self, path: &str) -> Result<Reply> {
         bounded(
-            self.get(path)?
+            self.build(Method::GET, path)?
                 .timeout(DEADLINE)
                 .send()
                 .await
@@ -218,8 +275,27 @@ impl AuthorizedRelay {
         path: &str,
         mut send: impl FnMut(&[u8]) -> Result<()>,
     ) -> Result<()> {
+        let ttl = self
+            .session
+            .expires_at_ms
+            .checked_sub(now_ms())
+            .filter(|n| *n > 0)
+            .ok_or(HostError::Unauthenticated)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(ttl);
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => Err(HostError::Unauthenticated),
+            result = self.forward(path, |chunk| {
+                if tokio::time::Instant::now() >= deadline || now_ms() >= self.session.expires_at_ms {
+                    return Err(HostError::Unauthenticated);
+                }
+                send(chunk)
+            }) => result,
+        }
+    }
+    async fn forward(&self, path: &str, mut send: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
         let mut r = success(
-            self.get(path)?
+            self.build(Method::GET, path)?
                 .header("accept", "text/event-stream")
                 .send()
                 .await

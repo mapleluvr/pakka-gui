@@ -47,7 +47,8 @@ impl Captures {
         if from_os {
             self.inbox.push(SharedCaptureItem {
                 id: id.clone(),
-                received_at_ms: now_ms(),
+                received_at: now_ms(),
+                files: vec![],
                 title: pair.name.clone(),
                 text: None,
                 url: None,
@@ -92,34 +93,11 @@ impl Captures {
             self.prepare(pair, true);
             return;
         }
-        if url.scheme() != "pakka"
-            || url.host_str() != Some("share")
-            || url.as_str().len() > 16384
-            || url.fragment().is_some()
+        if let Some(item) =
+            SharedCaptureItem::from_share_uri(&url, Uuid::new_v4().to_string(), now_ms())
         {
-            return;
+            self.inbox.push(item);
         }
-        let fields: BTreeMap<_, _> = url.query_pairs().collect();
-        let get = |k: &str| fields.get(k).map(|s| s.to_string());
-        let url = get("url").filter(|s| {
-            tauri::Url::parse(s).is_ok_and(|u| {
-                matches!(u.scheme(), "http" | "https")
-                    && u.username().is_empty()
-                    && u.password().is_none()
-            })
-        });
-        let text = get("text");
-        if text.is_none() && url.is_none() {
-            return;
-        }
-        self.inbox.push(SharedCaptureItem {
-            id: Uuid::new_v4().to_string(),
-            received_at_ms: now_ms(),
-            title: get("title"),
-            text,
-            url,
-            target_hint: get("targetHint"),
-        });
     }
 }
 pub struct Sessions {

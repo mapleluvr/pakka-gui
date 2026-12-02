@@ -4,12 +4,15 @@ use pakka_gui_host_core::{
     pairing::Pairing,
     share_inbox::SharedCaptureItem,
     tofu::{GuiNodePingResponse, PinStatus},
-    transport::Reply,
+    transport::{IdentityBinding, Reply},
 };
 use parking_lot::Mutex;
 use state::{Captures, Preview, Sessions};
 use std::collections::HashMap;
-use tauri::{ipc::Channel, Manager, State};
+use tauri::{
+    ipc::{Channel, InvokeBody, Request},
+    Manager, State,
+};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
@@ -62,14 +65,34 @@ async fn gui_exchange_and_vault_token(
         .await
         .map_err(safe)
 }
+// Tauri normally ignores extra command arguments. Reject unrecognized relay
+// options at the IPC boundary as well as inside the identity object.
+fn check_relay_args(ipc: &Request<'_>, keys: &[&str]) -> Ipc<()> {
+    if ipc.headers().contains_key("authorization") || ipc.headers().contains_key("cookie") {
+        return Err(safe(HostError::InvalidInput));
+    }
+    if let InvokeBody::Json(value) = ipc.body() {
+        if value
+            .as_object()
+            .is_some_and(|args| args.keys().all(|k| keys.contains(&k.as_str())))
+        {
+            return Ok(());
+        }
+    }
+    Err(safe(HostError::InvalidInput))
+}
+
 #[tauri::command]
 async fn gui_native_request(
+    ipc: Request<'_>,
     host: State<'_, Host>,
     node_id: String,
     method: String,
     path: String,
     body: Option<String>,
+    identity: Option<IdentityBinding>,
 ) -> Ipc<Reply> {
+    check_relay_args(&ipc, &["nodeId", "method", "path", "body", "identity"])?;
     let (relay, _) = host
         .sessions
         .lock()
@@ -77,7 +100,12 @@ async fn gui_native_request(
         .relay(&node_id)
         .await
         .map_err(safe)?;
-    relay.request(&method, &path, body).await.map_err(safe)
+    relay
+        .with_identity(identity.unwrap_or_default())
+        .map_err(safe)?
+        .request(&method, &path, body)
+        .await
+        .map_err(safe)
 }
 #[tauri::command]
 async fn gui_native_fetch_asset(
@@ -96,12 +124,15 @@ async fn gui_native_fetch_asset(
 }
 #[tauri::command]
 async fn gui_native_stream(
+    ipc: Request<'_>,
     host: State<'_, Host>,
     node_id: String,
     path: String,
     stream_id: String,
     channel: Channel<Vec<u8>>,
+    identity: Option<IdentityBinding>,
 ) -> Ipc<()> {
+    check_relay_args(&ipc, &["nodeId", "path", "streamId", "channel", "identity"])?;
     let (tx, rx) = oneshot::channel();
     {
         let mut streams = host.streams.lock();
@@ -110,10 +141,20 @@ async fn gui_native_stream(
         }
         streams.insert(stream_id.clone(), tx);
     }
-    let result = tokio::select! {_ = rx=>Ok(()),result=async{
-    let (relay,mut revoked)=host.sessions.lock().await.relay(&node_id).await?;
-    tokio::select!{_ = revoked.changed()=>Err(HostError::Unauthenticated),r=relay.stream(&path,|bytes|channel.send(bytes.to_vec()).map_err(|_|HostError::Closed))=>r}
-    }=>result};
+    let forward = async {
+        let (relay, mut revoked) = host.sessions.lock().await.relay(&node_id).await?;
+        let relay = relay.with_identity(identity.unwrap_or_default())?;
+        tokio::select! {
+            _ = revoked.changed() => Err(HostError::Unauthenticated),
+            result = relay.stream(&path, |bytes| {
+                channel.send(bytes.to_vec()).map_err(|_| HostError::Closed)
+            }) => result,
+        }
+    };
+    let result = tokio::select! {
+        _ = rx => Ok(()),
+        result = forward => result,
+    };
     host.streams.lock().remove(&stream_id);
     result.map_err(safe)
 }

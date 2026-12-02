@@ -22,8 +22,24 @@ pub struct GuiNodePingResponse {
     pub fingerprint: String,
     pub timestamp: u64,
     pub signature: String,
-    pub protocol: serde_json::Value,
-    pub summary: serde_json::Value,
+    pub protocol: PingProtocol,
+    pub summary: PingSummary,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PingProtocol {
+    pub pocket_version: u32,
+    pub pocket_min: u32,
+    pub pocket_max: u32,
+    pub webui_service_api: u32,
+    pub extension_rpc_api: u32,
+    pub ui_api_supported: Vec<u32>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PingSummary {
+    pub personal_mode: bool,
+    pub extension_count: u32,
 }
 pub fn verify_ping_signature(p: &GuiNodePingResponse, expected: Option<&str>) -> Result<()> {
     use HostError::*;

@@ -12,7 +12,7 @@ fn ping(seed: u8, boot: &str) -> GuiNodePingResponse {
     let hash = Sha256::digest(der.as_bytes());
     let node = format!("node_{}", URL_SAFE_NO_PAD.encode(&hash[..16]));
     let sig = key.sign(format!("pakka-ping-v1\n{node}\n{boot}\n1000").as_bytes());
-    serde_json::from_value(serde_json::json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"bootId":boot,"timestamp":1000,"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":format!("ed25519-sha256:{hash:x}"),"signature":URL_SAFE_NO_PAD.encode(sig.to_bytes()),"serverId":boot,"displayName":"Demo","protocol":{},"summary":{}})).unwrap()
+    serde_json::from_value(serde_json::json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"bootId":boot,"timestamp":1000,"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":format!("ed25519-sha256:{hash:x}"),"signature":URL_SAFE_NO_PAD.encode(sig.to_bytes()),"serverId":boot,"displayName":"Demo","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0}})).unwrap()
 }
 #[test]
 fn pairing_is_bounded_unambiguous_and_redacted() {
@@ -77,6 +77,27 @@ fn signature_identity_and_pins() {
     raw.public_key = STANDARD.encode([0; 32]);
     assert!(verify_ping_signature(&raw, None).is_err());
 }
+#[test]
+fn valid_signature_requires_complete_protocol_and_summary() {
+    use serde_json::{from_value, json, to_value};
+    let good = to_value(ping(3, "boot")).unwrap();
+    for section in ["protocol", "summary"] {
+        for key in good[section].as_object().unwrap().keys() {
+            for missing in [true, false] {
+                let mut body = good.clone();
+                if missing {
+                    body[section].as_object_mut().unwrap().remove(key);
+                } else {
+                    body[section][key] = json!("wrong type");
+                }
+                assert!(
+                    from_value::<GuiNodePingResponse>(body).is_err(),
+                    "{section}.{key}"
+                );
+            }
+        }
+    }
+}
 fn exercise(v: &dyn CredentialVault) {
     let token = "A".repeat(43);
     v.store_token("node", Secret::new(token.clone()), 2000)
@@ -111,12 +132,30 @@ fn encrypted_vault_reopens_and_rejects_tampering() {
     assert!(v2.list_authenticated_nodes(1).is_err());
 }
 #[test]
+fn file_only_share_retains_ordered_content_references() {
+    let mut ingress = url::Url::parse("pakka://share").unwrap();
+    ingress
+        .query_pairs_mut()
+        .append_pair("file", "content://provider/a")
+        .append_pair("file", "content://provider/b?q=1&x=2");
+    let item = SharedCaptureItem::from_share_uri(&ingress, "id".into(), 42).unwrap();
+    let wire = serde_json::to_value(item).unwrap();
+    assert_eq!(wire["receivedAt"], 42);
+    assert_eq!(
+        wire["files"],
+        serde_json::json!(["content://provider/a", "content://provider/b?q=1&x=2"])
+    );
+    let other = url::Url::parse("pakka://share?file=javascript:invalid").unwrap();
+    assert!(SharedCaptureItem::from_share_uri(&other, "id".into(), 42).is_none());
+}
+#[test]
 fn bounded_inbox_peeks_until_ack() {
     let mut q = ShareInbox::default();
     for i in 0..34 {
         q.push(SharedCaptureItem {
             id: i.to_string(),
-            received_at_ms: i,
+            received_at: i,
+            files: vec![],
             title: None,
             text: Some("hello".into()),
             url: None,
@@ -125,6 +164,10 @@ fn bounded_inbox_peeks_until_ack() {
     }
     let items = q.drain();
     assert_eq!(items.len(), 32);
+    let wire = serde_json::to_value(&items[0]).unwrap();
+    assert_eq!(wire["receivedAt"], 2);
+    assert!(wire.get("receivedAtMs").is_none());
+    assert!(wire.get("files").is_none());
     assert_eq!(items[0].id, "2");
     q.ack_share_item("2");
     q.ack_share_item("2");

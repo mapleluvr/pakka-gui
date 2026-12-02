@@ -1,3 +1,5 @@
+import { checkedIdentity, type IdentityBinding } from "./identity.ts";
+export type { IdentityBinding } from "./identity.ts";
 export { createBrowserFallbackHost } from "./browser.ts";
 
 export interface PairPreview {
@@ -18,13 +20,21 @@ export interface Ping {
   readonly timestamp: number;
   readonly serverId: string;
   readonly displayName: string;
-  readonly protocol: unknown;
-  readonly summary: unknown;
+  readonly protocol: {
+    readonly pocketVersion: number;
+    readonly pocketMin: number;
+    readonly pocketMax: number;
+    readonly webuiServiceApi: number;
+    readonly extensionRpcApi: number;
+    readonly uiApiSupported: readonly number[];
+  };
+  readonly summary: { readonly personalMode: boolean; readonly extensionCount: number };
 }
 export type PinStatus = "FirstPin" | "VerifiedMatch" | "VerifiedReboot";
 export interface SharedCaptureItem {
   readonly id: string;
-  readonly receivedAtMs: number;
+  readonly receivedAt: number;
+  readonly files?: readonly string[];
   readonly title: string | null;
   readonly text: string | null;
   readonly url: string | null;
@@ -39,13 +49,20 @@ export interface GuiNativeHost {
   parsePairUri(uri: string): Promise<PairPreview>;
   previewCapture(id: string): Promise<PairPreview>;
   exchange(id: string, endpoint: string): Promise<void>;
-  request(nodeId: string, method: string, path: string, body?: string): Promise<HostReply>;
+  request(
+    nodeId: string,
+    method: string,
+    path: string,
+    body?: string,
+    identity?: IdentityBinding,
+  ): Promise<HostReply>;
   fetchAsset(nodeId: string, path: string): Promise<HostReply>;
   stream(
     nodeId: string,
     path: string,
     onBytes: (chunk: Uint8Array) => void,
     signal: AbortSignal,
+    identity?: IdentityBinding,
   ): Promise<void>;
   shareDrain(): Promise<SharedCaptureItem[]>;
   shareAck(id: string): Promise<void>;
@@ -68,10 +85,17 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
     parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),
     previewCapture: (id) => call("gui_pair_uri_parse", { id }),
     exchange: (id, endpoint) => call("gui_exchange_and_vault_token", { id, endpoint }),
-    request: (nodeId, method, path, body) =>
-      reply("gui_native_request", { nodeId, method, path, body }),
+    async request(nodeId, method, path, body, identity) {
+      return reply("gui_native_request", {
+        nodeId,
+        method,
+        path,
+        body,
+        identity: checkedIdentity(identity),
+      });
+    },
     fetchAsset: (nodeId, path) => reply("gui_native_fetch_asset", { nodeId, path }),
-    async stream(nodeId, path, onBytes, signal) {
+    async stream(nodeId, path, onBytes, signal, identity) {
       signal.throwIfAborted();
       if (!ipc.channel) throw Error("CHANNEL_REQUIRED");
       const streamId = crypto.randomUUID();
@@ -83,7 +107,13 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
       };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        await call("gui_native_stream", { nodeId, path, streamId, channel });
+        await call("gui_native_stream", {
+          nodeId,
+          path,
+          streamId,
+          channel,
+          identity: checkedIdentity(identity),
+        });
       } finally {
         signal.removeEventListener("abort", cancel);
       }

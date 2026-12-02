@@ -33,7 +33,7 @@ async fn exchange_checks_signature_before_spending_code_and_validates_issued_ide
         ))
         .unwrap();
         let signature = key.sign(format!("pakka-ping-v1\n{node}\nboot\n1").as_bytes());
-        let ping = json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"serverId":"boot","bootId":"boot","displayName":"node","protocol":{},"summary":{},"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":fp,"signature":URL_SAFE_NO_PAD.encode(signature.to_bytes()),"timestamp":if variant=="tampered"{2}else{1}});
+        let ping = json!({"kind":"pakka.node.ping","schema":1,"nodeId":node,"serverId":"boot","bootId":"boot","displayName":"node","protocol":{"pocketVersion":1,"pocketMin":1,"pocketMax":1,"webuiServiceApi":1,"extensionRpcApi":1,"uiApiSupported":[1,2]},"summary":{"personalMode":true,"extensionCount":0},"publicKey":STANDARD.encode(der.as_bytes()),"fingerprint":fp,"signature":URL_SAFE_NO_PAD.encode(signature.to_bytes()),"timestamp":if variant=="tampered"{2}else{1}});
         let issued = json!({"kind":"pakka.token.issued","nodeId":if variant=="wrong-node"{"other"}else{&node},"bootId":"boot","fingerprint":fp,"sessionToken":token,"expiresAt":u64::MAX});
         let task = tokio::spawn(async move {
             for (path, body) in [

@@ -1,3 +1,4 @@
+import { checkedIdentity, type IdentityBinding } from "./identity.ts";
 import type { GuiNativeHost, Ping, PinStatus } from "./index.ts";
 
 const JSON_CAP = 8 << 20,
@@ -26,19 +27,44 @@ function origin(input: string) {
     throw invalid();
   return url.origin;
 }
+function decodedSegment(raw: string) {
+  let segment: string;
+  try {
+    segment = decodeURIComponent(raw);
+  } catch {
+    throw invalid();
+  }
+  if (control(segment) || /[/%\\?#]/u.test(segment)) throw invalid();
+  return segment;
+}
 function pathAt(endpoint: string, path: string) {
-  const pathname = path.split("?")[0]!;
+  let url: URL;
+  try {
+    url = new URL(path, endpoint);
+  } catch {
+    throw invalid();
+  }
   if (
+    url.origin !== endpoint ||
     !path.startsWith("/") ||
     path.startsWith("//") ||
     control(path) ||
-    /[\\#]/u.test(path) ||
-    pathname.includes("%") ||
-    pathname.split("/").some((s) => s === "." || s === "..") ||
-    pathname.replace(/\/+$/, "") === "/pakka-webui/token-exchange"
+    /[\\#]/u.test(path)
   )
     throw invalid();
-  return endpoint + path;
+  // WHATWG parsing erases encoded dot segments. Disallow them in the source too.
+  for (const raw of path.split("?")[0]!.split("/")) {
+    const segment = decodedSegment(raw);
+    if (segment !== raw && (segment === "." || segment === "..")) throw invalid();
+  }
+  const decoded = url.pathname.split("/").map(decodedSegment).join("/").replace(/\/+$/, "");
+  if (
+    url.pathname.includes("//") ||
+    decoded === "/pakka-webui/token-exchange" ||
+    decoded === "/pakka-webui/exchange"
+  )
+    throw invalid();
+  return url;
 }
 function pairUri(raw: string) {
   if (raw.length > 8192 || !raw.startsWith("pakka://pair?") || control(raw) || raw.includes("#"))
@@ -93,6 +119,24 @@ function parse(bytes: Uint8Array): Record<string, unknown> {
 function decode64(s: string) {
   return Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
 }
+function uint(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+}
+function protocol(value: unknown): value is Ping["protocol"] {
+  return (
+    object(value) &&
+    uint(value.pocketVersion) &&
+    uint(value.pocketMin) &&
+    uint(value.pocketMax) &&
+    uint(value.webuiServiceApi) &&
+    uint(value.extensionRpcApi) &&
+    Array.isArray(value.uiApiSupported) &&
+    value.uiApiSupported.every(uint)
+  );
+}
+function summary(value: unknown): value is Ping["summary"] {
+  return object(value) && typeof value.personalMode === "boolean" && uint(value.extensionCount);
+}
 async function verified(value: unknown): Promise<Ping> {
   if (
     !object(value) ||
@@ -109,7 +153,9 @@ async function verified(value: unknown): Promise<Ping> {
     !Number.isSafeInteger(value.timestamp) ||
     value.timestamp < 0 ||
     typeof value.serverId !== "string" ||
-    typeof value.displayName !== "string"
+    typeof value.displayName !== "string" ||
+    !protocol(value.protocol) ||
+    !summary(value.summary)
   )
     throw Error("INVALID_PING");
   const der = decode64(value.publicKey);
@@ -197,7 +243,7 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     sessions.get(id)?.cancel.abort();
     sessions.delete(id);
   }
-  async function send(url: string, init: RequestInit) {
+  async function send(url: string | URL, init: RequestInit) {
     try {
       return await fetcher(url, {
         ...init,
@@ -233,7 +279,14 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     if (!prior) return "FirstPin";
     return prior.bootId === p.bootId ? "VerifiedMatch" : "VerifiedReboot";
   }
-  async function authorized(id: string, path: string, init: RequestInit, stream = false) {
+  async function authorized(
+    id: string,
+    path: string,
+    init: RequestInit,
+    identity?: IdentityBinding,
+    stream = false,
+  ) {
+    const binding = checkedIdentity(identity);
     const session = sessions.get(id);
     if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
     const url = pathAt(session.endpoint, path);
@@ -243,6 +296,9 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
     if (init.signal) signals.push(init.signal);
     if (!stream) signals.push(AbortSignal.timeout(30000));
     const headers = new Headers(init.headers);
+    headers.set("X-Pakka-Node", id);
+    if (binding?.personId) headers.set("X-Pakka-Person", binding.personId);
+    if (binding?.serverId) headers.set("X-Pakka-Server", binding.serverId);
     headers.set("authorization", `Bearer ${session.token}`);
     return send(url, { ...init, headers, signal: AbortSignal.any(signals) });
   }
@@ -317,22 +373,43 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
         if (issuing.get(node) === attempt) issuing.delete(node);
       }
     },
-    async request(id, method, path, body) {
+    async request(id, method, path, body, identity) {
       if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)) throw invalid();
       if (body !== undefined && encoder.encode(body).length > JSON_CAP)
         throw Error("PAYLOAD_TOO_LARGE");
       return bounded(
-        await authorized(id, path, {
-          method,
-          ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body }),
-        }),
+        await authorized(
+          id,
+          path,
+          {
+            method,
+            ...(body === undefined
+              ? {}
+              : { headers: { "content-type": "application/json" }, body }),
+          },
+          identity,
+        ),
         JSON_CAP,
       );
     },
     async fetchAsset(id, path) {
       return bounded(await authorized(id, path, {}), ASSET_CAP);
     },
-    async stream(id, path, onBytes, signal) {
+    async stream(id, path, onBytes, signal, identity) {
+      const session = sessions.get(id);
+      if (!session || session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
+      const expiry = new AbortController();
+      let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+      function scheduleExpiry(expiresAt: number) {
+        const remaining = expiresAt - now();
+        if (remaining <= 0) expiry.abort(Error("UNAUTHENTICATED"));
+        else
+          expiryTimer = setTimeout(
+            () => scheduleExpiry(expiresAt),
+            Math.min(remaining, 0x7fffffff),
+          );
+      }
+      scheduleExpiry(session.expiresAt);
       const idle = new AbortController();
       let timer = setTimeout(() => idle.abort(), 30000);
       try {
@@ -340,9 +417,10 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
           id,
           path,
           {
-            signal: AbortSignal.any([idle.signal, signal]),
+            signal: AbortSignal.any([idle.signal, expiry.signal, signal]),
             headers: { accept: "text/event-stream" },
           },
+          identity,
           true,
         );
         if (!res.ok) throw httpFailure(res);
@@ -358,13 +436,18 @@ export function createBrowserFallbackHost(options: BrowserOptions = {}): GuiNati
             clearTimeout(timer);
             timer = setTimeout(() => idle.abort(), 30000);
             const part = await reader.read();
+            if (session.expiresAt <= now()) throw Error("UNAUTHENTICATED");
             if (part.done) break;
             onBytes(part.value);
           }
         } finally {
           reader.releaseLock();
         }
+      } catch (error) {
+        expiry.signal.throwIfAborted();
+        throw error;
       } finally {
+        clearTimeout(expiryTimer);
         clearTimeout(timer);
         idle.abort();
       }

@@ -18,8 +18,15 @@ function identity() {
     timestamp,
     displayName: "Fixture",
     serverId: bootId,
-    protocol: {},
-    summary: {},
+    protocol: {
+      pocketVersion: 1,
+      pocketMin: 1,
+      pocketMax: 1,
+      webuiServiceApi: 1,
+      extensionRpcApi: 1,
+      uiApiSupported: [1, 2],
+    },
+    summary: { personalMode: true, extensionCount: 0 },
     fingerprint: `ed25519-sha256:${hash.toString("hex")}`,
     publicKey: der.toString("base64"),
     signature: sign(
@@ -29,7 +36,10 @@ function identity() {
     ).toString("base64url"),
   };
 }
-function fixture(beforeIssue?: () => Promise<void>) {
+function fixture(
+  beforeIssue?: () => Promise<void>,
+  relay?: (url: URL, init: RequestInit) => Response,
+) {
   const ping = identity();
   let current = ping,
     now = 1000;
@@ -62,7 +72,7 @@ function fixture(beforeIssue?: () => Promise<void>) {
       }
       assert.equal(auth, `Bearer ${sessionToken}`);
       bearerRequests++;
-      return new Response("ok", { status: 201 });
+      return relay?.(new URL(String(input)), init!) ?? new Response("ok", { status: 201 });
     },
   });
   return {
@@ -91,6 +101,110 @@ test("pair preview is token-free; relay preserves status, enforces path and expi
   f.setClock(2000);
   await assert.rejects(f.host.request(p.nodeId, "GET", "/test"), /UNAUTHENTICATED/);
   assert.equal(f.bearerCount(), 1);
+});
+test("normalized relay targets exclude both exchange routes and retain ordinary encoded paths", async () => {
+  const f = fixture(undefined, (url) => {
+    assert.equal(url.href, `${f.endpoint}/asset%20name?q=2`);
+    return new Response("ok");
+  });
+  const p = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(p.id, f.endpoint);
+  for (const path of [
+    "/pakka-webui/foo/../token-exchange",
+    "/pakka-webui/%74oken-exchange",
+    "/pakka-webui/exchange",
+    "/pakka-webui/%65xchange/?q=1",
+    "/safe/%2e%2e/asset",
+    "/asset%5cref",
+    "/a%2fb",
+  ]) {
+    await assert.rejects(f.host.request(p.nodeId, "POST", path), /INVALID_INPUT/);
+  }
+  await f.host.fetchAsset(p.nodeId, "/tmp/../asset%20name?q=2");
+  assert.equal(f.bearerCount(), 1);
+});
+test("identity binding and host bearer reach RPC and SSE", async () => {
+  const f = fixture(undefined, (url, init) => {
+    const h = new Headers(init.headers);
+    assert.equal(h.get("X-Pakka-Person"), "person1");
+    assert.equal(h.get("X-Pakka-Server"), "server1");
+    assert.equal(h.get("X-Pakka-Node"), f.ping.nodeId);
+    assert.equal(h.get("Cookie"), null);
+    return new Response(null, { headers: { "content-type": "text/event-stream" } });
+  });
+  const p = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(p.id, f.endpoint);
+  const identity = { personId: "person1", serverId: "server1" };
+  await f.host.request(p.nodeId, "POST", "/rpc", "{}", identity);
+  await f.host.stream(p.nodeId, "/events", () => {}, new AbortController().signal, identity);
+  for (const key of ["Authorization", "Cookie"]) {
+    await assert.rejects(
+      f.host.request(p.nodeId, "POST", "/rpc", "{}", { ...identity, [key]: "unexpected" }),
+      /INVALID_INPUT/,
+    );
+  }
+  assert.equal(f.bearerCount(), 2);
+});
+test("SSE deadline aborts an open response at token expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal!: AbortSignal;
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const f = fixture(undefined, (_url, init) => {
+    signal = init.signal!;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          stream = c;
+          signal.addEventListener("abort", () => c.error(signal.reason), { once: true });
+          c.enqueue(Uint8Array.of(1));
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
+  const p = await f.host.parsePairUri(f.uri);
+  await f.host.exchange(p.id, f.endpoint);
+  const seen: number[] = [];
+  let opened!: () => void;
+  const first = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  const done = f.host.stream(
+    p.nodeId,
+    "/events",
+    (chunk) => {
+      seen.push(...chunk);
+      opened();
+    },
+    new AbortController().signal,
+  );
+  await first;
+  f.setClock(1999);
+  t.mock.timers.tick(999);
+  assert.equal(signal.aborted, false);
+  f.setClock(2000);
+  t.mock.timers.tick(1);
+  if (!signal.aborted) {
+    stream.enqueue(Uint8Array.of(2));
+    stream.close();
+  }
+  await assert.rejects(done, /UNAUTHENTICATED/);
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(seen, [1]);
+});
+test("signed ping requires complete, well-typed protocol and summary", async () => {
+  const f = fixture();
+  for (const section of ["protocol", "summary"] as const) {
+    for (const key of Object.keys(f.ping[section])) {
+      const fields = f.ping[section] as Record<string, unknown>;
+      const saved = fields[key];
+      delete fields[key];
+      await assert.rejects(f.host.ping(f.endpoint), /INVALID_PING/);
+      fields[key] = "invalid";
+      await assert.rejects(f.host.ping(f.endpoint), /INVALID_PING/);
+      fields[key] = saved;
+    }
+  }
 });
 test("revocation during exchange discards the late session token", async () => {
   let issued!: () => void, finish!: () => void;

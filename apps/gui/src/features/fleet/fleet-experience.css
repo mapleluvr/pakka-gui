@@ -65,6 +65,13 @@
 
 /* Modal Dialog Shell */
 .fleet-modal {
+  --app-background: var(--color-background-body);
+  --app-surface: var(--color-background-surface);
+  --app-text: var(--color-text-primary);
+  --app-muted: var(--color-text-secondary);
+  --app-line: var(--color-border);
+  --app-accent: var(--color-text-accent);
+  font-family: var(--reading-font, var(--font-family-body));
   width: min(620px, calc(100vw - 24px));
   max-height: min(86dvh, 760px);
   margin: auto;

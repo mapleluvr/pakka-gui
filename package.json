@@ -20,9 +20,10 @@
     "check": "npm run check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "tauri": "tauri",
+    "tauri:icons": "node apps/tauri/scripts/generate-icons.mjs",
     "tauri:windows": "npm run build && cd apps/tauri && tauri build --bundles nsis,msi",
-    "tauri:android:apk": "npm run build && cd apps/tauri && tauri android build --apk --split-per-abi --target aarch64",
-    "tauri:android:apk:debug": "npm run build && cd apps/tauri && tauri android build --debug --apk --split-per-abi --target x86_64",
+    "tauri:android:apk": "npm run build && node apps/tauri/scripts/generate-icons.mjs --sync-android && cd apps/tauri && tauri android build --apk --split-per-abi --target aarch64",
+    "tauri:android:apk:debug": "npm run build && node apps/tauri/scripts/generate-icons.mjs --sync-android && cd apps/tauri && tauri android build --debug --apk --split-per-abi --target x86_64",
     "format:check": "prettier --check packages apps docs README.md AGENTS.md *.json"
   },
   "devDependencies": {

@@ -22,5 +22,23 @@
 ## 3. TypeScript 桥接包（`apps/tauri/bridge` — `@pakka/gui-tauri-bridge`）
 
 提供运行时无关的 `GuiNativeHost` 接口及两种适配器：
-- `createTauriNativeHost(invoke, listen)`：对接 Tauri v2 IPC。
+
+- `createTauriNativeHost(ipc)`：对接 Tauri v2 IPC。
 - `createBrowserFallbackHost(options)`：在纯浏览器 / PWA 开发预览下仅使用内存 `Map` 保管当次会话令牌（不写 `localStorage`），通过标准 `fetch` 工作，使 `apps/gui` 在浏览器与原生 App 中共享完全一致的调用代码。
+
+## 4. 桌面端本机实例托管器（Local Node Supervisor）
+
+在桌面端 Tauri（Windows / macOS / Linux，`#[cfg(desktop)]`）中，原生宿主提供多 `PAKKA_HOME` 本机实例的发现、后台拉起、运行态接管（Attach）、优雅停机与零粘贴自动配对；移动端（Android / iOS）与静态浏览器回退层对本机进程控制返回 `supported: false` / `UNSUPPORTED`。
+
+### 4.1 核心约束与边界
+
+1. **统一 Fleet 身份模型**：本机 Pakka 启动或接管后，同样通过 `nodeId + Ed25519 TOFU + Vault Bearer + Modpack` 接入 Fleet，与远端节点共享一致的权限、草稿隔离与模组对齐契约。
+2. **后台独立驻留（Detached Daemon）**：拉起本机 Pakka 时使用 `--no-open` 独立后台进程（Windows `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`），标准输入置空，日志追加写入 `PAKKA_HOME/logs/gui-host.log`。关闭或重启 `pakka-gui` 窗口不会中断本机正在运行的 Durable Session。
+3. **Attach-First 与恢复门禁保护**：
+   - 启动前先探测目标 `PAKKA_HOME` 是否已在运行（优先经 `data/pair-control/active.json` 请求 `GET /pakka-webui/local-status`，兼容回退 `data/launcher-state.json` + `/pakka-webui/ping`）；若已在运行则直接接管，禁止重复拉起或触碰 SQLite writer 锁。
+   - 若未运行，离线检查 `pakka-product-maintenance.json`、`pakka-restored-hold.json` 与残留 `launcher-state.json`（`phase: "opening"`）；命中任一门禁时立即返回结构化阻断状态，禁止自动清锁或附加 `--recover`。
+   - 显式停机仅通过本机私密控制通道 `POST /pakka-webui/local-stop` 请求优雅关闭；遇到尚未支持该路由的旧版运行实例时返回 `LOCAL_STOP_UNSUPPORTED`，禁止强制终止进程。
+4. **原生内存内零粘贴自动配对**：当目标本机实例尚未绑定有效 Vault 令牌或新端口尚未进入 `approved_endpoints` 时，Rust 原生层校验 `data/pair-control/active.json` 的普通路径与当前用户私有权限后，调用回环 `POST /pakka-webui/pair-codes` 获取一次性 `pakka://pair` 载荷，直接在 Rust `Sessions::exchange` 内完成 TOFU 指纹校验与 `/pakka-webui/token-exchange` 入库；控制密钥与一次性 `pairToken` 全程驻留原生内存，绝不跨 IPC 暴露给前端 JS。
+5. **可执行入口确定性解析**：使用本机已安装的 Node.js（支持显式覆盖 `nodePath`），按以下顺序解析目标 `PAKKA_HOME` 的启动入口：
+   - 若 `PAKKA_HOME/active-release.json` 存在，校验其 `entry` 文件及 `sha256` 一致后直接以 `node <entry>` 启动并注入 `PAKKA_RELEASE_ID`；
+   - 否则使用显式配置的 `cliEntryPath` 或自动探测的全局 `@pakka/cli/dist/main.js`。

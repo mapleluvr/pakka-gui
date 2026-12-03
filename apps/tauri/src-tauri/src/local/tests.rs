@@ -1,0 +1,173 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::fs;
+#[tokio::test]
+async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    #[cfg(windows)]
+    {
+        let script="$p=$env:PAKKA_TEST_PRIVATE; $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[System.Security.AccessControl.DirectorySecurity]::new(); $acl.SetOwner($me); $acl.SetAccessRuleProtection($true,$false); foreach($sid in @($me,[System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; Set-Acl -LiteralPath $p -AclObject $acl";
+        assert!(std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("PAKKA_TEST_PRIVATE", &home)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let local = LocalState::open(dir.path().join("app"), vec![]).unwrap();
+    // A stale default root must never select the wrong control for a live custom dataDir.
+    let stale = home.join("data/pair-control");
+    fs::create_dir_all(&stale).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let signal = done.clone();
+    let thread = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        while !signal.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok((mut socket, _)) = listener.accept() {
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+                    .unwrap();
+                let _ = socket.read(&mut [0u8; 4096]);
+                let _ = socket.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                );
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    });
+    struct StaleServer(
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        Option<std::thread::JoinHandle<()>>,
+    );
+    impl Drop for StaleServer {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.1.take().unwrap().join().unwrap();
+        }
+    }
+    let _stale_server = StaleServer(done, Some(thread));
+    fs::write(
+        stale.join("active.json"),
+        serde_json::json!({"port":port,"secret":"s".repeat(43)}).to_string(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(stale.join("active.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let entry = home.join("daemon.mjs");
+    fs::write(&entry, include_str!("tests/daemon.mjs")).unwrap();
+    let digest = format!("{:x}", Sha256::digest(fs::read(&entry).unwrap()));
+    fs::write(
+        home.join("active-release.json"),
+        serde_json::json!({"schema":2,"id":"test-release","entry":entry,"sha256":digest})
+            .to_string(),
+    )
+    .unwrap();
+    let p = local
+        .registry
+        .lock()
+        .save_profile(None, "Mock".into(), home.to_string_lossy().into())
+        .unwrap();
+    let sessions = AsyncMutex::new(Sessions::open(dir.path().join("vault")).unwrap());
+    let result = local
+        .start_and_pair(
+            &sessions,
+            &p.id,
+            Some(dir.path().to_string_lossy().as_ref()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.action, "spawned");
+    assert!(result.paired);
+    let body = serde_json::to_string(&result).unwrap();
+    for secret in ["c".repeat(43), "t".repeat(32), "b".repeat(43)] {
+        assert!(!body.contains(&secret));
+    }
+    let (relay, _) = sessions
+        .lock()
+        .await
+        .relay(&result.node_id, None)
+        .await
+        .unwrap();
+    let reply = relay.request("GET", "/probe", None).await.unwrap();
+    assert_eq!(reply.status, 200);
+    let info: serde_json::Value = serde_json::from_slice(&reply.bytes).unwrap();
+    assert_eq!(info["pairs"], 1);
+    assert_eq!(info["args"], serde_json::json!(["--no-open"]));
+    assert_eq!(info["release"], "test-release");
+    assert_eq!(
+        std::path::Path::new(info["cwd"].as_str().unwrap()),
+        dir.path()
+    );
+    assert!(read_logs(&p, 1024).unwrap().contains("mock-ready"));
+    fs::write(
+        home.join("custom-data/pakka-product-maintenance.json"),
+        "{}",
+    )
+    .unwrap();
+    let (a, b) = tokio::join!(
+        local.start_and_pair(&sessions, &p.id, None),
+        local.start_and_pair(&sessions, &p.id, None)
+    );
+    for r in [a.unwrap(), b.unwrap()] {
+        assert_eq!(r.action, "attached");
+        assert!(!r.paired);
+        assert_eq!(r.profile.pid, result.profile.pid);
+    }
+    fs::remove_file(home.join("custom-data/pakka-product-maintenance.json")).unwrap();
+    for legacy in [403, 404] {
+        fs::write(home.join("legacy"), legacy.to_string()).unwrap();
+        let s = local.supervisor.probe(&p).await.unwrap();
+        assert_eq!(s.state, "running");
+        assert!(!s.can_graceful_stop);
+        assert!(matches!(
+            local.stop(&p.id).await,
+            Err(HostError::LocalStopUnsupported)
+        ));
+        sessions.lock().await.revoke(&result.node_id).unwrap();
+        assert!(
+            local
+                .start_and_pair(&sessions, &p.id, None)
+                .await
+                .unwrap()
+                .paired
+        );
+    }
+    fs::remove_file(home.join("legacy")).unwrap();
+    assert_eq!(local.stop(&p.id).await.unwrap().state, "stopped");
+    assert!(!home.join("custom-data/pair-control/active.json").exists());
+    // A forged stored fingerprint at the next origin must hard-block exchange.
+    let restarted = local
+        .supervisor
+        .start(&p, &Default::default(), None)
+        .await
+        .unwrap();
+    let origin = restarted.profile.origin.unwrap();
+    let repaired = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
+    assert!(repaired.paired);
+    assert_eq!(repaired.node_id, result.node_id);
+    assert_ne!(repaired.active_endpoint, result.active_endpoint);
+    let pin_dir = dir.path().join("tampered-pins");
+    fs::create_dir(&pin_dir).unwrap();
+    let mut pins: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join("vault/pins-v1.json")).unwrap()).unwrap();
+    for (_, pin) in pins.as_object_mut().unwrap() {
+        pin["observedEndpoints"] = serde_json::json!([origin]);
+        pin["fingerprint"] = format!("ed25519-sha256:{}", "0".repeat(64)).into();
+    }
+    fs::write(pin_dir.join("pins-v1.json"), pins.to_string()).unwrap();
+    let bad = AsyncMutex::new(Sessions::open(pin_dir).unwrap());
+    assert!(matches!(
+        local.start_and_pair(&bad, &p.id, None).await,
+        Err(HostError::FingerprintMismatch)
+    ));
+    local.stop(&p.id).await.unwrap();
+}

@@ -2,7 +2,7 @@ use crate::{state::Sessions, AsyncMutex, HostError};
 use pakka_gui_host_core::{error::Result, local_host::*};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 #[cfg(test)]
 mod tests;
 
@@ -10,6 +10,7 @@ pub struct LocalState {
     pub registry: Mutex<LocalRegistry>,
     pub supervisor: LocalSupervisor,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    picked_dirs: Mutex<HashSet<String>>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,7 +37,66 @@ impl LocalState {
             registry: Mutex::new(LocalRegistry::open(dir, seeds)?),
             supervisor: LocalSupervisor::new()?,
             locks: Mutex::default(),
+            picked_dirs: Mutex::default(),
         })
+    }
+    pub fn record_picked_dir(&self, path: &str) {
+        let key = if cfg!(windows) { path.to_lowercase() } else { path.to_owned() };
+        let mut set = self.picked_dirs.lock();
+        if set.len() >= 64 {
+            set.clear();
+        }
+        set.insert(key);
+    }
+    pub fn is_picked_dir(&self, path: &str) -> bool {
+        let key = if cfg!(windows) { path.to_lowercase() } else { path.to_owned() };
+        self.picked_dirs.lock().contains(&key)
+    }
+    pub async fn preview_start_prompt(
+        &self,
+        sessions: &AsyncMutex<Sessions>,
+        id: &str,
+        initial_cwd: Option<&str>,
+    ) -> Result<Option<(String, String)>> {
+        let p = self.registry.lock().profile(id)?;
+        let snap = self.supervisor.probe(&p).await?;
+        if snap.state == "running" {
+            if let (Some(origin), Some(node_id)) = (snap.origin.as_deref(), snap.node_id.as_deref()) {
+                let already_authorized = sessions
+                    .lock()
+                    .await
+                    .ping(origin, Some(node_id))
+                    .await
+                    .is_ok();
+                if already_authorized {
+                    return Ok(None);
+                }
+                return Ok(Some((
+                    "连接本机 Pakka 实例".into(),
+                    format!(
+                        "允许连接本机正在运行的实例「{}」并授予当前客户端访问权限？\n\n监听地址：{origin}\n数据目录：{}",
+                        p.name, p.pakka_home
+                    ),
+                )));
+            }
+        }
+        if snap.state.starts_with("blocked_") || snap.state == "invalid_home" {
+            return Ok(None);
+        }
+        if snap.state == "needs_init" && initial_cwd.map(str::trim).unwrap_or("").is_empty() {
+            return Ok(None);
+        }
+        let cwd_note = match initial_cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(cwd) => format!("\n工作目录：{cwd}"),
+            None => String::new(),
+        };
+        Ok(Some((
+            "启动本机 Pakka 实例".into(),
+            format!(
+                "允许在本机后台启动并连接 Pakka 实例「{}」？\n\n数据目录：{}{cwd_note}",
+                p.name, p.pakka_home
+            ),
+        )))
     }
     fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
         self.locks.lock().entry(id.into()).or_default().clone()

@@ -202,6 +202,34 @@ export function HomeView({
     );
 
   const loginLabel = busy ? "正在连接…" : "登录 Pakka";
+  const runningLocal =
+    fleet.localProfiles.find((item) => item.state === "running") ?? null;
+  const primaryLocal = runningLocal ?? fleet.localProfiles[0] ?? null;
+  const localCountRunning = fleet.localProfiles.filter(
+    (item) => item.state === "running",
+  ).length;
+  const localStarting = Boolean(fleet.localBusyProfileId);
+
+  async function handlePrimaryLocalAction() {
+    if (!primaryLocal) {
+      fleetUi.openOverlay("local");
+      return;
+    }
+    if (
+      primaryLocal.state === "needs_init" ||
+      primaryLocal.state.startsWith("blocked_") ||
+      primaryLocal.state === "invalid_home" ||
+      primaryLocal.releaseValid === false
+    ) {
+      fleetUi.openOverlay("local");
+      return;
+    }
+    try {
+      await fleet.startLocalProfile(primaryLocal.id);
+    } catch {
+      fleetUi.openOverlay("local");
+    }
+  }
 
   return (
     <section className="home" aria-label="Pakka GUI 首页">
@@ -257,6 +285,20 @@ export function HomeView({
               {busy ? "正在连接主机…" : "重新连接当前主机"}
               <ArrowIcon />
             </button>
+          ) : fleet.localSupported ? (
+            <button
+              className="home-primary"
+              type="button"
+              disabled={busy || localStarting}
+              onClick={() => void handlePrimaryLocalAction()}
+            >
+              {localStarting
+                ? "正在启动并连接本机…"
+                : runningLocal
+                  ? "连接本机 Pakka"
+                  : "在本机启动 Pakka"}
+              <ArrowIcon />
+            </button>
           ) : fleet.hostKind === "tauri" ? (
             <button
               className="home-primary"
@@ -274,6 +316,20 @@ export function HomeView({
             >
               {loginLabel}
               <ArrowIcon />
+            </button>
+          )}
+
+          {fleet.localSupported && (
+            <button
+              className="home-secondary"
+              type="button"
+              onClick={() => fleetUi.openOverlay("local")}
+            >
+              <span>
+                {localCountRunning > 0
+                  ? `本机实例（${localCountRunning} 运行中）`
+                  : "本机实例托管"}
+              </span>
             </button>
           )}
 
@@ -377,9 +433,11 @@ export function HomeView({
         />
       ) : (
         <p className="home-login-hint">
-          {fleet.hostKind === "tauri" && fleet.nodes.length === 0
-            ? "在任意运行 Pakka Runtime 的主机执行 pakka pair，扫码或粘贴链接即可跨网段接续对话。"
-            : "连接你的工作空间，开始一个对话。"}
+          {fleet.localSupported && fleet.nodes.length === 0
+            ? "可直接在本机后台拉起并自动连接 Pakka，也可在远端主机执行 pakka pair 跨网段接入。"
+            : fleet.hostKind === "tauri" && fleet.nodes.length === 0
+              ? "在任意运行 Pakka Runtime 的主机执行 pakka pair，扫码或粘贴链接即可跨网段接续对话。"
+              : "连接你的工作空间，开始一个对话。"}
         </p>
       )}
 
@@ -411,17 +469,34 @@ export function HomeView({
           <ArrowIcon />
         </button>
 
-        <button
-          type="button"
-          className="home-shortcut-btn"
-          onClick={() => fleetUi.openOverlay("pair")}
-        >
-          <span>
-            <strong>设备与主机配对</strong>
-            <span>扫码接入新 Runtime 并托管系统钥匙串凭据</span>
-          </span>
-          <ArrowIcon />
-        </button>
+        {fleet.localSupported ? (
+          <button
+            type="button"
+            className="home-shortcut-btn"
+            onClick={() => fleetUi.openOverlay("local")}
+          >
+            <span>
+              <strong>
+                本机 Pakka 实例
+                {localCountRunning > 0 ? `（${localCountRunning} 运行中）` : ""}
+              </strong>
+              <span>管理多 PAKKA_HOME 目录、后台独立拉起与优雅停机</span>
+            </span>
+            <ArrowIcon />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="home-shortcut-btn"
+            onClick={() => fleetUi.openOverlay("pair")}
+          >
+            <span>
+              <strong>设备与主机配对</strong>
+              <span>扫码接入新 Runtime 并托管系统钥匙串凭据</span>
+            </span>
+            <ArrowIcon />
+          </button>
+        )}
 
         {hasModelSettings ? (
           <a

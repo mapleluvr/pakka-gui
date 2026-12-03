@@ -26,13 +26,21 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     const drain = () => {
       void store.drain().catch(() => {});
     };
+    const syncLocal = () => {
+      void store.refreshLocalHost().catch(() => {});
+    };
+    const onFocus = () => {
+      drain();
+      syncLocal();
+    };
     drain();
-    window.addEventListener("focus", drain);
+    syncLocal();
+    window.addEventListener("focus", onFocus);
     const timer = store.hostKind === "tauri" ? window.setInterval(drain, 3000) : undefined;
     const first = store.snapshot().nodes[0];
     if (first) void store.selectNode(first.nodeId);
     return () => {
-      window.removeEventListener("focus", drain);
+      window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
       store.dispose();
     };
@@ -61,6 +69,14 @@ export function useFleet() {
     markInboxRead,
     dismissInboxItem,
     publishInboxEvent,
+    refreshLocalHost,
+    configureLocalEnv,
+    saveLocalProfile,
+    removeLocalProfile,
+    startLocalProfile,
+    stopLocalProfile,
+    readLocalLogs,
+    pickLocalDirectory,
   } = store;
   return {
     ...state,
@@ -81,5 +97,13 @@ export function useFleet() {
     markInboxRead,
     dismissInboxItem,
     publishInboxEvent,
+    refreshLocalHost,
+    configureLocalEnv,
+    saveLocalProfile,
+    removeLocalProfile,
+    startLocalProfile,
+    stopLocalProfile,
+    readLocalLogs,
+    pickLocalDirectory,
   };
 }

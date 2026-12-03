@@ -10,7 +10,7 @@ import { viewHref } from "../../host/links.js";
 import { conversationResource } from "../../integrations/pakka/resources.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 
-export type FleetOverlayKind = "roster" | "pair" | "modpack" | "inbox" | "share" | null;
+export type FleetOverlayKind = "roster" | "pair" | "modpack" | "inbox" | "share" | "local" | null;
 
 export interface FleetJumpTarget {
   readonly nodeId: string;

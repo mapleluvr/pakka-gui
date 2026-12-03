@@ -6,7 +6,29 @@ use crate::{
 use pakka_gui_host_core::{error::HostError, local_host::*};
 use tauri::{AppHandle, State};
 #[cfg(desktop)]
-use {crate::local::LocalState, tauri::Manager};
+use {
+    crate::local::LocalState,
+    tauri::Manager,
+    tauri_plugin_dialog::{DialogExt, MessageDialogButtons},
+};
+
+#[cfg(desktop)]
+async fn confirm_os_action(app: &AppHandle, title: &str, message: String) -> Ipc<()> {
+    // WebView extensions share the IPC caller; side-effecting host process/credential actions require OS confirmation.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(message)
+        .title(title)
+        .buttons(MessageDialogButtons::YesNo)
+        .show(move |approved| {
+            let _ = tx.send(approved);
+        });
+    if rx.await == Ok(true) {
+        Ok(())
+    } else {
+        Err(safe(HostError::ActionDeclined))
+    }
+}
 
 #[tauri::command]
 pub async fn gui_local_env_inspect(app: AppHandle) -> Ipc<LocalHostEnvStatus> {
@@ -35,6 +57,18 @@ pub async fn gui_local_env_configure(
 ) -> Ipc<LocalHostEnvStatus> {
     #[cfg(desktop)]
     {
+        if config.node_path.is_some() || config.cli_entry_path.is_some() {
+            confirm_os_action(
+                &app,
+                "确认本机运行环境路径",
+                format!(
+                    "允许覆盖本机 Pakka 启动路径配置？\n\nNode.js：{}\nCLI 入口：{}",
+                    config.node_path.as_deref().unwrap_or("（自动探测）"),
+                    config.cli_entry_path.as_deref().unwrap_or("（自动探测）")
+                ),
+            )
+            .await?;
+        }
         app.state::<LocalState>()
             .registry
             .lock()
@@ -73,7 +107,31 @@ pub async fn gui_local_profile_save(
 ) -> Ipc<LocalProfileSnapshot> {
     #[cfg(desktop)]
     {
-        app.state::<LocalState>().save(input).await.map_err(safe)
+        let local = app.state::<LocalState>();
+        let trimmed_home = input.pakka_home.trim();
+        let same_existing = input
+            .id
+            .as_deref()
+            .and_then(|id| local.registry.lock().profile(id).ok())
+            .is_some_and(|existing| {
+                if cfg!(windows) {
+                    existing.pakka_home.eq_ignore_ascii_case(trimmed_home)
+                } else {
+                    existing.pakka_home == trimmed_home
+                }
+            });
+        if !same_existing && !local.is_picked_dir(trimmed_home) {
+            confirm_os_action(
+                &app,
+                "登记本机 Pakka 目录",
+                format!(
+                    "允许在 Pakka GUI 中登记并管理以下本机数据目录？\n\n名称：{}\n目录：{trimmed_home}",
+                    input.name.trim()
+                ),
+            )
+            .await?;
+        }
+        local.save(input).await.map_err(safe)
     }
     #[cfg(mobile)]
     {
@@ -102,7 +160,15 @@ pub async fn gui_local_start_and_pair(
 ) -> Ipc<LocalStartResult> {
     #[cfg(desktop)]
     {
-        app.state::<LocalState>()
+        let local = app.state::<LocalState>();
+        if let Some((title, prompt)) = local
+            .preview_start_prompt(&host.sessions, &id, initial_cwd.as_deref())
+            .await
+            .map_err(safe)?
+        {
+            confirm_os_action(&app, &title, prompt).await?;
+        }
+        local
             .start_and_pair(&host.sessions, &id, initial_cwd.as_deref())
             .await
             .map_err(safe)
@@ -117,7 +183,18 @@ pub async fn gui_local_start_and_pair(
 pub async fn gui_local_stop(app: AppHandle, id: String) -> Ipc<LocalProfileSnapshot> {
     #[cfg(desktop)]
     {
-        app.state::<LocalState>().stop(&id).await.map_err(safe)
+        let local = app.state::<LocalState>();
+        let p = local.registry.lock().profile(&id).map_err(safe)?;
+        confirm_os_action(
+            &app,
+            "停止本机 Pakka 实例",
+            format!(
+                "确定优雅停止本机 Pakka 实例「{}」？\n\n数据目录：{}\n正在运行的任务将安全收尾并关闭。",
+                p.name, p.pakka_home
+            ),
+        )
+        .await?;
+        local.stop(&id).await.map_err(safe)
     }
     #[cfg(mobile)]
     {
@@ -150,7 +227,6 @@ pub async fn gui_local_pick_directory(
 ) -> Ipc<Option<String>> {
     #[cfg(desktop)]
     {
-        use tauri_plugin_dialog::DialogExt;
         let (tx, rx) = tokio::sync::oneshot::channel();
         let mut dialog = app.dialog().file();
         if let Some(title) = title {
@@ -168,7 +244,9 @@ pub async fn gui_local_pick_directory(
                     .into_path()
                     .map_err(|_| safe(HostError::InvalidInput))?;
                 validate_path(&path).map_err(safe)?;
-                Ok(Some(path.to_string_lossy().into()))
+                let resolved: String = path.to_string_lossy().into();
+                app.state::<LocalState>().record_picked_dir(&resolved);
+                Ok(Some(resolved))
             }
             None => Ok(None),
         }

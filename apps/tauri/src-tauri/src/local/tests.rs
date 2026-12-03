@@ -108,6 +108,26 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         dir.path()
     );
     assert!(read_logs(&p, 1024).unwrap().contains("mock-ready"));
+    assert!(
+        local
+            .preview_start_prompt(&sessions, &p.id, None)
+            .await
+            .unwrap()
+            .is_none(),
+        "already running & authorized session must require zero OS re-prompt"
+    );
+    fs::write(
+        home.join("logs/gui-host.log"),
+        "mock-ready http://127.0.0.1:8854/#session=SECRET_OWNER_TOKEN_1234567890 & ?token=PAIR_SECRET_ABCDEF1234567890\n",
+    )
+    .unwrap();
+    let scrubbed = read_logs(&p, 4096).unwrap();
+    assert!(!scrubbed.contains("SECRET_OWNER_TOKEN_1234567890"));
+    assert!(!scrubbed.contains("PAIR_SECRET_ABCDEF1234567890"));
+    assert!(scrubbed.contains("#session=[REDACTED]"));
+    assert!(scrubbed.contains("?token=[REDACTED]"));
+    local.record_picked_dir(&home.to_string_lossy());
+    assert!(local.is_picked_dir(&home.to_string_lossy()));
     fs::write(
         home.join("custom-data/pakka-product-maintenance.json"),
         "{}",
@@ -133,6 +153,14 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
             Err(HostError::LocalStopUnsupported)
         ));
         sessions.lock().await.revoke(&result.node_id).unwrap();
+        assert!(
+            local
+                .preview_start_prompt(&sessions, &p.id, None)
+                .await
+                .unwrap()
+                .is_some(),
+            "attaching to running instance without authorized vault token must prompt OS confirmation"
+        );
         assert!(
             local
                 .start_and_pair(&sessions, &p.id, None)

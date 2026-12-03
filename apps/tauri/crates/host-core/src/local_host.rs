@@ -599,14 +599,45 @@ pub fn read_logs(p: &LocalProfile, max_bytes: usize) -> Result<String> {
     if !meta.is_file() {
         return Err(HostError::InvalidInput);
     }
-    let cap = max_bytes.min(1024 * 1024) as u64;
+    let cap = max_bytes.min(256 * 1024) as u64;
     file.seek(SeekFrom::Start(meta.len().saturating_sub(cap)))
         .map_err(|_| HostError::InvalidInput)?;
     let mut out = vec![];
     file.take(cap)
         .read_to_end(&mut out)
         .map_err(|_| HostError::InvalidInput)?;
-    Ok(String::from_utf8_lossy(&out).into())
+    Ok(redact_log_secrets(&String::from_utf8_lossy(&out)))
+}
+fn redact_log_secrets(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    let markers = ["#session=", "?token=", "&token=", "X-Pakka-Pair-Control:"];
+    while !rest.is_empty() {
+        let next = markers
+            .iter()
+            .filter_map(|m| rest.find(m).map(|idx| (idx, *m)))
+            .min_by_key(|(idx, _)| *idx);
+        let Some((idx, marker)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..idx + marker.len()]);
+        rest = &rest[idx + marker.len()..];
+        let ws = rest.len() - rest.trim_start_matches(' ').len();
+        if ws > 0 {
+            out.push_str(&rest[..ws]);
+            rest = &rest[ws..];
+        }
+        let token_len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+            .count();
+        if token_len >= 12 {
+            out.push_str("[REDACTED]");
+            rest = &rest[token_len..];
+        }
+    }
+    out
 }
 fn private_dir(path: &Path) -> Result<()> {
     validate_path(path)?;

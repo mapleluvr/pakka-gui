@@ -17,6 +17,8 @@ pub enum HostError {
     LocalSpawnFailed,
     #[error("LOCAL_STOP_UNSUPPORTED")]
     LocalStopUnsupported,
+    #[error("LOCAL_ACTION_DECLINED")]
+    ActionDeclined,
     #[error("INVALID_INPUT")]
     InvalidInput,
     #[error("INVALID_PING")]

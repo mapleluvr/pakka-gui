@@ -133,11 +133,15 @@ server.listen(0, "127.0.0.1", () => {
         port: server.address().port,
       }),
     );
-    writeFileSync(
-      join(data, "pair-control/active.json"),
-      JSON.stringify({ port: control.address().port, secret: controlSecret }),
-      { mode: 0o600 },
-    );
+    // Mirror Windows writeExclusive: 0-byte file exists briefly before ACL + JSON flush.
+    writeFileSync(join(data, "pair-control/active.json"), "", { mode: 0o600 });
+    setTimeout(() => {
+      writeFileSync(
+        join(data, "pair-control/active.json"),
+        JSON.stringify({ port: control.address().port, secret: controlSecret }),
+        { mode: 0o600 },
+      );
+    }, 220);
     setTimeout(() => {
       ready = true;
       writeFileSync(

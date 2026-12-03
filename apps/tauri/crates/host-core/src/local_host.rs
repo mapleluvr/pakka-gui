@@ -191,7 +191,7 @@ impl LocalSupervisor {
         let status = res.status().as_u16();
         let mut out = Zeroizing::new(Vec::new());
         while let Some(chunk) = res.chunk().await.map_err(|_| HostError::Transport)? {
-            if out.len() + chunk.len() > 16384 {
+            if out.len() + chunk.len() > 65536 {
                 return Err(HostError::TooLarge);
             }
             out.extend_from_slice(&chunk);
@@ -442,20 +442,22 @@ impl LocalSupervisor {
                 {
                     return Err(HostError::LocalSpawnFailed);
                 }
-                let snapshot = self.probe(p).await?;
-                if snapshot.state == "running"
-                    && self
-                        .control(
-                            p,
-                            snapshot.origin.as_deref().ok_or(HostError::InvalidInput)?,
-                        )
-                        .await
-                        .is_ok()
-                {
-                    return Ok(StartedLocal {
-                        profile: snapshot,
-                        action: "spawned",
-                    });
+                // During child bootstrap on Windows, writeExclusive creates 0-byte files before
+                // applying private ACLs and flushing JSON; keep polling while child is alive,
+                // but fail closed immediately on any cryptographic identity mismatch.
+                match self.probe(p).await {
+                    Ok(snapshot) if snapshot.state == "running" => {
+                        if let Some(origin) = snapshot.origin.as_deref() {
+                            if self.control(p, origin).await.is_ok() {
+                                return Ok(StartedLocal {
+                                    profile: snapshot,
+                                    action: "spawned",
+                                });
+                            }
+                        }
+                    }
+                    Err(e @ HostError::FingerprintMismatch) => return Err(e),
+                    Ok(_) | Err(_) => {}
                 }
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }

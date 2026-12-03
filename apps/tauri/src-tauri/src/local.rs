@@ -2,7 +2,11 @@ use crate::{state::Sessions, AsyncMutex, HostError};
 use pakka_gui_host_core::{error::Result, local_host::*};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 #[cfg(test)]
 mod tests;
 
@@ -41,7 +45,11 @@ impl LocalState {
         })
     }
     pub fn record_picked_dir(&self, path: &str) {
-        let key = if cfg!(windows) { path.to_lowercase() } else { path.to_owned() };
+        let key = if cfg!(windows) {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        };
         let mut set = self.picked_dirs.lock();
         if set.len() >= 64 {
             set.clear();
@@ -49,7 +57,11 @@ impl LocalState {
         set.insert(key);
     }
     pub fn is_picked_dir(&self, path: &str) -> bool {
-        let key = if cfg!(windows) { path.to_lowercase() } else { path.to_owned() };
+        let key = if cfg!(windows) {
+            path.to_lowercase()
+        } else {
+            path.to_owned()
+        };
         self.picked_dirs.lock().contains(&key)
     }
     pub async fn preview_start_prompt(
@@ -61,7 +73,8 @@ impl LocalState {
         let p = self.registry.lock().profile(id)?;
         let snap = self.supervisor.probe(&p).await?;
         if snap.state == "running" {
-            if let (Some(origin), Some(node_id)) = (snap.origin.as_deref(), snap.node_id.as_deref()) {
+            if let (Some(origin), Some(node_id)) = (snap.origin.as_deref(), snap.node_id.as_deref())
+            {
                 let already_authorized = sessions
                     .lock()
                     .await

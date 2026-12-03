@@ -64,14 +64,18 @@ impl LocalState {
         };
         self.picked_dirs.lock().contains(&key)
     }
-    pub async fn preview_start_prompt(
+    pub async fn plan_start(
         &self,
         sessions: &AsyncMutex<Sessions>,
         id: &str,
         initial_cwd: Option<&str>,
-    ) -> Result<Option<(String, String)>> {
+    ) -> Result<StartPlan> {
         let p = self.registry.lock().profile(id)?;
         let snap = self.supervisor.probe(&p).await?;
+        let norm_cwd = initial_cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         if snap.state == "running" {
             if let (Some(origin), Some(node_id)) = (snap.origin.as_deref(), snap.node_id.as_deref())
             {
@@ -82,43 +86,68 @@ impl LocalState {
                     .await
                     .is_ok();
                 if already_authorized {
-                    return Ok(None);
+                    return Ok(StartPlan::AuthorizedAttach {
+                        pakka_home: p.pakka_home,
+                        origin: origin.into(),
+                        node_id: node_id.into(),
+                    });
                 }
-                return Ok(Some((
-                    "连接本机 Pakka 实例".into(),
-                    format!(
+                return Ok(StartPlan::ConfirmAttach {
+                    title: "连接本机 Pakka 实例".into(),
+                    message: format!(
                         "允许连接本机正在运行的实例「{}」并授予当前客户端访问权限？\n\n监听地址：{origin}\n数据目录：{}",
                         p.name, p.pakka_home
                     ),
-                )));
+                    pakka_home: p.pakka_home,
+                    origin: origin.into(),
+                    node_id: node_id.into(),
+                });
             }
         }
-        if snap.state.starts_with("blocked_") || snap.state == "invalid_home" {
-            return Ok(None);
+        if snap.state.starts_with("blocked_")
+            || snap.state == "invalid_home"
+            || (snap.state == "needs_init" && norm_cwd.is_none())
+        {
+            return Ok(StartPlan::ImmediateReject {
+                pakka_home: p.pakka_home,
+                initial_cwd: norm_cwd,
+            });
         }
-        if snap.state == "needs_init" && initial_cwd.map(str::trim).unwrap_or("").is_empty() {
-            return Ok(None);
-        }
-        let cwd_note = match initial_cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let cwd_note = match norm_cwd.as_deref() {
             Some(cwd) => format!("\n工作目录：{cwd}"),
             None => String::new(),
         };
-        Ok(Some((
-            "启动本机 Pakka 实例".into(),
-            format!(
+        Ok(StartPlan::ConfirmSpawn {
+            title: "启动本机 Pakka 实例".into(),
+            message: format!(
                 "允许在本机后台启动并连接 Pakka 实例「{}」？\n\n数据目录：{}{cwd_note}",
                 p.name, p.pakka_home
             ),
-        )))
+            pakka_home: p.pakka_home,
+            initial_cwd: norm_cwd,
+        })
     }
-    fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
-        self.locks.lock().entry(id.into()).or_default().clone()
-    }
-    pub async fn start_and_pair(
+    #[cfg(test)]
+    pub async fn preview_start_prompt(
         &self,
         sessions: &AsyncMutex<Sessions>,
         id: &str,
         initial_cwd: Option<&str>,
+    ) -> Result<Option<(String, String)>> {
+        Ok(self
+            .plan_start(sessions, id, initial_cwd)
+            .await?
+            .prompt()
+            .map(|(t, m)| (t.to_owned(), m.to_owned())))
+    }
+    fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
+        self.locks.lock().entry(id.into()).or_default().clone()
+    }
+    pub async fn execute_start(
+        &self,
+        sessions: &AsyncMutex<Sessions>,
+        id: &str,
+        plan: &StartPlan,
     ) -> Result<LocalStartResult> {
         let lock = self.lock(id);
         let _guard = lock.lock().await;
@@ -126,8 +155,24 @@ impl LocalState {
             let r = self.registry.lock();
             (r.profile(id)?, r.config())
         };
+        if !same_home(&p.pakka_home, plan.pakka_home()) {
+            return Err(HostError::LocalStateChanged);
+        }
         // Process readiness has its own profile lock; remote sessions stay usable during the wait.
-        let started = self.supervisor.start(&p, &config, initial_cwd).await?;
+        let started = match plan {
+            StartPlan::AuthorizedAttach {
+                origin, node_id, ..
+            }
+            | StartPlan::ConfirmAttach {
+                origin, node_id, ..
+            } => self.supervisor.attach_running(&p, origin, node_id).await?,
+            StartPlan::ConfirmSpawn { initial_cwd, .. }
+            | StartPlan::ImmediateReject { initial_cwd, .. } => {
+                self.supervisor
+                    .start(&p, &config, initial_cwd.as_deref())
+                    .await?
+            }
+        };
         let origin = started
             .profile
             .origin
@@ -143,6 +188,9 @@ impl LocalState {
         let paired = match sessions.ping(&origin, Some(&ping.node_id)).await {
             Ok(_) => false,
             Err(HostError::Unauthenticated | HostError::EndpointNotApproved) => {
+                if matches!(plan, StartPlan::AuthorizedAttach { .. }) {
+                    return Err(HostError::LocalStateChanged);
+                }
                 let pairing = self.supervisor.pairing(&p, &origin).await?;
                 if pairing.node_id != ping.node_id || pairing.fingerprint != ping.fingerprint {
                     return Err(HostError::FingerprintMismatch);
@@ -163,11 +211,33 @@ impl LocalState {
             endpoints: vec![origin],
         })
     }
-    pub async fn stop(&self, id: &str) -> Result<LocalProfileSnapshot> {
+    #[cfg(test)]
+    pub async fn start_and_pair(
+        &self,
+        sessions: &AsyncMutex<Sessions>,
+        id: &str,
+        initial_cwd: Option<&str>,
+    ) -> Result<LocalStartResult> {
+        let plan = self.plan_start(sessions, id, initial_cwd).await?;
+        self.execute_start(sessions, id, &plan).await
+    }
+    pub async fn stop_verified(
+        &self,
+        id: &str,
+        expected_home: &str,
+    ) -> Result<LocalProfileSnapshot> {
         let lock = self.lock(id);
         let _guard = lock.lock().await;
         let p = self.registry.lock().profile(id)?;
+        if !same_home(&p.pakka_home, expected_home) {
+            return Err(HostError::LocalStateChanged);
+        }
         self.supervisor.stop(&p).await
+    }
+    #[cfg(test)]
+    pub async fn stop(&self, id: &str) -> Result<LocalProfileSnapshot> {
+        let expected_home = self.registry.lock().profile(id)?.pakka_home;
+        self.stop_verified(id, &expected_home).await
     }
     pub async fn save(&self, input: ProfileInput) -> Result<LocalProfileSnapshot> {
         let lock = self.lock(input.id.as_deref().unwrap_or("new-profile"));
@@ -182,5 +252,56 @@ impl LocalState {
         let lock = self.lock(id);
         let _guard = lock.lock().await;
         self.registry.lock().remove(id)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartPlan {
+    AuthorizedAttach {
+        pakka_home: String,
+        origin: String,
+        node_id: String,
+    },
+    ConfirmAttach {
+        title: String,
+        message: String,
+        pakka_home: String,
+        origin: String,
+        node_id: String,
+    },
+    ConfirmSpawn {
+        title: String,
+        message: String,
+        pakka_home: String,
+        initial_cwd: Option<String>,
+    },
+    ImmediateReject {
+        pakka_home: String,
+        initial_cwd: Option<String>,
+    },
+}
+impl StartPlan {
+    pub fn pakka_home(&self) -> &str {
+        match self {
+            Self::AuthorizedAttach { pakka_home, .. }
+            | Self::ConfirmAttach { pakka_home, .. }
+            | Self::ConfirmSpawn { pakka_home, .. }
+            | Self::ImmediateReject { pakka_home, .. } => pakka_home,
+        }
+    }
+    pub fn prompt(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::ConfirmAttach { title, message, .. }
+            | Self::ConfirmSpawn { title, message, .. } => Some((title, message)),
+            Self::AuthorizedAttach { .. } | Self::ImmediateReject { .. } => None,
+        }
+    }
+}
+pub(crate) fn same_home(a: &str, b: &str) -> bool {
+    let a = a.trim();
+    let b = b.trim();
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }

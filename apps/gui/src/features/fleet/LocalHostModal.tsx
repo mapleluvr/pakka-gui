@@ -30,6 +30,8 @@ function profileBadge(profile: LocalProfileSnapshot): {
           : "运行中"
         : "运行中 · 外部实例",
     },
+    opening: { dot: "degraded", tone: "warn", text: "启动中…" },
+    stopping: { dot: "degraded", tone: "warn", text: "正在停止…" },
     stopped: { dot: "idle", tone: "info", text: "已停止" },
     needs_init: { dot: "degraded", tone: "warn", text: "待选工作目录" },
     blocked_maintenance: { dot: "blocked", tone: "err", text: "维护门禁保护" },
@@ -76,6 +78,9 @@ export function describeLocalError(error: unknown): string | null {
   }
   if (raw.includes("LOCAL_SPAWN_FAILED")) {
     return "本机 Pakka 启动未完成，请查看下方运行日志排查原因。";
+  }
+  if (raw.includes("LOCAL_STATE_CHANGED")) {
+    return "本机实例运行状态或目标目录在确认期间发生变化，请刷新后重新确认操作。";
   }
   if (raw.includes("FINGERPRINT_MISMATCH")) {
     return "本机节点公钥指纹发生变化，已触发 TOFU 安全拦截。";
@@ -537,14 +542,23 @@ export function LocalHostModal({ onClose }: { onClose: () => void }) {
                     <button
                       type="button"
                       className="fleet-btn fleet-btn-primary"
-                      disabled={Boolean(fleet.localBusyProfileId) || blocked || !nodeReady}
+                      disabled={
+                        Boolean(fleet.localBusyProfileId) ||
+                        blocked ||
+                        profile.state === "stopping" ||
+                        (profile.state !== "opening" && !nodeReady)
+                      }
                       onClick={() => void handleStart(profile)}
                     >
                       {busy
                         ? "正在后台启动…"
-                        : profile.state === "needs_init"
-                          ? "选工作目录并启动"
-                          : "启动并连接"}
+                        : profile.state === "stopping"
+                          ? "等待停止完成…"
+                          : profile.state === "opening"
+                            ? "等待就绪并连接"
+                            : profile.state === "needs_init"
+                              ? "选工作目录并启动"
+                              : "启动并连接"}
                     </button>
                   )}
 
@@ -557,7 +571,7 @@ export function LocalHostModal({ onClose }: { onClose: () => void }) {
                   </button>
                 </div>
 
-                {profile.state !== "running" && (
+                {!["running", "opening", "stopping"].includes(profile.state) && (
                   <button
                     type="button"
                     className="fleet-btn"

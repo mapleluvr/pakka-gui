@@ -170,8 +170,78 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         );
     }
     fs::remove_file(home.join("legacy")).unwrap();
+    // Valid localhost origin in local-status must be accepted and paired cleanly.
+    fs::write(home.join("use-localhost"), "1").unwrap();
+    let lh_snap = local.supervisor.probe(&p).await.unwrap();
+    assert_eq!(lh_snap.state, "running");
+    assert!(lh_snap.origin.as_deref().unwrap().starts_with("http://localhost:"));
+    let lh_res = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
+    assert!(lh_res.active_endpoint.starts_with("http://localhost:"));
+    fs::remove_file(home.join("use-localhost")).unwrap();
+
+    // Authenticated 503 OPENING must report state="opening" and wait-to-attach instead of spawning a duplicate process.
+    fs::write(home.join("force-opening"), "1").unwrap();
+    assert_eq!(local.supervisor.probe(&p).await.unwrap().state, "opening");
+    let home_for_release = home.clone();
+    let release_opening = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        fs::remove_file(home_for_release.join("force-opening")).unwrap();
+    });
+    let opening_attached = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
+    release_opening.await.unwrap();
+    assert_eq!(opening_attached.action, "attached");
+    assert_eq!(opening_attached.profile.pid, result.profile.pid);
+
+    // TOCTOU bindings: AuthorizedAttach must fail closed with LocalStateChanged if token revoked or daemon stopped, never spawning silently.
+    let auth_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(auth_plan, StartPlan::AuthorizedAttach { .. }));
+    sessions.lock().await.revoke(&result.node_id).unwrap();
+    assert!(matches!(
+        local.execute_start(&sessions, &p.id, &auth_plan).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    let confirm_attach_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(confirm_attach_plan, StartPlan::ConfirmAttach { .. }));
+
+    // Stop must wait until control remains in phase="stopping" and writer release finishes before reporting stopped.
+    let _ = fs::remove_file(home.join("writer-released"));
     assert_eq!(local.stop(&p.id).await.unwrap().state, "stopped");
+    assert!(home.join("writer-released").exists());
     assert!(!home.join("custom-data/pair-control/active.json").exists());
+
+    // Once stopped, executing stale AuthorizedAttach or ConfirmAttach must reject instead of silently spawning a process.
+    for stale_plan in [&auth_plan, &confirm_attach_plan] {
+        assert!(matches!(
+            local.execute_start(&sessions, &p.id, stale_plan).await,
+            Err(HostError::LocalStateChanged)
+        ));
+    }
+    assert_eq!(local.supervisor.probe(&p).await.unwrap().state, "stopped");
+
+    // Mutating profile pakka_home invalidates both pending StartPlan and stop_verified target bindings.
+    let spawn_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(spawn_plan, StartPlan::ConfirmSpawn { .. }));
+    let other_home = dir.path().join("other-home");
+    fs::create_dir(&other_home).unwrap();
+    local
+        .registry
+        .lock()
+        .save_profile(Some(p.id.clone()), "Mock".into(), other_home.to_string_lossy().into())
+        .unwrap();
+    assert!(matches!(
+        local.execute_start(&sessions, &p.id, &spawn_plan).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    assert!(matches!(
+        local.stop_verified(&p.id, &home.to_string_lossy()).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    local
+        .registry
+        .lock()
+        .save_profile(Some(p.id.clone()), "Mock".into(), home.to_string_lossy().into())
+        .unwrap();
+
     // A forged stored fingerprint at the next origin must hard-block exchange.
     let restarted = local
         .supervisor

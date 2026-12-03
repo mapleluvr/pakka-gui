@@ -57,18 +57,16 @@ pub async fn gui_local_env_configure(
 ) -> Ipc<LocalHostEnvStatus> {
     #[cfg(desktop)]
     {
-        if config.node_path.is_some() || config.cli_entry_path.is_some() {
-            confirm_os_action(
-                &app,
-                "确认本机运行环境路径",
-                format!(
-                    "允许覆盖本机 Pakka 启动路径配置？\n\nNode.js：{}\nCLI 入口：{}",
-                    config.node_path.as_deref().unwrap_or("（自动探测）"),
-                    config.cli_entry_path.as_deref().unwrap_or("（自动探测）")
-                ),
-            )
-            .await?;
-        }
+        confirm_os_action(
+            &app,
+            "确认本机运行环境路径",
+            format!(
+                "允许更新本机 Pakka 启动路径配置并探测 Node.js 版本？\n\nNode.js：{}\nCLI 入口：{}",
+                config.node_path.as_deref().unwrap_or("（自动探测 PATH）"),
+                config.cli_entry_path.as_deref().unwrap_or("（自动探测）")
+            ),
+        )
+        .await?;
         app.state::<LocalState>()
             .registry
             .lock()
@@ -161,15 +159,27 @@ pub async fn gui_local_start_and_pair(
     #[cfg(desktop)]
     {
         let local = app.state::<LocalState>();
-        if let Some((title, prompt)) = local
-            .preview_start_prompt(&host.sessions, &id, initial_cwd.as_deref())
+        let mut plan = local
+            .plan_start(&host.sessions, &id, initial_cwd.as_deref())
             .await
-            .map_err(safe)?
-        {
-            confirm_os_action(&app, &title, prompt).await?;
+            .map_err(safe)?;
+        if matches!(plan, crate::local::StartPlan::AuthorizedAttach { .. }) {
+            match local.execute_start(&host.sessions, &id, &plan).await {
+                Ok(res) => return Ok(res),
+                Err(HostError::LocalStateChanged) => {
+                    plan = local
+                        .plan_start(&host.sessions, &id, initial_cwd.as_deref())
+                        .await
+                        .map_err(safe)?;
+                }
+                Err(e) => return Err(safe(e)),
+            }
+        }
+        if let Some((title, prompt)) = plan.prompt() {
+            confirm_os_action(&app, title, prompt.to_owned()).await?;
         }
         local
-            .start_and_pair(&host.sessions, &id, initial_cwd.as_deref())
+            .execute_start(&host.sessions, &id, &plan)
             .await
             .map_err(safe)
     }
@@ -185,16 +195,20 @@ pub async fn gui_local_stop(app: AppHandle, id: String) -> Ipc<LocalProfileSnaps
     {
         let local = app.state::<LocalState>();
         let p = local.registry.lock().profile(&id).map_err(safe)?;
+        let expected_home = p.pakka_home.clone();
         confirm_os_action(
             &app,
             "停止本机 Pakka 实例",
             format!(
-                "确定优雅停止本机 Pakka 实例「{}」？\n\n数据目录：{}\n正在运行的任务将安全收尾并关闭。",
-                p.name, p.pakka_home
+                "确定优雅停止本机 Pakka 实例「{}」？\n\n数据目录：{expected_home}\n正在运行的任务将安全收尾并关闭。",
+                p.name
             ),
         )
         .await?;
-        local.stop(&id).await.map_err(safe)
+        local
+            .stop_verified(&id, &expected_home)
+            .await
+            .map_err(safe)
     }
     #[cfg(mobile)]
     {

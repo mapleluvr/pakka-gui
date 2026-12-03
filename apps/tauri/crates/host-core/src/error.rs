@@ -19,6 +19,8 @@ pub enum HostError {
     LocalStopUnsupported,
     #[error("LOCAL_ACTION_DECLINED")]
     ActionDeclined,
+    #[error("LOCAL_STATE_CHANGED")]
+    LocalStateChanged,
     #[error("INVALID_INPUT")]
     InvalidInput,
     #[error("INVALID_PING")]

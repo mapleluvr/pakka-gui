@@ -23,6 +23,7 @@ let origin,
   controlOrigin,
   pairs = 0,
   ready = false,
+  stopping = false,
   pairAttempts = 0;
 function ping() {
   const timestamp = Date.now();
@@ -89,33 +90,45 @@ const control = http.createServer((req, res) => {
     ? Number(readFileSync(join(home, "legacy"), "utf8"))
     : 0;
   if (legacy && req.url !== "/pakka-webui/pair-codes") return reply(res, legacy);
-  if (req.url === "/pakka-webui/local-status" && !ready) return reply(res, 503);
+  const effectiveOrigin = existsSync(join(home, "use-localhost"))
+    ? `http://localhost:${new URL(origin).port}`
+    : origin;
+  if (
+    req.url === "/pakka-webui/local-status" &&
+    (!ready || existsSync(join(home, "force-opening")))
+  )
+    return reply(res, 503, { error: "OPENING" });
   if (req.url === "/pakka-webui/local-status")
     return reply(res, 200, {
       pid: process.pid,
       nodeId,
       fingerprint,
-      origin,
-      endpoints: [origin],
+      origin: effectiveOrigin,
+      endpoints: [effectiveOrigin],
       sessionId: "original",
-      phase: "ready",
+      phase: stopping ? "stopping" : "ready",
     });
   if (req.url === "/pakka-webui/pair-codes") {
+    if (stopping) return reply(res, 503);
     if (++pairAttempts < 3) return reply(res, 503);
     pairs++;
     return reply(res, 200, {
-      uri: `pakka://pair?v=1&node=${nodeId}&fp=${fingerprint}&token=${token}&ep=${encodeURIComponent(origin)}`,
+      uri: `pakka://pair?v=1&node=${nodeId}&fp=${fingerprint}&token=${token}&ep=${encodeURIComponent(effectiveOrigin)}`,
     });
   }
   if (req.url === "/pakka-webui/local-stop") {
-    reply(res, 202, { accepted: true });
+    stopping = true;
+    reply(res, 200, { kind: "pakka.local.stopping", schema: 1, pid: process.pid, bootId: "boot" });
     setTimeout(() => {
-      unlinkSync(join(data, "pair-control/active.json"));
-      control.close();
-      control.closeAllConnections();
       server.close();
       server.closeAllConnections();
-    }, 50);
+      setTimeout(() => {
+        writeFileSync(join(home, "writer-released"), String(process.pid));
+        unlinkSync(join(data, "pair-control/active.json"));
+        control.close();
+        control.closeAllConnections();
+      }, 180);
+    }, 30);
     return;
   }
   reply(res, 404);

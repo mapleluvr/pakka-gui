@@ -59,6 +59,8 @@ export interface LocalHostEnvStatus {
 }
 export type LocalProfileState =
   | "running"
+  | "opening"
+  | "stopping"
   | "stopped"
   | "needs_init"
   | "blocked_maintenance"

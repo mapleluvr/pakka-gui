@@ -221,10 +221,7 @@ impl LocalSupervisor {
         verify_ping_signature(&p, None, now_ms())?;
         Ok(p)
     }
-    async fn live(
-        &self,
-        root: &Path,
-    ) -> Result<Option<(Value, GuiNodePingResponse, String, bool)>> {
+    async fn live(&self, root: &Path) -> Result<Option<LiveProbe>> {
         let active = root.join("pair-control/active.json");
         if exists(&active) {
             let c = read_control(&active)?;
@@ -232,15 +229,19 @@ impl LocalSupervisor {
                 Ok((200, body)) => {
                     let v: Value =
                         serde_json::from_slice(&body).map_err(|_| HostError::InvalidInput)?;
+                    if v["phase"] == "stopping" {
+                        let ep = v["origin"].as_str().and_then(|raw| loopback_origin(raw).ok());
+                        return Ok(Some(LiveProbe::Stopping(v, ep)));
+                    }
                     let ep = loopback_origin(v["origin"].as_str().ok_or(HostError::InvalidInput)?)?;
                     let p = self.ping(&ep).await?;
                     if v["nodeId"] != p.node_id || v["fingerprint"] != p.fingerprint {
                         return Err(HostError::FingerprintMismatch);
                     }
-                    return Ok(Some((v, p, ep, true)));
+                    return Ok(Some(LiveProbe::Running(v, p, ep, true)));
                 }
                 Ok((403 | 404, _)) | Err(HostError::Transport) => {}
-                Ok((503, _)) => return Ok(None),
+                Ok((503, _)) => return Ok(Some(LiveProbe::Opening(active))),
                 Ok((status, _)) => return Err(HostError::Http(status)),
                 Err(e) => return Err(e),
             }
@@ -248,12 +249,14 @@ impl LocalSupervisor {
         let state = root.join("launcher-state.json");
         if exists(&state) {
             let v = json(&state)?;
-            if let Ok(p) = port(&v) {
-                let ep = format!("http://127.0.0.1:{p}");
-                match self.ping(&ep).await {
-                    Ok(p) => return Ok(Some((v, p, ep, false))),
-                    Err(HostError::Transport | HostError::Http(_)) => {}
-                    Err(e) => return Err(e),
+            if let Ok(port_num) = port(&v) {
+                for host in ["127.0.0.1", "[::1]", "localhost"] {
+                    let ep = format!("http://{host}:{port_num}");
+                    match self.ping(&ep).await {
+                        Ok(p) => return Ok(Some(LiveProbe::Running(v, p, ep, false))),
+                        Err(HostError::Transport | HostError::Http(_)) => {}
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         }
@@ -305,15 +308,30 @@ impl LocalSupervisor {
                 string(&v["config"], "cwd").or_else(|| string(&v["config"], "path"));
         }
         for root in &roots {
-            if let Some((v, ping, ep, stop)) = self.live(root).await? {
-                s.state = "running".into();
-                s.origin = Some(ep);
-                s.node_id = Some(ping.node_id);
-                s.fingerprint = Some(ping.fingerprint);
-                s.pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
-                s.session_id = string(&v, "sessionId");
-                s.can_graceful_stop = stop;
-                return Ok(s);
+            match self.live(root).await? {
+                Some(LiveProbe::Running(v, ping, ep, stop)) => {
+                    s.state = "running".into();
+                    s.origin = Some(ep);
+                    s.node_id = Some(ping.node_id);
+                    s.fingerprint = Some(ping.fingerprint);
+                    s.pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+                    s.session_id = string(&v, "sessionId");
+                    s.can_graceful_stop = stop;
+                    return Ok(s);
+                }
+                Some(LiveProbe::Opening(_)) => {
+                    s.state = "opening".into();
+                    s.can_graceful_stop = true;
+                    return Ok(s);
+                }
+                Some(LiveProbe::Stopping(v, ep)) => {
+                    s.state = "stopping".into();
+                    s.origin = ep;
+                    s.pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+                    s.session_id = string(&v, "sessionId");
+                    return Ok(s);
+                }
+                None => {}
             }
         }
         for root in &roots {
@@ -361,18 +379,78 @@ impl LocalSupervisor {
         }
         Ok(s)
     }
+    pub async fn attach_running(
+        &self,
+        p: &LocalProfile,
+        expected_origin: &str,
+        expected_node_id: &str,
+    ) -> Result<StartedLocal> {
+        let s = self.probe(p).await?;
+        if s.state == "running"
+            && s.origin.as_deref() == Some(expected_origin)
+            && s.node_id.as_deref() == Some(expected_node_id)
+        {
+            return Ok(StartedLocal {
+                profile: s,
+                action: "attached",
+            });
+        }
+        Err(HostError::LocalStateChanged)
+    }
     pub async fn start(
         &self,
         p: &LocalProfile,
         config: &LocalHostEnvConfig,
         initial_cwd: Option<&str>,
     ) -> Result<StartedLocal> {
-        let s = self.probe(p).await?;
+        let mut s = self.probe(p).await?;
+        if s.state == "stopping" {
+            s = tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let next = self.probe(p).await?;
+                    if next.state != "stopping" {
+                        return Ok(next);
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            })
+            .await
+            .map_err(|_| HostError::Transport)??;
+        }
         if s.state == "running" {
             return Ok(StartedLocal {
                 profile: s,
                 action: "attached",
             });
+        }
+        if s.state == "opening" {
+            let wait_opening = async {
+                loop {
+                    match self.probe(p).await {
+                        Ok(snapshot) if snapshot.state == "running" => {
+                            if let Some(origin) = snapshot.origin.as_deref() {
+                                if self.control(p, origin).await.is_ok() {
+                                    return Ok(StartedLocal {
+                                        profile: snapshot,
+                                        action: "attached",
+                                    });
+                                }
+                            }
+                        }
+                        Ok(snapshot) if snapshot.state == "opening" => {}
+                        Ok(snapshot) if snapshot.state.starts_with("blocked_") => {
+                            return Err(HostError::MaintenanceBlocked);
+                        }
+                        Ok(_) => return Err(HostError::LocalSpawnFailed),
+                        Err(e @ HostError::FingerprintMismatch) => return Err(e),
+                        Err(_) => {}
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            };
+            return tokio::time::timeout(Duration::from_secs(25), wait_opening)
+                .await
+                .map_err(|_| HostError::Transport)?;
         }
         if s.state.starts_with("blocked_") {
             return Err(HostError::MaintenanceBlocked);
@@ -475,7 +553,7 @@ impl LocalSupervisor {
         for root in data_roots(Path::new(&p.pakka_home))? {
             let path = root.join("pair-control/active.json");
             if exists(&path) {
-                if let Some((_, _, origin, _)) = self.live(&root).await? {
+                if let Some(LiveProbe::Running(_, _, origin, _)) = self.live(&root).await? {
                     if origin == expected_origin {
                         return Ok((read_control(&path)?, path));
                     }
@@ -507,6 +585,52 @@ impl LocalSupervisor {
     }
     pub async fn stop(&self, p: &LocalProfile) -> Result<LocalProfileSnapshot> {
         let s = self.probe(p).await?;
+        let roots = data_roots(Path::new(&p.pakka_home))?;
+        if s.state == "stopping" {
+            return tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let any_active = roots.iter().any(|r| exists(&r.join("pair-control/active.json")));
+                    let ping_gone = match s.origin.as_deref() {
+                        Some(ep) => matches!(self.ping(ep).await, Err(HostError::Transport)),
+                        None => true,
+                    };
+                    if !any_active && ping_gone {
+                        return self.probe(p).await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            })
+            .await
+            .map_err(|_| HostError::Transport)?;
+        }
+        if s.state == "opening" {
+            for root in &roots {
+                if let Some(LiveProbe::Opening(active)) = self.live(root).await? {
+                    let c = read_control(&active)?;
+                    let (status, _) = self.control_request(&c, "local-stop", Method::POST).await?;
+                    if matches!(status, 403 | 404) {
+                        return Err(HostError::LocalStopUnsupported);
+                    }
+                    if !(200..300).contains(&status) {
+                        return Err(HostError::Http(status));
+                    }
+                    return tokio::time::timeout(Duration::from_secs(15), async {
+                        loop {
+                            if !exists(&active) {
+                                let next = self.probe(p).await?;
+                                if !matches!(next.state.as_str(), "opening" | "running" | "stopping") {
+                                    return Ok(next);
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(150)).await;
+                        }
+                    })
+                    .await
+                    .map_err(|_| HostError::Transport)?;
+                }
+            }
+            return self.probe(p).await;
+        }
         if s.state != "running" {
             return Ok(s);
         }
@@ -529,7 +653,10 @@ impl LocalSupervisor {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 if !exists(&active) && matches!(self.ping(&ep).await, Err(HostError::Transport)) {
-                    return self.probe(p).await;
+                    let next = self.probe(p).await?;
+                    if !matches!(next.state.as_str(), "running" | "stopping") {
+                        return Ok(next);
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(150)).await;
             }
@@ -538,10 +665,17 @@ impl LocalSupervisor {
         .map_err(|_| HostError::Transport)?
     }
 }
+enum LiveProbe {
+    Running(Value, GuiNodePingResponse, String, bool),
+    Opening(PathBuf),
+    Stopping(Value, Option<String>),
+}
 fn loopback_origin(raw: &str) -> Result<String> {
     let ep = crate::pairing::origin(raw)?;
     let u = url::Url::parse(&ep).map_err(|_| HostError::InvalidInput)?;
-    if u.scheme() != "http" || u.host_str() != Some("127.0.0.1") {
+    if u.scheme() != "http"
+        || !matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    {
         return Err(HostError::InvalidInput);
     }
     Ok(ep)

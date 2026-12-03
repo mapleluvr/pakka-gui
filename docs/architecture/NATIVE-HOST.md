@@ -6,7 +6,7 @@
 
 1. **跨网段无障碍直连**：在桌面（Windows / macOS / Linux）与移动端（Android / iOS）通过 Rust 原生 HTTP/SSE 客户端直连本机、局域网或 EasyTier P2P（如 `http://10.144.x.x:8854`）节点，绕过浏览器 WebView 的 CORS、HTTPS Mixed Content 与 Private Network Access 限制。
 2. **TOFU（Trust On First Use）节点公钥指纹锁定**：首次配对或连接某 `nodeId` 时锁定其 `ed25519-sha256:<hex>` 指纹，并在 Rust 层直接用 Ed25519 公钥校验 `/pakka-webui/ping` 签名；若同一 `nodeId` 后续返回不同公钥指纹，立即硬阻断请求并要求用户显式人工复核。
-3. **凭据零进入页面存储**：各节点的 `sessionToken`（Bearer 令牌）仅保存在原生安全凭据仓（支持加密持久化后端与内存隔离测试后端），前端 JS 仅以 `nodeId` 引用已授信会话，由原生层在出站请求自动注入 `Authorization: Bearer <token>`！
+3. **凭据零进入页面存储**：各节点的 `sessionToken`（Bearer 令牌）仅保存在原生安全凭据仓（支持加密持久化后端与内存隔离测试后端），前端 JS 仅以 `nodeId` 引用已授信会话，由原生层在出站请求自动注入 `Authorization: Bearer <token>`。本机托管自动配对的控制密钥与一次性 `pairToken` 全程驻留原生内存；远程节点手动粘贴 `pakka://pair` 链接时经闭合 ShadowRoot 组件一次性送入原生桥接并在换牌后立即擦除，`localStorage` / `sessionStorage` 零令牌留存。
 4. **配对 URI 与系统分享队列**：解析 `pakka://pair?...` 深度链接与移动端系统 Share Sheet 投递载荷（文本、URL、文件引用），供 GUI 前台消费。
 
 ## 2. Rust 核心模块划分（`apps/tauri/src-tauri` 或 `apps/tauri/crates/host-core`）

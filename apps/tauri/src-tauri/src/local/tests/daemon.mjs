@@ -1,12 +1,13 @@
 import http from "node:http";
-import { createPrivateKey, createPublicKey, createHash, sign } from "node:crypto";
+import { createPrivateKey, createPublicKey, createHash, randomBytes, sign } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 const home = process.env.PAKKA_HOME;
 const data = join(home, "custom-data");
 writeFileSync(join(home, "maintenance-target.json"), JSON.stringify({ version: 1, dataDir: data }));
 mkdirSync(join(data, "pair-control"), { recursive: true, mode: 0o700 });
-const controlSecret = "c".repeat(43),
+const controlSecret = randomBytes(32).toString("base64url"),
+  bootId = "boot-" + randomBytes(8).toString("hex"),
   token = "t".repeat(32),
   bearer = "b".repeat(43);
 const privateKey = createPrivateKey({
@@ -31,15 +32,15 @@ function ping() {
     kind: "pakka.node.ping",
     schema: 1,
     nodeId,
-    bootId: "boot",
-    serverId: "boot",
+    bootId,
+    serverId: bootId,
     displayName: "Mock daemon",
     fingerprint,
     publicKey: der.toString("base64"),
     timestamp,
     signature: sign(
       null,
-      Buffer.from(`pakka-ping-v1\n${nodeId}\nboot\n${timestamp}`),
+      Buffer.from(`pakka-ping-v1\n${nodeId}\n${bootId}\n${timestamp}`),
       privateKey,
     ).toString("base64url"),
     protocol: {
@@ -102,6 +103,7 @@ const control = http.createServer((req, res) => {
     return reply(res, 200, {
       pid: process.pid,
       nodeId,
+      bootId,
       fingerprint,
       origin: effectiveOrigin,
       endpoints: [effectiveOrigin],
@@ -118,13 +120,15 @@ const control = http.createServer((req, res) => {
   }
   if (req.url === "/pakka-webui/local-stop") {
     stopping = true;
-    reply(res, 200, { kind: "pakka.local.stopping", schema: 1, pid: process.pid, bootId: "boot" });
+    reply(res, 200, { kind: "pakka.local.stopping", schema: 1, pid: process.pid, bootId });
     setTimeout(() => {
       server.close();
       server.closeAllConnections();
       setTimeout(() => {
-        writeFileSync(join(home, "writer-released"), String(process.pid));
-        unlinkSync(join(data, "pair-control/active.json"));
+        if (!existsSync(join(home, "fail-shutdown"))) {
+          writeFileSync(join(home, "writer-released"), String(process.pid));
+          unlinkSync(join(data, "pair-control/active.json"));
+        }
         control.close();
         control.closeAllConnections();
       }, 180);

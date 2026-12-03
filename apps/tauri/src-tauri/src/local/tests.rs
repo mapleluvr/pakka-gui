@@ -88,7 +88,12 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     assert_eq!(result.action, "spawned");
     assert!(result.paired);
     let body = serde_json::to_string(&result).unwrap();
-    for secret in ["c".repeat(43), "t".repeat(32), "b".repeat(43)] {
+    let control_record: serde_json::Value = serde_json::from_slice(
+        &fs::read(home.join("custom-data/pair-control/active.json")).unwrap(),
+    )
+    .unwrap();
+    let live_secret = control_record["secret"].as_str().unwrap().to_owned();
+    for secret in [live_secret, "t".repeat(32), "b".repeat(43)] {
         assert!(!body.contains(&secret));
     }
     let (relay, _) = sessions
@@ -183,20 +188,35 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     assert!(lh_res.active_endpoint.starts_with("http://localhost:"));
     fs::remove_file(home.join("use-localhost")).unwrap();
 
-    // Authenticated 503 OPENING must report state="opening" and wait-to-attach instead of spawning a duplicate process.
+    // Authenticated 503 OPENING must plan ConfirmWaitOpening and wait-to-attach instead of spawning a duplicate process.
     fs::write(home.join("force-opening"), "1").unwrap();
     assert_eq!(local.supervisor.probe(&p).await.unwrap().state, "opening");
+    let opening_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(opening_plan, StartPlan::ConfirmWaitOpening { .. }));
     let home_for_release = home.clone();
     let release_opening = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         fs::remove_file(home_for_release.join("force-opening")).unwrap();
     });
-    let opening_attached = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
+    let opening_attached = local
+        .execute_start(&sessions, &p.id, &opening_plan)
+        .await
+        .unwrap();
     release_opening.await.unwrap();
     assert_eq!(opening_attached.action, "attached");
     assert_eq!(opening_attached.profile.pid, result.profile.pid);
 
-    // TOCTOU bindings: AuthorizedAttach must fail closed with LocalStateChanged if token revoked or daemon stopped, never spawning silently.
+    // Capture a stop plan bound to Daemon #1's specific launch identity before stopping it.
+    let stop_plan_daemon1 = local.plan_stop(&p.id).await.unwrap();
+    assert!(matches!(
+        stop_plan_daemon1,
+        StopPlan::ConfirmStop {
+            target: StopTarget::Running { .. },
+            ..
+        }
+    ));
+
+    // Confirm-to-execute bindings: AuthorizedAttach must fail closed with LocalStateChanged if token revoked or daemon stopped, never spawning silently.
     let auth_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
     assert!(matches!(auth_plan, StartPlan::AuthorizedAttach { .. }));
     sessions.lock().await.revoke(&result.node_id).unwrap();
@@ -212,12 +232,19 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
 
     // Stop must wait until control remains in phase="stopping" and writer release finishes before reporting stopped.
     let _ = fs::remove_file(home.join("writer-released"));
-    assert_eq!(local.stop(&p.id).await.unwrap().state, "stopped");
+    assert_eq!(
+        local
+            .execute_stop(&p.id, &stop_plan_daemon1)
+            .await
+            .unwrap()
+            .state,
+        "stopped"
+    );
     assert!(home.join("writer-released").exists());
     assert!(!home.join("custom-data/pair-control/active.json").exists());
 
-    // Once stopped, executing stale AuthorizedAttach or ConfirmAttach must reject instead of silently spawning a process.
-    for stale_plan in [&auth_plan, &confirm_attach_plan] {
+    // Once stopped, executing stale AuthorizedAttach, ConfirmAttach, or ConfirmWaitOpening must reject instead of spawning.
+    for stale_plan in [&auth_plan, &confirm_attach_plan, &opening_plan] {
         assert!(matches!(
             local.execute_start(&sessions, &p.id, stale_plan).await,
             Err(HostError::LocalStateChanged)
@@ -225,9 +252,34 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     }
     assert_eq!(local.supervisor.probe(&p).await.unwrap().state, "stopped");
 
-    // Mutating profile pakka_home invalidates both pending StartPlan and stop_verified target bindings.
+    // Capture ImmediateReject while blocked by maintenance; even after maintenance clears and a daemon starts,
+    // executing ImmediateReject must NEVER attach, spawn, or pair.
+    fs::write(
+        home.join("custom-data/pakka-product-maintenance.json"),
+        "{}",
+    )
+    .unwrap();
+    let reject_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(
+        reject_plan,
+        StartPlan::ImmediateReject {
+            reason: HostError::MaintenanceBlocked,
+            ..
+        }
+    ));
+    assert!(reject_plan.prompt().is_none());
+    fs::remove_file(home.join("custom-data/pakka-product-maintenance.json")).unwrap();
+
+    // Mutating profile pakka_home invalidates pending StartPlan and StopPlan bindings.
     let spawn_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
-    assert!(matches!(spawn_plan, StartPlan::ConfirmSpawn { .. }));
+    assert!(matches!(
+        spawn_plan,
+        StartPlan::ConfirmSpawn {
+            expected_needs_init: false,
+            initial_cwd: None,
+            ..
+        }
+    ));
     let other_home = dir.path().join("other-home");
     fs::create_dir(&other_home).unwrap();
     local
@@ -244,7 +296,7 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         Err(HostError::LocalStateChanged)
     ));
     assert!(matches!(
-        local.stop_verified(&p.id, &home.to_string_lossy()).await,
+        local.execute_stop(&p.id, &stop_plan_daemon1).await,
         Err(HostError::LocalStateChanged)
     ));
     local
@@ -257,13 +309,102 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         )
         .unwrap();
 
-    // A forged stored fingerprint at the next origin must hard-block exchange.
+    // ConfirmSpawn for needs_init binds initial_cwd: if the home becomes initialized before execution,
+    // execute_start must reject with LocalStateChanged instead of silently ignoring initial_cwd.
+    let fresh_home = dir.path().join("fresh-init-home");
+    fs::create_dir(&fresh_home).unwrap();
+    let fresh_p = local
+        .registry
+        .lock()
+        .save_profile(None, "Fresh".into(), fresh_home.to_string_lossy().into())
+        .unwrap();
+    let needs_cwd_reject = local
+        .plan_start(&sessions, &fresh_p.id, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        needs_cwd_reject,
+        StartPlan::ImmediateReject {
+            reason: HostError::NeedsInitialCwd,
+            ..
+        }
+    ));
+    assert!(matches!(
+        local
+            .execute_start(&sessions, &fresh_p.id, &needs_cwd_reject)
+            .await,
+        Err(HostError::NeedsInitialCwd)
+    ));
+    let fresh_spawn_plan = local
+        .plan_start(
+            &sessions,
+            &fresh_p.id,
+            Some(dir.path().to_string_lossy().as_ref()),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        fresh_spawn_plan,
+        StartPlan::ConfirmSpawn {
+            expected_needs_init: true,
+            initial_cwd: Some(_),
+            ..
+        }
+    ));
+    fs::write(
+        fresh_home.join("launch.json"),
+        serde_json::json!({"version":1,"config":{"kind":"local","cwd":dir.path()}}).to_string(),
+    )
+    .unwrap();
+    assert!(matches!(
+        local
+            .execute_start(&sessions, &fresh_p.id, &fresh_spawn_plan)
+            .await,
+        Err(HostError::LocalStateChanged)
+    ));
+
+    // Start Daemon #2 in the exact same pakka_home (new bootId + new pair-control secret).
     let restarted = local
         .supervisor
         .start(&p, &Default::default(), None)
         .await
         .unwrap();
-    let origin = restarted.profile.origin.unwrap();
+    let origin = restarted.profile.origin.clone().unwrap();
+
+    // Stale ImmediateReject must return its original rejection without pairing or attaching to Daemon #2.
+    assert!(matches!(
+        local.execute_start(&sessions, &p.id, &reject_plan).await,
+        Err(HostError::MaintenanceBlocked)
+    ));
+    assert!(sessions
+        .lock()
+        .await
+        .ping(&origin, Some(&result.node_id))
+        .await
+        .is_err());
+
+    // Stale ConfirmSpawn (planned when stopped) must reject when Daemon #2 is already running, never attaching or pairing.
+    assert!(matches!(
+        local.execute_start(&sessions, &p.id, &spawn_plan).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    assert!(sessions
+        .lock()
+        .await
+        .ping(&origin, Some(&result.node_id))
+        .await
+        .is_err());
+
+    // Stale StopPlan from Daemon #1 must NOT stop Daemon #2 even though pakka_home and nodeId are identical.
+    assert!(matches!(
+        local.execute_stop(&p.id, &stop_plan_daemon1).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    let daemon2_probe = local.supervisor.probe(&p).await.unwrap();
+    assert_eq!(daemon2_probe.state, "running");
+    assert_eq!(daemon2_probe.pid, restarted.profile.pid);
+
+    // A forged stored fingerprint at the next origin must hard-block exchange.
     let repaired = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
     assert!(repaired.paired);
     assert_eq!(repaired.node_id, result.node_id);
@@ -282,5 +423,11 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         local.start_and_pair(&bad, &p.id, None).await,
         Err(HostError::FingerprintMismatch)
     ));
-    local.stop(&p.id).await.unwrap();
+
+    // Unconfirmed shutdown failure (active.json preserved while listeners close) must NEVER report stopped.
+    fs::write(home.join("fail-shutdown"), "1").unwrap();
+    assert!(matches!(local.stop(&p.id).await, Err(HostError::Transport)));
+    assert!(home.join("custom-data/pair-control/active.json").exists());
+    fs::remove_file(home.join("fail-shutdown")).unwrap();
+    fs::remove_file(home.join("custom-data/pair-control/active.json")).unwrap();
 }

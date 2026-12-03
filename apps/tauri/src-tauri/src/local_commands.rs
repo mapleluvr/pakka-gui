@@ -194,18 +194,11 @@ pub async fn gui_local_stop(app: AppHandle, id: String) -> Ipc<LocalProfileSnaps
     #[cfg(desktop)]
     {
         let local = app.state::<LocalState>();
-        let p = local.registry.lock().profile(&id).map_err(safe)?;
-        let expected_home = p.pakka_home.clone();
-        confirm_os_action(
-            &app,
-            "停止本机 Pakka 实例",
-            format!(
-                "确定优雅停止本机 Pakka 实例「{}」？\n\n数据目录：{expected_home}\n正在运行的任务将安全收尾并关闭。",
-                p.name
-            ),
-        )
-        .await?;
-        local.stop_verified(&id, &expected_home).await.map_err(safe)
+        let plan = local.plan_stop(&id).await.map_err(safe)?;
+        if let Some((title, prompt)) = plan.prompt() {
+            confirm_os_action(&app, title, prompt.to_owned()).await?;
+        }
+        local.execute_stop(&id, &plan).await.map_err(safe)
     }
     #[cfg(mobile)]
     {

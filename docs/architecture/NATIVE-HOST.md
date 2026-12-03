@@ -36,8 +36,9 @@
 2. **后台独立驻留（Detached Daemon）**：拉起本机 Pakka 时使用 `--no-open` 独立后台进程（Windows `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`），标准输入置空，日志追加写入 `PAKKA_HOME/logs/gui-host.log`。关闭或重启 `pakka-gui` 窗口不会中断本机正在运行的 Durable Session。
 3. **Attach-First 与恢复门禁保护**：
    - 启动前先探测目标 `PAKKA_HOME` 是否已在运行（优先经 `data/pair-control/active.json` 请求 `GET /pakka-webui/local-status`，兼容回退 `data/launcher-state.json` + `/pakka-webui/ping`）；若已在运行则直接接管，禁止重复拉起或触碰 SQLite writer 锁。
-   - 若未运行，离线检查 `pakka-product-maintenance.json`、`pakka-restored-hold.json` 与残留 `launcher-state.json`（`phase: "opening"`）；命中任一门禁时立即返回结构化阻断状态，禁止自动清锁或附加 `--recover`。
-   - 显式停机仅通过本机私密控制通道 `POST /pakka-webui/local-stop` 请求优雅关闭；遇到尚未支持该路由的旧版运行实例时返回 `LOCAL_STOP_UNSUPPORTED`，禁止强制终止进程。
+   - 若未运行，离线检查 `pakka-product-maintenance.json`、`pakka-restored-hold.json`、残留 `launcher-state.json`（`phase: "opening"`）以及停机异常保留的 `pair-control/active.json`（`phase: "shutdown_unconfirmed"`）；命中任一门禁时立即返回结构化阻断状态（`blocked_maintenance` / `blocked_recovery_hold` / `blocked_unconfirmed_startup` / `blocked_unconfirmed_shutdown`），禁止自动清锁或附加 `--recover`。
+   - 确认拉起（`ConfirmSpawn`）在等待就绪期间核验运行实例 `pid` 与子进程一致，避免外部并发启动的实例抢占当前启动确认与自动配对。
+   - 显式停机仅通过本机私密控制通道 `POST /pakka-webui/local-stop` 请求优雅关闭，并将确认绑定到目标实例身份（`origin + nodeId + bootId + control_digest`）；遇到尚未支持该路由的旧版运行实例时返回 `LOCAL_STOP_UNSUPPORTED`，停机过程中服务或存储关闭失败时保留控制记录并返回 `TRANSPORT_OUTCOME_UNKNOWN`，禁止误报已停止或强制终止进程。
 4. **原生内存内零粘贴自动配对**：当目标本机实例尚未绑定有效 Vault 令牌或新端口尚未进入 `approved_endpoints` 时，Rust 原生层校验 `data/pair-control/active.json` 的普通路径与当前用户私有权限后，调用回环 `POST /pakka-webui/pair-codes` 获取一次性 `pakka://pair` 载荷，直接在 Rust `Sessions::exchange` 内完成 TOFU 指纹校验与 `/pakka-webui/token-exchange` 入库；控制密钥与一次性 `pairToken` 全程驻留原生内存，绝不跨 IPC 暴露给前端 JS。
 5. **可执行入口确定性解析**：使用本机已安装的 Node.js（支持显式覆盖 `nodePath`），按以下顺序解析目标 `PAKKA_HOME` 的启动入口：
    - 若 `PAKKA_HOME/active-release.json` 存在，校验其 `entry` 文件及 `sha256` 一致后直接以 `node <entry>` 启动并注入 `PAKKA_RELEASE_ID`；

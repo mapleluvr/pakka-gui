@@ -87,6 +87,7 @@ fn port(v: &Value) -> Result<u16> {
 pub struct LocalControl {
     port: u16,
     secret: Zeroizing<String>,
+    shutdown_unconfirmed: bool,
 }
 impl LocalControl {
     pub fn digest(&self) -> [u8; 32] {
@@ -129,6 +130,8 @@ pub fn read_control(path: &Path) -> Result<LocalControl> {
     struct Record {
         port: u16,
         secret: String,
+        #[serde(default)]
+        phase: Option<String>,
     }
     let record: Record = serde_json::from_slice(&raw).map_err(|_| HostError::InvalidInput)?;
     let secret = Zeroizing::new(record.secret);
@@ -138,6 +141,7 @@ pub fn read_control(path: &Path) -> Result<LocalControl> {
     Ok(LocalControl {
         port: record.port,
         secret,
+        shutdown_unconfirmed: record.phase.as_deref() == Some("shutdown_unconfirmed"),
     })
 }
 
@@ -259,37 +263,40 @@ impl LocalSupervisor {
         let active = root.join("pair-control/active.json");
         if exists(&active) {
             let c = read_control(&active)?;
-            let digest = c.digest();
-            match self.control_request(&c, "local-status", Method::GET).await {
-                Ok((200, body)) => {
-                    let v: Value =
-                        serde_json::from_slice(&body).map_err(|_| HostError::InvalidInput)?;
-                    if v["phase"] == "stopping" {
-                        let ep = v["origin"]
-                            .as_str()
-                            .and_then(|raw| loopback_origin(raw).ok());
-                        return Ok(Some(LiveProbe::Stopping(v, ep, Some(digest))));
+            if !c.shutdown_unconfirmed {
+                let digest = c.digest();
+                match self.control_request(&c, "local-status", Method::GET).await {
+                    Ok((200, body)) => {
+                        let v: Value =
+                            serde_json::from_slice(&body).map_err(|_| HostError::InvalidInput)?;
+                        if v["phase"] == "stopping" {
+                            let ep = v["origin"]
+                                .as_str()
+                                .and_then(|raw| loopback_origin(raw).ok());
+                            return Ok(Some(LiveProbe::Stopping(v, ep, Some(digest))));
+                        }
+                        let ep =
+                            loopback_origin(v["origin"].as_str().ok_or(HostError::InvalidInput)?)?;
+                        let p = self.ping(&ep).await?;
+                        if v["nodeId"] != p.node_id
+                            || v["fingerprint"] != p.fingerprint
+                            || v["bootId"] != p.boot_id
+                        {
+                            return Err(HostError::FingerprintMismatch);
+                        }
+                        return Ok(Some(LiveProbe::Running(
+                            v,
+                            Box::new(p),
+                            ep,
+                            true,
+                            Some(digest),
+                        )));
                     }
-                    let ep = loopback_origin(v["origin"].as_str().ok_or(HostError::InvalidInput)?)?;
-                    let p = self.ping(&ep).await?;
-                    if v["nodeId"] != p.node_id
-                        || v["fingerprint"] != p.fingerprint
-                        || v["bootId"] != p.boot_id
-                    {
-                        return Err(HostError::FingerprintMismatch);
-                    }
-                    return Ok(Some(LiveProbe::Running(
-                        v,
-                        Box::new(p),
-                        ep,
-                        true,
-                        Some(digest),
-                    )));
+                    Ok((403 | 404, _)) | Err(HostError::Transport) => {}
+                    Ok((503, _)) => return Ok(Some(LiveProbe::Opening(digest))),
+                    Ok((status, _)) => return Err(HostError::Http(status)),
+                    Err(e) => return Err(e),
                 }
-                Ok((403 | 404, _)) | Err(HostError::Transport) => {}
-                Ok((503, _)) => return Ok(Some(LiveProbe::Opening(digest))),
-                Ok((status, _)) => return Err(HostError::Http(status)),
-                Err(e) => return Err(e),
             }
         }
         let state = root.join("launcher-state.json");
@@ -457,6 +464,21 @@ impl LocalSupervisor {
                         control_digest: None,
                         has_init_files,
                     });
+                }
+            }
+            let active = root.join("pair-control/active.json");
+            if exists(&active) {
+                if let Ok(c) = read_control(&active) {
+                    if c.shutdown_unconfirmed {
+                        s.state = "blocked_unconfirmed_shutdown".into();
+                        s.blocker_detail = Some(active.to_string_lossy().into());
+                        return Ok(ProbeDetail {
+                            snapshot: s,
+                            boot_id: None,
+                            control_digest: None,
+                            has_init_files,
+                        });
+                    }
                 }
             }
         }
@@ -691,6 +713,11 @@ impl LocalSupervisor {
                 // but fail closed immediately on any cryptographic identity mismatch.
                 match self.probe_detail(p).await {
                     Ok(d) if d.snapshot.state == "running" => {
+                        if let (Some(expected_pid), Some(live_pid)) = (child.id(), d.snapshot.pid) {
+                            if live_pid != expected_pid {
+                                return Err(HostError::LocalStateChanged);
+                            }
+                        }
                         if let (Some(origin), Some(boot_id)) =
                             (d.snapshot.origin.as_deref(), d.boot_id.clone())
                         {
@@ -702,6 +729,9 @@ impl LocalSupervisor {
                                 });
                             }
                         }
+                    }
+                    Ok(d) if d.snapshot.state.starts_with("blocked_") => {
+                        return Err(HostError::MaintenanceBlocked);
                     }
                     Err(e @ HostError::FingerprintMismatch) => return Err(e),
                     Ok(_) | Err(_) => {}
@@ -802,6 +832,9 @@ impl LocalSupervisor {
                     }
                 } else {
                     match read_control(active) {
+                        Ok(current) if current.shutdown_unconfirmed => {
+                            return Err(HostError::Transport);
+                        }
                         Ok(current) if current.digest() != expected_digest => {
                             return Err(HostError::LocalStateChanged);
                         }

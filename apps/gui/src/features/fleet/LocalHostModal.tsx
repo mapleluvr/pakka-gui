@@ -37,6 +37,7 @@ function profileBadge(profile: LocalProfileSnapshot): {
     blocked_maintenance: { dot: "blocked", tone: "err", text: "维护门禁保护" },
     blocked_recovery_hold: { dot: "blocked", tone: "err", text: "恢复待核对" },
     blocked_unconfirmed_startup: { dot: "blocked", tone: "err", text: "上次启动待确认" },
+    blocked_unconfirmed_shutdown: { dot: "blocked", tone: "err", text: "上次停机待核对" },
     invalid_home: { dot: "blocked", tone: "err", text: "目录路径无效" },
   };
   return map[profile.state] ?? { dot: "idle", tone: "info", text: profile.state };

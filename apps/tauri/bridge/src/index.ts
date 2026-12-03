@@ -66,6 +66,7 @@ export type LocalProfileState =
   | "blocked_maintenance"
   | "blocked_recovery_hold"
   | "blocked_unconfirmed_startup"
+  | "blocked_unconfirmed_shutdown"
   | "invalid_home";
 export interface LocalProfileSnapshot {
   readonly id: string;

@@ -128,6 +128,16 @@ const control = http.createServer((req, res) => {
         if (!existsSync(join(home, "fail-shutdown"))) {
           writeFileSync(join(home, "writer-released"), String(process.pid));
           unlinkSync(join(data, "pair-control/active.json"));
+        } else {
+          writeFileSync(
+            join(data, "pair-control/active.json"),
+            JSON.stringify({
+              port: control.address().port,
+              secret: controlSecret,
+              phase: "shutdown_unconfirmed",
+            }),
+            { mode: 0o600 },
+          );
         }
         control.close();
         control.closeAllConnections();

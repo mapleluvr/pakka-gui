@@ -424,10 +424,112 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         Err(HostError::FingerprintMismatch)
     ));
 
-    // Unconfirmed shutdown failure (active.json preserved while listeners close) must NEVER report stopped.
+    // Unconfirmed shutdown failure (active.json preserved with phase=shutdown_unconfirmed) must NEVER report stopped
+    // during stop OR on subsequent probe/plan_start calls.
     fs::write(home.join("fail-shutdown"), "1").unwrap();
     assert!(matches!(local.stop(&p.id).await, Err(HostError::Transport)));
     assert!(home.join("custom-data/pair-control/active.json").exists());
+    let after_fail_probe = local.supervisor.probe(&p).await.unwrap();
+    assert_eq!(after_fail_probe.state, "blocked_unconfirmed_shutdown");
+    let after_fail_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(
+        after_fail_plan,
+        StartPlan::ImmediateReject {
+            reason: HostError::MaintenanceBlocked,
+            ..
+        }
+    ));
+    assert!(matches!(
+        local
+            .execute_start(&sessions, &p.id, &after_fail_plan)
+            .await,
+        Err(HostError::MaintenanceBlocked)
+    ));
     fs::remove_file(home.join("fail-shutdown")).unwrap();
     fs::remove_file(home.join("custom-data/pair-control/active.json")).unwrap();
+}
+
+#[tokio::test]
+async fn spawn_rejects_racing_external_daemon_with_different_pid() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("race-home");
+    fs::create_dir_all(home.join("custom-data")).unwrap();
+    #[cfg(windows)]
+    {
+        let script="$p=$env:PAKKA_TEST_PRIVATE; $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[System.Security.AccessControl.DirectorySecurity]::new(); $acl.SetOwner($me); $acl.SetAccessRuleProtection($true,$false); foreach($sid in @($me,[System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))}; Set-Acl -LiteralPath $p -AclObject $acl";
+        assert!(std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("PAKKA_TEST_PRIVATE", &home)
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::write(
+        home.join("maintenance-target.json"),
+        serde_json::json!({ "version": 1, "dataDir": home.join("custom-data") }).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        home.join("launch.json"),
+        serde_json::json!({ "version": 1, "config": { "kind": "local", "cwd": dir.path() } })
+            .to_string(),
+    )
+    .unwrap();
+    let slow_entry = home.join("slow-entry.mjs");
+    fs::write(&slow_entry, "setTimeout(() => {}, 5000);\n").unwrap();
+    let slow_digest = format!("{:x}", Sha256::digest(fs::read(&slow_entry).unwrap()));
+    fs::write(
+        home.join("active-release.json"),
+        serde_json::json!({
+            "schema": 2,
+            "id": "slow-test-release",
+            "entry": slow_entry,
+            "sha256": slow_digest
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let daemon_entry = home.join("daemon.mjs");
+    fs::write(&daemon_entry, include_str!("tests/daemon.mjs")).unwrap();
+
+    let local = LocalState::open(dir.path().join("local"), vec![]).unwrap();
+    let p = local
+        .registry
+        .lock()
+        .save_profile(None, "Race".into(), home.to_string_lossy().into())
+        .unwrap();
+    let sessions = AsyncMutex::new(Sessions::open(dir.path().join("vault")).unwrap());
+    let plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
+    assert!(matches!(plan, StartPlan::ConfirmSpawn { .. }));
+
+    // Launch an external daemon (different PID) in the exact same pakka_home while ConfirmSpawn waits for its child.
+    let node_path = inspect_env(local.registry.lock().config())
+        .await
+        .resolved_node_path
+        .expect("node binary must be available for test");
+    let home_for_racer = home.clone();
+    let racer = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        tokio::process::Command::new(node_path)
+            .arg(daemon_entry)
+            .arg("--no-open")
+            .env("PAKKA_HOME", &home_for_racer)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    });
+
+    let outcome = local.execute_start(&sessions, &p.id, &plan).await;
+    let mut racer_child = racer.await.unwrap();
+    assert!(
+        matches!(outcome, Err(HostError::LocalStateChanged)),
+        "racing external daemon must be rejected with LocalStateChanged"
+    );
+    // Clean up the racing external daemon via graceful stop (and force kill fallback).
+    let _ = local.stop(&p.id).await;
+    let _ = racer_child.kill().await;
+    let _ = racer_child.wait().await;
 }

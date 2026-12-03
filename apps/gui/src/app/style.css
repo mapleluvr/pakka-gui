@@ -4,7 +4,8 @@
 .workspace,
 .dialog-content,
 .model-picker,
-.navigation-sheet {
+.navigation-sheet,
+.fleet-modal {
   --app-background: var(--color-background-body);
   --app-surface: var(--color-background-surface);
   --app-text: var(--color-text-primary);

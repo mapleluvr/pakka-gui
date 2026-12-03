@@ -19,6 +19,10 @@
     "build": "npm run build:sdk && npm run build -w @pakka/gui-fleet && npm run build:runtime && npm run build:app",
     "check": "npm run check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "tauri": "tauri",
+    "tauri:windows": "npm run build && cd apps/tauri && tauri build --bundles nsis,msi",
+    "tauri:android:apk": "npm run build && cd apps/tauri && tauri android build --apk --split-per-abi --target aarch64",
+    "tauri:android:apk:debug": "npm run build && cd apps/tauri && tauri android build --debug --apk --split-per-abi --target x86_64",
     "format:check": "prettier --check packages apps docs README.md AGENTS.md *.json"
   },
   "devDependencies": {
@@ -26,9 +30,10 @@
     "@astryxdesign/theme-neutral": "0.7.15",
     "@pakka/client": "file:vendor/pakka-client-f6066a91a47c17ce.tgz",
     "@pakka/protocol": "file:vendor/pakka-protocol-f106dda259dadd7c.tgz",
-    "@types/node": "26.6.4",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-virtual": "3.13.12",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",

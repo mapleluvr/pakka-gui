@@ -736,3 +736,13 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
   }
 });
+
+test("M3 packaging guards: .fleet-modal binds --app-* tokens outside .workspace and Tauri skips browser SW notification worker", () => {
+  const appStyle = fs.readFileSync(path.join(srcDir, "app/style.css"), "utf8");
+  const fleetCss = fs.readFileSync(path.join(srcDir, "features/fleet/fleet-experience.css"), "utf8");
+  const mainTsx = fs.readFileSync(path.join(srcDir, "app/main.tsx"), "utf8");
+
+  assert.match(appStyle, /\.fleet-modal\s*\{/, "style.css must expose --app-* tokens to .fleet-modal dialogs mounted outside .workspace");
+  assert.match(fleetCss, /\.fleet-modal\s*\{[\s\S]*--app-surface:\s*var\(--color-background-surface\)/, "fleet-experience.css must define --app-surface on .fleet-modal");
+  assert.match(mainTsx, /fleet\.hostKind === "tauri"/, "main.tsx must skip browser ServiceWorker notification registration/clear inside native Tauri WebViews");
+});

@@ -190,7 +190,12 @@ function Root() {
     [identity.connection, registry],
   );
   useEffect(() => {
-    if (!isSecureContext || !("serviceWorker" in navigator)) return;
+    if (
+      fleet.hostKind === "tauri" ||
+      !isSecureContext ||
+      !("serviceWorker" in navigator)
+    )
+      return;
     let active = true;
     let notice: string | undefined;
     void registerNotificationWorker().catch(() => {
@@ -205,12 +210,19 @@ function Root() {
       active = false;
       if (notice) registry.dismiss(notice);
     };
-  }, [registry]);
+  }, [fleet.hostKind, registry]);
   useEffect(() => {
     const personId = identity.connection?.person.id ?? null;
-    if (notificationPerson.current === personId) return;
+    const previous = notificationPerson.current;
+    if (previous === personId) return;
     notificationPerson.current = personId;
-    if (!isSecureContext || !("serviceWorker" in navigator)) return;
+    if (previous === undefined && personId === null) return;
+    if (
+      fleet.hostKind === "tauri" ||
+      !isSecureContext ||
+      !("serviceWorker" in navigator)
+    )
+      return;
     let active = true;
     let notice: string | undefined;
     void notificationWorkerCommand("clear").catch(() => {
@@ -224,7 +236,7 @@ function Root() {
       active = false;
       if (notice) registry.dismiss(notice);
     };
-  }, [identity.connection?.person.id, registry]);
+  }, [fleet.hostKind, identity.connection?.person.id, registry]);
   useEffect(() => {
     const connection = identity.connection;
     if (!connection) return;

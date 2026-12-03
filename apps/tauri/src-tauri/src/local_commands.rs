@@ -205,10 +205,7 @@ pub async fn gui_local_stop(app: AppHandle, id: String) -> Ipc<LocalProfileSnaps
             ),
         )
         .await?;
-        local
-            .stop_verified(&id, &expected_home)
-            .await
-            .map_err(safe)
+        local.stop_verified(&id, &expected_home).await.map_err(safe)
     }
     #[cfg(mobile)]
     {

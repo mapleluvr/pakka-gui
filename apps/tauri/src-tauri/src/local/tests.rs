@@ -174,7 +174,11 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     fs::write(home.join("use-localhost"), "1").unwrap();
     let lh_snap = local.supervisor.probe(&p).await.unwrap();
     assert_eq!(lh_snap.state, "running");
-    assert!(lh_snap.origin.as_deref().unwrap().starts_with("http://localhost:"));
+    assert!(lh_snap
+        .origin
+        .as_deref()
+        .unwrap()
+        .starts_with("http://localhost:"));
     let lh_res = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
     assert!(lh_res.active_endpoint.starts_with("http://localhost:"));
     fs::remove_file(home.join("use-localhost")).unwrap();
@@ -201,7 +205,10 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         Err(HostError::LocalStateChanged)
     ));
     let confirm_attach_plan = local.plan_start(&sessions, &p.id, None).await.unwrap();
-    assert!(matches!(confirm_attach_plan, StartPlan::ConfirmAttach { .. }));
+    assert!(matches!(
+        confirm_attach_plan,
+        StartPlan::ConfirmAttach { .. }
+    ));
 
     // Stop must wait until control remains in phase="stopping" and writer release finishes before reporting stopped.
     let _ = fs::remove_file(home.join("writer-released"));
@@ -226,7 +233,11 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     local
         .registry
         .lock()
-        .save_profile(Some(p.id.clone()), "Mock".into(), other_home.to_string_lossy().into())
+        .save_profile(
+            Some(p.id.clone()),
+            "Mock".into(),
+            other_home.to_string_lossy().into(),
+        )
         .unwrap();
     assert!(matches!(
         local.execute_start(&sessions, &p.id, &spawn_plan).await,
@@ -239,7 +250,11 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     local
         .registry
         .lock()
-        .save_profile(Some(p.id.clone()), "Mock".into(), home.to_string_lossy().into())
+        .save_profile(
+            Some(p.id.clone()),
+            "Mock".into(),
+            home.to_string_lossy().into(),
+        )
         .unwrap();
 
     // A forged stored fingerprint at the next origin must hard-block exchange.

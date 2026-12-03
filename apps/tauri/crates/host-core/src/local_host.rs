@@ -230,7 +230,9 @@ impl LocalSupervisor {
                     let v: Value =
                         serde_json::from_slice(&body).map_err(|_| HostError::InvalidInput)?;
                     if v["phase"] == "stopping" {
-                        let ep = v["origin"].as_str().and_then(|raw| loopback_origin(raw).ok());
+                        let ep = v["origin"]
+                            .as_str()
+                            .and_then(|raw| loopback_origin(raw).ok());
                         return Ok(Some(LiveProbe::Stopping(v, ep)));
                     }
                     let ep = loopback_origin(v["origin"].as_str().ok_or(HostError::InvalidInput)?)?;
@@ -589,7 +591,9 @@ impl LocalSupervisor {
         if s.state == "stopping" {
             return tokio::time::timeout(Duration::from_secs(15), async {
                 loop {
-                    let any_active = roots.iter().any(|r| exists(&r.join("pair-control/active.json")));
+                    let any_active = roots
+                        .iter()
+                        .any(|r| exists(&r.join("pair-control/active.json")));
                     let ping_gone = match s.origin.as_deref() {
                         Some(ep) => matches!(self.ping(ep).await, Err(HostError::Transport)),
                         None => true,
@@ -618,7 +622,10 @@ impl LocalSupervisor {
                         loop {
                             if !exists(&active) {
                                 let next = self.probe(p).await?;
-                                if !matches!(next.state.as_str(), "opening" | "running" | "stopping") {
+                                if !matches!(
+                                    next.state.as_str(),
+                                    "opening" | "running" | "stopping"
+                                ) {
                                     return Ok(next);
                                 }
                             }
@@ -673,9 +680,7 @@ enum LiveProbe {
 fn loopback_origin(raw: &str) -> Result<String> {
     let ep = crate::pairing::origin(raw)?;
     let u = url::Url::parse(&ep).map_err(|_| HostError::InvalidInput)?;
-    if u.scheme() != "http"
-        || !matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
-    {
+    if u.scheme() != "http" || !matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
         return Err(HostError::InvalidInput);
     }
     Ok(ep)

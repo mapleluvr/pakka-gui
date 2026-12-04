@@ -92,7 +92,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
       original?.op === "mode.set"
         ? `已切换为${original.mode === "personal" ? "个人模式" : "协作模式"}。`
         : original?.op === "device.revoke"
-          ? "该设备已退出登录。"
+          ? "已撤销这条登录授权。"
           : original?.op === "invite.revoke"
             ? "该连接链接已撤销。"
             : "成员访问设置已更新。",
@@ -113,7 +113,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
       ? change.pending.action.op === "mode.set"
         ? `切换为${change.pending.action.mode === "personal" ? "个人模式" : "协作模式"}`
         : change.pending.action.op === "device.revoke"
-          ? `撤销设备 ${change.pending.action.id.slice(0, 8)}`
+          ? `撤销登录 ${change.pending.action.id.slice(0, 8)}`
           : change.pending.action.op === "invite.revoke"
             ? "撤销连接链接"
             : "修改成员访问"
@@ -140,7 +140,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
       </header>
       <p className="muted">
         {personal
-          ? "在电脑、手机和终端使用同一个身份，接续同一份工作。每台设备可以单独退出。"
+          ? "在电脑、手机和终端使用同一个身份，接续同一份工作。"
           : "管理连接的设备、成员角色和 Conversation 访问范围。"}
       </p>
       {(error || change.error) && (
@@ -227,40 +227,50 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
       {loading && <p role="status">正在读取设备与访问…</p>}
       {listing && (
         <>
-          <section className="flow" aria-label="我的设备">
-            <h2>我的设备</h2>
+          <section className="flow" aria-label="我的登录授权">
+            <h2>我的登录授权</h2>
+            <p className="muted">
+              这里列出仍然有效的登录。同一台电脑上的桌面应用、浏览器或重新配对的客户端可以各有一条。
+            </p>
             <ul className="resource-list">
-              {settings.devices.map((device) => (
-                <li className="surface feature-heading" key={device.id}>
-                  <div>
-                    <h3>
-                      {device.current
-                        ? "当前设备"
-                        : `设备 ${device.id.slice(0, 8)}`}
-                    </h3>
-                    <p className="muted">
-                      登录有效期至 {new Date(device.expiresAt).toLocaleString()}
-                    </p>
-                  </div>
-                  {!device.current && (
-                    <Button
-                      label={`退出设备 ${device.id.slice(0, 8)}`}
-                      variant="ghost"
-                      isDisabled={blocked}
-                      onClick={() =>
-                        setConfirm({
-                          title: "让此设备退出登录",
-                          detail:
-                            "此设备的登录将失效。其他设备和已保存的工作继续保留。",
-                          action: { op: "device.revoke", id: device.id },
-                        })
-                      }
-                    >
-                      退出登录
-                    </Button>
-                  )}
-                </li>
-              ))}
+              {[...settings.devices]
+                .sort(
+                  (a, b) =>
+                    Number(b.current) - Number(a.current) ||
+                    b.expiresAt - a.expiresAt,
+                )
+                .map((device) => (
+                  <li className="surface feature-heading" key={device.id}>
+                    <div>
+                      <h3>
+                        {device.current
+                          ? "当前登录"
+                          : `登录 ${device.id.slice(0, 8)}`}
+                      </h3>
+                      <p className="muted">
+                        登录有效期至{" "}
+                        {new Date(device.expiresAt).toLocaleString()}
+                      </p>
+                    </div>
+                    {!device.current && (
+                      <Button
+                        label={`撤销登录 ${device.id.slice(0, 8)}`}
+                        variant="ghost"
+                        isDisabled={blocked}
+                        onClick={() =>
+                          setConfirm({
+                            title: `撤销登录 ${device.id.slice(0, 8)}`,
+                            detail:
+                              "使用这条授权的客户端需要重新登录，其他登录可以继续使用。",
+                            action: { op: "device.revoke", id: device.id },
+                          })
+                        }
+                      >
+                        撤销登录
+                      </Button>
+                    )}
+                  </li>
+                ))}
             </ul>
           </section>
           {!personal && (

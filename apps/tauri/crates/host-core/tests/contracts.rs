@@ -180,13 +180,21 @@ fn memory_vault_contract() {
 }
 #[test]
 fn encrypted_vault_reopens_and_rejects_tampering() {
+    check_file_vault(|path| EncryptedFileVault::new(path, [1; 32]));
+}
+#[cfg(windows)]
+#[test]
+fn windows_user_vault_reopens_and_rejects_tampering() {
+    check_file_vault(EncryptedFileVault::for_windows_user);
+}
+fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault");
-    let v = EncryptedFileVault::new(path.clone(), [1; 32]);
+    let v = open(path.clone());
     exercise(&v);
     v.store_token("node", Secret::new("A".repeat(43)), 3000)
         .unwrap();
-    let v2 = EncryptedFileVault::new(path.clone(), [1; 32]);
+    let v2 = open(path.clone());
     assert!(v2.get_valid_token("node", 1).unwrap().is_some());
     let mut bytes = std::fs::read(&path).unwrap();
     assert!(!bytes.windows(43).any(|s| s == [b'A'; 43]));

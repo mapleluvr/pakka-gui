@@ -130,14 +130,22 @@ async fn gui_native_request(
     identity: Option<IdentityBinding>,
 ) -> Ipc<Reply> {
     check_relay_args(&ipc, &["nodeId", "method", "path", "body", "identity"])?;
-    let (relay, _) = host
+    let (relay, binding) = host
         .sessions
         .lock()
         .await
         .relay(&node_id, identity)
         .await
         .map_err(safe)?;
-    relay.request(&method, &path, body).await.map_err(safe)
+    let reply = relay.request(&method, &path, body).await.map_err(safe)?;
+    if reply.status == 401 && method == "POST" && path == "/pakka-webui/rpc" {
+        let mut sessions = host.sessions.lock().await;
+        // A new pairing drops the original sender while this request is in flight.
+        if binding.has_changed().is_ok() {
+            sessions.revoke(&node_id).map_err(safe)?;
+        }
+    }
+    Ok(reply)
 }
 #[tauri::command]
 async fn gui_native_fetch_asset(

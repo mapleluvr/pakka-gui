@@ -14,19 +14,19 @@ export async function accountRequest(
   signal?: AbortSignal,
 ): Promise<ProviderResult> {
   const requestId = crypto.randomUUID(),
-    token = csrf();
-  if (!token || new URL(c.origin).origin !== location.origin)
+    token = c.providerAccountFetch ? null : csrf();
+  if (!c.providerAccountFetch && (!token || new URL(c.origin).origin !== location.origin))
     throw Error("登录已变化，请重新进入设置。");
-  const response = await fetch(`${c.origin}/pakka-webui/provider-auth`, {
+  const response = await (c.providerAccountFetch ?? fetch)(`${c.origin}/pakka-webui/provider-auth`, {
     method: "POST",
-    credentials: "same-origin",
+    credentials: c.providerAccountFetch ? "omit" : "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
     cache: "no-store",
     signal: signal ? AbortSignal.any([signal, c.signal]) : c.signal,
     headers: {
       "Content-Type": "application/json",
-      "X-Pakka-CSRF": token,
+      ...(token ? { "X-Pakka-CSRF": token } : {}),
       "X-Pakka-Server": c.serverId,
       "X-Pakka-Person": c.person.id,
     },

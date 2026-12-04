@@ -92,6 +92,7 @@ export function ProviderOverview({
     [busy, setBusy] = useState(false),
     [msg, setMsg] = useState(""),
     [failed, setFailed] = useState(false),
+    [discovered, setDiscovered] = useState<readonly string[]>([]),
     [limit, setLimit] = useState(40),
     active = useRef<AbortController | null>(null),
     refreshing = useRef(false);
@@ -99,6 +100,25 @@ export function ProviderOverview({
     active.current = new AbortController();
     return () => active.current?.abort();
   }, []);
+  async function discover() {
+    if (!active.current || refreshing.current) return;
+    refreshing.current = true;
+    const signal = AbortSignal.any([active.current.signal, c.signal]);
+    setBusy(true);
+    setMsg("");
+    try {
+      const result = await c.services.request({ op: "provider-models.list", provider }, { signal });
+      if (signal.aborted) return;
+      setDiscovered(result.ids);
+      setLimit(40);
+      setMsg(result.ids.length ? `提供商返回了 ${result.ids.length} 个模型。` : "提供商返回了空列表。");
+    } catch {
+      if (!signal.aborted) setMsg("未能获取列表，请检查提供商的模型列表接口、连接地址和凭据。");
+    } finally {
+      refreshing.current = false;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
   async function refresh() {
     if (refreshing.current || !active.current) return;
     refreshing.current = true;
@@ -183,6 +203,11 @@ export function ProviderOverview({
         badge: m.type !== "chat" ? m.type : undefined,
       });
     }
+  const listed = new Set(list.map(row => row.id));
+  for (const id of discovered) {
+    if (!listed.has(id)) list.push({ id, layer: "new-definition", values: {}, badge: builtin ? "提供商已列出" : "可添加", disabled: builtin });
+  }
+  const hasDiscovery = c.serviceFeatures.includes("provider-models.list");
   const filtered = list.filter((r) =>
     `${r.id} ${r.item?.name ?? ""}`
       .toLowerCase()
@@ -234,6 +259,10 @@ export function ProviderOverview({
           <h3>
             模型 <small>{list.length}</small>
           </h3>
+          <div className="actions">
+          <button type="button" disabled={locked || busy || !hasDiscovery} onClick={() => void discover()}>
+            获取提供商模型列表
+          </button>
           <button
             type="button"
             disabled={locked || busy}
@@ -249,7 +278,9 @@ export function ProviderOverview({
                   : "刷新列表"
               : "添加模型"}
           </button>
+          </div>
         </div>
+        {!hasDiscovery && <small>此节点需更新 Pakka 后才能获取提供商模型列表。</small>}
         {msg && <small role="status">{msg}</small>}
         {!msg && builtin && catalogReady === false && (
           <small>目录读取未确认，可重试刷新。</small>

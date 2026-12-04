@@ -26,6 +26,8 @@
 - `createTauriNativeHost(ipc)`：对接 Tauri v2 IPC。
 - `createBrowserFallbackHost(options)`：在纯浏览器 / PWA 开发预览下仅使用内存 `Map` 保管当次会话令牌（不写 `localStorage`），通过标准 `fetch` 工作，使 `apps/gui` 在浏览器与原生 App 中共享完全一致的调用代码。
 
+原生客户端在用户退出登录时，以当前节点绑定调用 `session.logout`。节点确认后释放该节点的本机凭据。正常关闭和重开客户端时沿用持久化授权。服务端的其他有效授权各自保有独立 ID 和到期时间。
+
 ## 4. 桌面端本机实例托管器（Local Node Supervisor）
 
 在桌面端 Tauri（Windows / macOS / Linux，`#[cfg(desktop)]`）中，原生宿主提供多 `PAKKA_HOME` 本机实例的发现、后台拉起、运行态接管（Attach）、优雅停机与零粘贴自动配对；移动端（Android / iOS）与静态浏览器回退层对本机进程控制返回 `supported: false` / `UNSUPPORTED`。

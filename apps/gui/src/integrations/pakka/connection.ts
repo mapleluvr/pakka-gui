@@ -40,6 +40,7 @@ export interface PakkaConnection {
   readonly nodeName?: string;
   readonly activeEndpoint?: string;
   readonly hostBridge?: GuiNativeHost;
+  readonly providerAccountFetch?: typeof fetch;
   readonly identity: string;
   readonly origin: string;
   readonly person: PocketPerson;
@@ -215,7 +216,7 @@ export async function connectPakka(
     },
     serviceFeatures: capabilities.capabilities.features,
     identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
-    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, bundles:node.bundles, protocol:node.protocol,
+    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, providerAccountFetch:hostFetch, bundles:node.bundles, protocol:node.protocol,
       onModpackUpdate(snap: NodeModpackReport) { if (!signal.aborted) { modpack = snap; node.onModpackUpdate?.(snap); } }
     }),
     get modpack() { return modpack; },

@@ -45,7 +45,74 @@ export interface HostReply {
   readonly status: number;
   readonly bytes: Uint8Array;
 }
+export interface LocalHostEnvConfig {
+  readonly nodePath: string | null;
+  readonly cliEntryPath: string | null;
+}
+export interface LocalHostEnvStatus {
+  readonly supported: boolean;
+  readonly config: LocalHostEnvConfig;
+  readonly resolvedNodePath: string | null;
+  readonly nodeVersion: string | null;
+  readonly resolvedGlobalCliPath: string | null;
+  readonly diagnostic: string | null;
+}
+export type LocalProfileState =
+  | "running"
+  | "opening"
+  | "stopping"
+  | "stopped"
+  | "needs_init"
+  | "blocked_maintenance"
+  | "blocked_recovery_hold"
+  | "blocked_unconfirmed_startup"
+  | "blocked_unconfirmed_shutdown"
+  | "invalid_home";
+export interface LocalProfileSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly pakkaHome: string;
+  readonly builtin: boolean;
+  readonly state: LocalProfileState;
+  readonly configuredTarget: string | null;
+  readonly releaseId: string | null;
+  readonly releaseValid: boolean | null;
+  readonly pid: number | null;
+  readonly origin: string | null;
+  readonly nodeId: string | null;
+  readonly fingerprint: string | null;
+  readonly sessionId: string | null;
+  readonly canGracefulStop: boolean;
+  readonly blockerDetail: string | null;
+  readonly logPath: string;
+}
+export interface LocalStartResult {
+  readonly profile: LocalProfileSnapshot;
+  readonly action: "attached" | "spawned";
+  readonly paired: boolean;
+  readonly nodeId: string;
+  readonly displayName: string;
+  readonly fingerprint: string;
+  readonly activeEndpoint: string;
+  readonly endpoints: readonly string[];
+}
+export interface GuiLocalSupervisor {
+  envInspect(): Promise<LocalHostEnvStatus>;
+  envConfigure(config: LocalHostEnvConfig): Promise<LocalHostEnvStatus>;
+  profilesList(): Promise<LocalProfileSnapshot[]>;
+  profileSave(input: {
+    id?: string;
+    name: string;
+    pakkaHome: string;
+  }): Promise<LocalProfileSnapshot>;
+  profileRemove(id: string): Promise<void>;
+  startAndPair(id: string, initialCwd?: string): Promise<LocalStartResult>;
+  stop(id: string): Promise<LocalProfileSnapshot>;
+  readLogs(id: string, maxBytes?: number): Promise<string>;
+  pickDirectory(title?: string): Promise<string | null>;
+}
 export interface GuiNativeHost {
+  readonly local?: GuiLocalSupervisor;
   approveEndpoint(nodeId: string, endpoint: string): Promise<void>;
   /** With a nodeId, success also confirms the endpoint is its active, approved relay route. */
   ping(endpoint: string, nodeId?: string): Promise<[Ping, PinStatus]>;
@@ -84,6 +151,17 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
     return { status, bytes: Uint8Array.from(bytes) };
   };
   return {
+    local: {
+      envInspect: () => call("gui_local_env_inspect", {}),
+      envConfigure: (config) => call("gui_local_env_configure", { config }),
+      profilesList: () => call("gui_local_profiles_list", {}),
+      profileSave: (input) => call("gui_local_profile_save", { input }),
+      profileRemove: (id) => call("gui_local_profile_remove", { id }),
+      startAndPair: (id, initialCwd) => call("gui_local_start_and_pair", { id, initialCwd }),
+      stop: (id) => call("gui_local_stop", { id }),
+      readLogs: (id, maxBytes) => call("gui_local_read_logs", { id, maxBytes }),
+      pickDirectory: (title) => call("gui_local_pick_directory", { title }),
+    },
     approveEndpoint: (nodeId, endpoint) => call("gui_approve_endpoint", { nodeId, endpoint }),
     ping: (endpoint, nodeId) => call("gui_ping_node", { endpoint, nodeId }),
     parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),

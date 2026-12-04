@@ -7,7 +7,16 @@ import {
   type AttentionTarget,
   type AttentionEvent,
 } from "@pakka/gui-fleet";
-import type { GuiNativeHost, PairPreview, Ping, SharedCaptureItem } from "@pakka/gui-tauri-bridge";
+import type {
+  GuiNativeHost,
+  LocalHostEnvConfig,
+  LocalHostEnvStatus,
+  LocalProfileSnapshot,
+  LocalStartResult,
+  PairPreview,
+  Ping,
+  SharedCaptureItem,
+} from "@pakka/gui-tauri-bridge";
 import { connectPakka, type PakkaConnection } from "../../integrations/pakka/connection.js";
 import type { NodeModpackReport } from "../../integrations/pakka/modpack.js";
 import {
@@ -80,6 +89,11 @@ export class FleetStore {
   private alert: TofuAlert | null = null;
   private pair: PairPreview | null = null;
   private shares: SharedCaptureItem[] = [];
+  private localEnv: LocalHostEnvStatus | null = null;
+  private localProfiles: LocalProfileSnapshot[] = [];
+  private localBusyProfileId: string | null = null;
+  private localRefreshing = false;
+  private localVersion = 0;
   private captureVersion = 0;
   private selectionVersion = 0;
   private drainVersion = 0;
@@ -114,6 +128,11 @@ export class FleetStore {
       shareItems: this.shares,
       inboxItems,
       totalUnread: inboxItems.filter((i) => !i.read).length,
+      localSupported: Boolean(this.host.local && this.localEnv?.supported === true),
+      localEnv: this.localEnv,
+      localProfiles: this.localProfiles,
+      localBusyProfileId: this.localBusyProfileId,
+      localRefreshing: this.localRefreshing,
       workspaces: this.workspaces,
       bundles: this.bundles,
     };
@@ -394,8 +413,162 @@ export class FleetStore {
     this.inbox.dismiss(target, id);
     this.emit();
   };
+  refreshLocalHost = async () => {
+    const local = this.host.local;
+    if (!local) return;
+    const ver = ++this.localVersion;
+    this.localRefreshing = true;
+    this.emit();
+    try {
+      const env = await local.envInspect();
+      const profiles = env.supported ? await local.profilesList() : [];
+      if (ver === this.localVersion) {
+        this.localEnv = env;
+        this.localProfiles = profiles;
+      }
+    } finally {
+      if (ver === this.localVersion) {
+        this.localRefreshing = false;
+      }
+      this.emit();
+    }
+  };
+  configureLocalEnv = async (config: LocalHostEnvConfig) => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    const env = await local.envConfigure(config);
+    const profiles = env.supported ? await local.profilesList() : [];
+    ++this.localVersion;
+    this.localEnv = env;
+    this.localProfiles = profiles;
+    this.emit();
+    return env;
+  };
+  saveLocalProfile = async (input: { id?: string; name: string; pakkaHome: string }) => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    const snap = await local.profileSave(input);
+    ++this.localVersion;
+    const idx = this.localProfiles.findIndex((p) => p.id === snap.id);
+    if (idx >= 0) {
+      const next = [...this.localProfiles];
+      next[idx] = snap;
+      this.localProfiles = next;
+    } else {
+      this.localProfiles = [...this.localProfiles, snap];
+    }
+    this.emit();
+    return snap;
+  };
+  removeLocalProfile = async (id: string) => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    await local.profileRemove(id);
+    ++this.localVersion;
+    this.localProfiles = this.localProfiles.filter((p) => p.id !== id);
+    this.emit();
+  };
+  startLocalProfile = async (id: string, initialCwd?: string): Promise<LocalStartResult> => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
+    const selection = this.selectionVersion;
+    const known = this.localProfiles.find((p) => p.id === id) ?? null;
+    this.localBusyProfileId = id;
+    this.emit();
+    try {
+      const result = await local.startAndPair(id, initialCwd);
+      ++this.localVersion;
+      this.localProfiles = this.localProfiles.some((p) => p.id === result.profile.id)
+        ? this.localProfiles.map((p) => (p.id === result.profile.id ? result.profile : p))
+        : [...this.localProfiles, result.profile];
+      const ep = endpointOrigin(result.activeEndpoint);
+      const existing = this.rows.get(result.nodeId);
+      const mergedEndpoints = [
+        ...new Set([ep, ...result.endpoints.map(endpointOrigin), ...(existing?.endpoints ?? [])]),
+      ];
+      this.rows.set(
+        result.nodeId,
+        view({
+          nodeId: result.nodeId,
+          displayName: result.displayName || result.profile.name || result.nodeId,
+          alias: existing?.alias ?? (result.profile.builtin ? "" : result.profile.name),
+          endpoints: mergedEndpoints,
+          pinnedFingerprint: result.fingerprint,
+          lastEndpoint: ep,
+          lastProtocol: existing?.lastProtocol ?? null,
+          lastSummary: existing?.lastSummary ?? null,
+          addedAt: existing?.addedAt ?? Date.now(),
+        }),
+      );
+      this.save();
+      if (selection === this.selectionVersion) {
+        await this.selectNode(result.nodeId);
+      } else {
+        await this.probeNode(result.nodeId);
+      }
+      return result;
+    } catch (error) {
+      const errCode = code(error);
+      if (errCode === "FINGERPRINT_MISMATCH" && known?.nodeId) {
+        const row = this.rows.get(known.nodeId);
+        if (row) {
+          this.alert = {
+            nodeId: known.nodeId,
+            endpoint: known.origin ?? row.lastEndpoint ?? row.endpoints[0] ?? "http://127.0.0.1",
+            oldFingerprint: row.pinnedFingerprint,
+            message: errCode,
+          };
+        }
+      }
+      throw error;
+    } finally {
+      this.localBusyProfileId = null;
+      this.emit();
+    }
+  };
+  stopLocalProfile = async (id: string): Promise<LocalProfileSnapshot> => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
+    const before = this.localProfiles.find((p) => p.id === id) ?? null;
+    this.localBusyProfileId = id;
+    this.emit();
+    try {
+      const snap = await local.stop(id);
+      ++this.localVersion;
+      this.localProfiles = this.localProfiles.map((p) => (p.id === snap.id ? snap : p));
+      const stoppedNodeId = before?.nodeId ?? snap.nodeId;
+      if (stoppedNodeId) {
+        this.stop(stoppedNodeId);
+        const row = this.rows.get(stoppedNodeId);
+        if (row) {
+          row.status = "offline";
+          row.activeEndpoint = null;
+          row.endpointKind = null;
+          row.rttMs = null;
+          row.modpack = null;
+        }
+      }
+      return snap;
+    } finally {
+      this.localBusyProfileId = null;
+      this.emit();
+    }
+  };
+  readLocalLogs = async (id: string, maxBytes?: number) => {
+    const local = this.host.local;
+    if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
+    return local.readLogs(id, maxBytes);
+  };
+  pickLocalDirectory = async (title?: string) => {
+    const local = this.host.local;
+    if (!local) return null;
+    return local.pickDirectory(title);
+  };
   dispose = () => {
     ++this.captureVersion;
+    ++this.localVersion;
     for (const id of this.lives.keys()) this.stop(id);
     this.listeners.clear();
   };

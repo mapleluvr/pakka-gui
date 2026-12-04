@@ -1,4 +1,7 @@
+mod local;
+mod local_commands;
 mod state;
+use local_commands::*;
 use pakka_gui_host_core::{
     error::HostError,
     pairing::Pairing,
@@ -234,6 +237,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
+            #[cfg(desktop)]
+            app.manage(local::LocalState::open(
+                app.path().app_local_data_dir()?,
+                pakka_gui_host_core::local_host::discover_profiles(),
+            )?);
             app.manage(Host {
                 sessions: AsyncMutex::new(Sessions::open(app.path().app_local_data_dir()?)?),
                 captures: Mutex::default(),
@@ -264,7 +272,16 @@ pub fn run() {
             gui_share_drain,
             gui_share_ack,
             gui_vault_revoke,
-            gui_tofu_approve_rotation
+            gui_tofu_approve_rotation,
+            gui_local_env_inspect,
+            gui_local_env_configure,
+            gui_local_profiles_list,
+            gui_local_profile_save,
+            gui_local_profile_remove,
+            gui_local_start_and_pair,
+            gui_local_stop,
+            gui_local_read_logs,
+            gui_local_pick_directory
         ])
         .run(tauri::generate_context!())
         .expect("native host startup failed");

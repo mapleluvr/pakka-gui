@@ -462,3 +462,75 @@
     justify-content: center;
   }
 }
+
+/* Desktop Local Node Supervisor */
+.fleet-local-env-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--app-line);
+  background: var(--app-background);
+  font-size: 0.8rem;
+}
+.fleet-local-env-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.fleet-local-field {
+  display: grid;
+  gap: 5px;
+  font-size: 0.8rem;
+}
+.fleet-local-notice {
+  white-space: normal;
+  padding: 8px 12px;
+  border-radius: 9px;
+}
+.fleet-local-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--app-muted);
+}
+.fleet-local-blocker {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-text-error, #ef4444) 35%, var(--app-line));
+  background: var(--color-error-muted, color-mix(in srgb, var(--app-surface) 90%, #ef4444));
+  color: var(--color-text-error, #b42318);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.fleet-local-init-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+}
+.fleet-local-log {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+  background: var(--app-surface);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.73rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

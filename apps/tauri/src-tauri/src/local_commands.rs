@@ -1,0 +1,263 @@
+//! IPC DTOs contain only profile metadata and Fleet identities; pairing remains in Rust.
+use crate::{
+    local::{LocalStartResult, ProfileInput},
+    safe, Host, Ipc,
+};
+use pakka_gui_host_core::{error::HostError, local_host::*};
+use tauri::{AppHandle, State};
+#[cfg(desktop)]
+use {
+    crate::local::LocalState,
+    tauri::Manager,
+    tauri_plugin_dialog::{DialogExt, MessageDialogButtons},
+};
+
+#[cfg(desktop)]
+async fn confirm_os_action(app: &AppHandle, title: &str, message: String) -> Ipc<()> {
+    // WebView extensions share the IPC caller; side-effecting host process/credential actions require OS confirmation.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .message(message)
+        .title(title)
+        .buttons(MessageDialogButtons::YesNo)
+        .show(move |approved| {
+            let _ = tx.send(approved);
+        });
+    if rx.await == Ok(true) {
+        Ok(())
+    } else {
+        Err(safe(HostError::ActionDeclined))
+    }
+}
+
+#[tauri::command]
+pub async fn gui_local_env_inspect(app: AppHandle) -> Ipc<LocalHostEnvStatus> {
+    #[cfg(desktop)]
+    {
+        let config = app.state::<LocalState>().registry.lock().config();
+        Ok(inspect_env(config).await)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(LocalHostEnvStatus {
+            supported: false,
+            config: Default::default(),
+            resolved_node_path: None,
+            node_version: None,
+            resolved_global_cli_path: None,
+            diagnostic: Some(HostError::Unsupported.to_string()),
+        })
+    }
+}
+#[tauri::command]
+pub async fn gui_local_env_configure(
+    app: AppHandle,
+    config: LocalHostEnvConfig,
+) -> Ipc<LocalHostEnvStatus> {
+    #[cfg(desktop)]
+    {
+        confirm_os_action(
+            &app,
+            "确认本机运行环境路径",
+            format!(
+                "允许更新本机 Pakka 启动路径配置并探测 Node.js 版本？\n\nNode.js：{}\nCLI 入口：{}",
+                config.node_path.as_deref().unwrap_or("（自动探测 PATH）"),
+                config.cli_entry_path.as_deref().unwrap_or("（自动探测）")
+            ),
+        )
+        .await?;
+        app.state::<LocalState>()
+            .registry
+            .lock()
+            .configure(config.clone())
+            .map_err(safe)?;
+        Ok(inspect_env(config).await)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, config);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_profiles_list(app: AppHandle) -> Ipc<Vec<LocalProfileSnapshot>> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let profiles = local.registry.lock().profiles();
+        let mut out = vec![];
+        for p in profiles {
+            out.push(local.supervisor.probe(&p).await.map_err(safe)?);
+        }
+        Ok(out)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Ok(vec![])
+    }
+}
+#[tauri::command]
+pub async fn gui_local_profile_save(
+    app: AppHandle,
+    input: ProfileInput,
+) -> Ipc<LocalProfileSnapshot> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let trimmed_home = input.pakka_home.trim();
+        let same_existing = input
+            .id
+            .as_deref()
+            .and_then(|id| local.registry.lock().profile(id).ok())
+            .is_some_and(|existing| {
+                if cfg!(windows) {
+                    existing.pakka_home.eq_ignore_ascii_case(trimmed_home)
+                } else {
+                    existing.pakka_home == trimmed_home
+                }
+            });
+        if !same_existing && !local.is_picked_dir(trimmed_home) {
+            confirm_os_action(
+                &app,
+                "登记本机 Pakka 目录",
+                format!(
+                    "允许在 Pakka GUI 中登记并管理以下本机数据目录？\n\n名称：{}\n目录：{trimmed_home}",
+                    input.name.trim()
+                ),
+            )
+            .await?;
+        }
+        local.save(input).await.map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, input);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_profile_remove(app: AppHandle, id: String) -> Ipc<()> {
+    #[cfg(desktop)]
+    {
+        app.state::<LocalState>().remove(&id).await.map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, id);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_start_and_pair(
+    app: AppHandle,
+    host: State<'_, Host>,
+    id: String,
+    initial_cwd: Option<String>,
+) -> Ipc<LocalStartResult> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let mut plan = local
+            .plan_start(&host.sessions, &id, initial_cwd.as_deref())
+            .await
+            .map_err(safe)?;
+        if matches!(plan, crate::local::StartPlan::AuthorizedAttach { .. }) {
+            match local.execute_start(&host.sessions, &id, &plan).await {
+                Ok(res) => return Ok(res),
+                Err(HostError::LocalStateChanged) => {
+                    plan = local
+                        .plan_start(&host.sessions, &id, initial_cwd.as_deref())
+                        .await
+                        .map_err(safe)?;
+                }
+                Err(e) => return Err(safe(e)),
+            }
+        }
+        if let Some((title, prompt)) = plan.prompt() {
+            confirm_os_action(&app, title, prompt.to_owned()).await?;
+        }
+        local
+            .execute_start(&host.sessions, &id, &plan)
+            .await
+            .map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, host, id, initial_cwd);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_stop(app: AppHandle, id: String) -> Ipc<LocalProfileSnapshot> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let plan = local.plan_stop(&id).await.map_err(safe)?;
+        if let Some((title, prompt)) = plan.prompt() {
+            confirm_os_action(&app, title, prompt.to_owned()).await?;
+        }
+        local.execute_stop(&id, &plan).await.map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, id);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub fn gui_local_read_logs(app: AppHandle, id: String, max_bytes: Option<usize>) -> Ipc<String> {
+    #[cfg(desktop)]
+    {
+        let p = app
+            .state::<LocalState>()
+            .registry
+            .lock()
+            .profile(&id)
+            .map_err(safe)?;
+        read_logs(&p, max_bytes.unwrap_or(65536)).map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, id, max_bytes);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_pick_directory(
+    app: AppHandle,
+    title: Option<String>,
+) -> Ipc<Option<String>> {
+    #[cfg(desktop)]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut dialog = app.dialog().file();
+        if let Some(title) = title {
+            if title.len() > 256 || title.chars().any(char::is_control) {
+                return Err(safe(HostError::InvalidInput));
+            }
+            dialog = dialog.set_title(title);
+        }
+        dialog.pick_folder(move |path| {
+            let _ = tx.send(path);
+        });
+        match rx.await.map_err(|_| safe(HostError::Closed))? {
+            Some(path) => {
+                let path = path
+                    .into_path()
+                    .map_err(|_| safe(HostError::InvalidInput))?;
+                validate_path(&path).map_err(safe)?;
+                let resolved: String = path.to_string_lossy().into();
+                app.state::<LocalState>().record_picked_dir(&resolved);
+                Ok(Some(resolved))
+            }
+            None => Ok(None),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, title);
+        Ok(None)
+    }
+}

@@ -1,94 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import { UiIcon } from "../../sdk/icons.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
-import {
-  endpointKindLabel,
-  nodeHealthTone,
-  useFleetUi,
-} from "./FleetUiContext.js";
+import { endpointKindLabel, nodeHealthTone, useFleetUi } from "./FleetUiContext.js";
 import { endpointKind } from "./roster.js";
-import {
-  consumeClipboardPairInput,
-  SecretPairUriInput,
-} from "./secret-pair-input.js";
+import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
 import { executeShareDelivery } from "./share-delivery.js";
+import { LocalHostModal } from "./LocalHostModal.js";
+import { ModalShell } from "./ModalShell.js";
 import "./fleet-experience.css";
+
+export { ModalShell } from "./ModalShell.js";
 
 type Listing = Extract<PocketClientResult, { kind: "list" }>;
 type NavRows = NonNullable<Listing["navigation"]>;
-
-function ModalShell({
-  label,
-  subtitle,
-  onClose,
-  alert = false,
-  children,
-  footer,
-}: {
-  label: string;
-  subtitle?: string;
-  onClose?: () => void;
-  alert?: boolean;
-  children: ReactNode;
-  footer?: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
-
-  return (
-    <dialog
-      ref={ref}
-      className="fleet-modal"
-      role={alert ? "alertdialog" : undefined}
-      aria-label={label}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!alert) onClose?.();
-      }}
-      onClick={(event) => {
-        if (alert || !onClose || event.target !== event.currentTarget) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (
-          event.clientX < rect.left ||
-          event.clientX > rect.right ||
-          event.clientY < rect.top ||
-          event.clientY > rect.bottom
-        ) {
-          onClose();
-        }
-      }}
-    >
-      <div className="fleet-modal-inner">
-        <header className="fleet-modal-header">
-          <div>
-            <h2>{label}</h2>
-            {subtitle && <p className="fleet-modal-sub">{subtitle}</p>}
-          </div>
-          {!alert && onClose && (
-            <button
-              type="button"
-              className="fleet-icon-close"
-              aria-label="关闭窗口"
-              onClick={onClose}
-            >
-              <UiIcon name="close" width={18} height={18} />
-            </button>
-          )}
-        </header>
-        <div className="fleet-modal-body">{children}</div>
-        {footer && <footer className="fleet-modal-footer">{footer}</footer>}
-      </div>
-    </dialog>
-  );
-}
 
 function nodeStatusBadge(node: FleetNodeView): {
   tone: "ok" | "warn" | "err" | "info";
@@ -152,12 +77,17 @@ function RosterModal({ onClose }: { onClose: () => void }) {
           <span>共享基座：react19-astryx0.7.15 · uiApi 1–2</span>
           <div style={{ display: "flex", gap: 8 }}>
             {fleet.nodes.length > 0 && (
+              <button type="button" className="fleet-btn" onClick={() => void fleet.probeAll()}>
+                全部测速刷新
+              </button>
+            )}
+            {fleet.localSupported && (
               <button
                 type="button"
                 className="fleet-btn"
-                onClick={() => void fleet.probeAll()}
+                onClick={() => fleetUi.openOverlay("local")}
               >
-                全部测速刷新
+                本机实例托管
               </button>
             )}
             <button
@@ -197,11 +127,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
           const badge = nodeStatusBadge(node);
           const selected = node.nodeId === fleet.activeNodeId;
           return (
-            <article
-              key={node.nodeId}
-              className="fleet-node-card"
-              data-selected={selected}
-            >
+            <article key={node.nodeId} className="fleet-node-card" data-selected={selected}>
               <div className="fleet-node-top">
                 <div className="fleet-node-title">
                   <span className="fleet-dot" data-tone={nodeHealthTone(node)} />
@@ -224,11 +150,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                   const elected = node.activeEndpoint === ep;
                   const kind = endpointKindLabel(endpointKind(ep));
                   return (
-                    <span
-                      key={ep}
-                      className="fleet-route-chip"
-                      data-elected={elected}
-                    >
+                    <span key={ep} className="fleet-route-chip" data-elected={elected}>
                       {kind} · {ep.replace(/^https?:\/\//, "")}
                       {elected && node.rttMs != null
                         ? ` (${Math.max(1, Math.round(node.rttMs))}ms)`
@@ -271,9 +193,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   <button
                     type="button"
-                    className={
-                      selected ? "fleet-btn" : "fleet-btn fleet-btn-primary"
-                    }
+                    className={selected ? "fleet-btn" : "fleet-btn fleet-btn-primary"}
                     onClick={() => {
                       void fleet.selectNode(node.nodeId);
                       onClose();
@@ -335,15 +255,12 @@ function PairModal({ onClose }: { onClose: () => void }) {
     }
   }, [preview, chosenEndpoint]);
 
-  const handleSecretParsed = useCallback(
-    (parsed: { readonly endpoints: readonly string[] }) => {
-      setError(null);
-      if (parsed.endpoints[0]) {
-        setChosenEndpoint(parsed.endpoints[0]);
-      }
-    },
-    [],
-  );
+  const handleSecretParsed = useCallback((parsed: { readonly endpoints: readonly string[] }) => {
+    setError(null);
+    if (parsed.endpoints[0]) {
+      setChosenEndpoint(parsed.endpoints[0]);
+    }
+  }, []);
 
   const handleSecretError = useCallback((msg: string) => {
     setError(msg);
@@ -358,9 +275,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
         setChosenEndpoint(res.preview.endpoints[0]);
       }
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : "读取剪贴板配对链接未成功。",
-      );
+      setError(reason instanceof Error ? reason.message : "读取剪贴板配对链接未成功。");
     }
   }
 
@@ -412,7 +327,9 @@ function PairModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <div
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}
+        >
           <span>配对链接（pakka://pair?... · 封闭隔离输入，提取即擦除令牌）</span>
           <button
             type="button"
@@ -434,11 +351,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
 
       {preview && (
         <div className="fleet-pair-preview">
-          <svg
-            className="fleet-qr-mark"
-            viewBox="0 0 21 21"
-            aria-label="已解析配对节点标识"
-          >
+          <svg className="fleet-qr-mark" viewBox="0 0 21 21" aria-label="已解析配对节点标识">
             <rect width="21" height="21" fill="#fff" />
             <path
               fill="#111"
@@ -481,9 +394,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
                 checked={chosenEndpoint === ep}
                 onChange={() => setChosenEndpoint(ep)}
               />
-              <span className="fleet-pill">
-                {endpointKindLabel(endpointKind(ep))}
-              </span>
+              <span className="fleet-pill">{endpointKindLabel(endpointKind(ep))}</span>
               <span className="fleet-mono">{ep}</span>
             </label>
           ))}
@@ -515,11 +426,7 @@ function TofuAlertModal() {
         <>
           <span>已自动阻断一切 Bearer 会话令牌与配对码投递</span>
           <div style={{ display: "flex", gap: 8 }}>
-            <button
-              type="button"
-              className="fleet-btn"
-              onClick={() => fleet.dismissTofuAlert()}
-            >
+            <button type="button" className="fleet-btn" onClick={() => fleet.dismissTofuAlert()}>
               保持阻断
             </button>
             <button
@@ -546,7 +453,8 @@ function TofuAlertModal() {
       </div>
       <p style={{ fontSize: "0.86rem", color: "var(--app-muted)", lineHeight: 1.6 }}>
         连接端点 <code className="fleet-mono">{alert.endpoint}</code> 返回的 Ed25519
-        身份签名与首次配对锁定的公钥指纹不一致（{alert.message}）。为防止中间人或错配端口窃取凭据，客户端已拒绝发送任何令牌。
+        身份签名与首次配对锁定的公钥指纹不一致（{alert.message}
+        ）。为防止中间人或错配端口窃取凭据，客户端已拒绝发送任何令牌。
       </p>
       <div
         className="fleet-node-card fleet-mono"
@@ -561,13 +469,9 @@ function TofuAlertModal() {
 function ModpackModal({ onClose }: { onClose: () => void }) {
   const fleet = useFleet();
   const node =
-    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
-    fleet.nodes[0] ??
-    null;
+    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? fleet.nodes[0] ?? null;
   const report = node?.modpack ?? null;
-  const verdicts = new Map(
-    (report?.negotiation.extensions ?? []).map((item) => [item.id, item]),
-  );
+  const verdicts = new Map((report?.negotiation.extensions ?? []).map((item) => [item.id, item]));
   const degradedCount =
     report?.negotiation.extensions.filter(
       (item: { verdict: string }) => item.verdict === "degraded-ui-unsupported",
@@ -575,11 +479,7 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalShell
-      label={
-        node
-          ? `Modpack 模组对齐 — ${node.alias || node.displayName}`
-          : "Modpack 模组对齐检视"
-      }
+      label={node ? `Modpack 模组对齐 — ${node.alias || node.displayName}` : "Modpack 模组对齐检视"}
       subtitle="按节点扩展清单动态协商 UI API 与共享运行时，跨主机复用 SHA-256 内容寻址缓存"
       onClose={onClose}
       footer={
@@ -597,7 +497,8 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
     >
       {!node ? (
         <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
-          当前以同源单实例模式运行或尚未选择配对主机。配对多台 Pakka Node 后可在此检视各主机的扩展模组对齐详情。
+          当前以同源单实例模式运行或尚未选择配对主机。配对多台 Pakka Node
+          后可在此检视各主机的扩展模组对齐详情。
         </p>
       ) : (
         <>
@@ -613,13 +514,8 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                 {node.rttMs != null ? ` (${Math.max(1, Math.round(node.rttMs))}ms)` : ""}
               </span>
             </div>
-            <span
-              className="fleet-pill"
-              data-tone={degradedCount > 0 ? "warn" : "ok"}
-            >
-              {degradedCount > 0
-                ? `${degradedCount} 项 UI 降级，核心对话正常`
-                : "全部扩展已对齐"}
+            <span className="fleet-pill" data-tone={degradedCount > 0 ? "warn" : "ok"}>
+              {degradedCount > 0 ? `${degradedCount} 项 UI 降级，核心对话正常` : "全部扩展已对齐"}
             </span>
           </div>
 
@@ -641,9 +537,7 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
               const totalKb = ui
                 ? Math.max(
                     1,
-                    Math.round(
-                      ui.assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1024,
-                    ),
+                    Math.round(ui.assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1024),
                   )
                 : 0;
               let pillTone: "ok" | "info" | "warn" = "info";
@@ -694,10 +588,7 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                         ，已局部隔离该界面，不影响核心对话与服务端工具。
                       </p>
                     )}
-                    <div
-                      className="fleet-mono"
-                      style={{ color: "var(--app-muted)", marginTop: 5 }}
-                    >
+                    <div className="fleet-mono" style={{ color: "var(--app-muted)", marginTop: 5 }}>
                       {ui
                         ? `Bundle SHA-256: ${ui.bundleSha256.slice(0, 20)}… · ${ui.assets.length} 个资源 (${totalKb} KB)`
                         : "无前端资源 · 仅服务端 / Agent 装配"}
@@ -748,9 +639,7 @@ function InboxAndShareModal({
     const first = fleet.shareItems[0];
     if (first && activeShareId !== first.id) {
       setActiveShareId(first.id);
-      const parts = [first.title, first.url, first.text]
-        .filter(Boolean)
-        .join("\n");
+      const parts = [first.title, first.url, first.text].filter(Boolean).join("\n");
       setShareText(parts);
     }
   }, [fleet.shareItems, activeShareId]);
@@ -777,9 +666,7 @@ function InboxAndShareModal({
         const active = (res.navigation ?? []).filter((row) => !row.archived);
         setConversations(active);
         if (active[0]) {
-          setSelectedConvKey(
-            `${active[0].ref.sessionId}::${active[0].ref.conversationId}`,
-          );
+          setSelectedConvKey(`${active[0].ref.sessionId}::${active[0].ref.conversationId}`);
         }
       })
       .catch(() => {
@@ -823,9 +710,7 @@ function InboxAndShareModal({
         setActiveShareId(null);
       }
     } catch (reason) {
-      setDeliverStatus(
-        reason instanceof Error ? reason.message : "投递未完成，请重试。",
-      );
+      setDeliverStatus(reason instanceof Error ? reason.message : "投递未完成，请重试。");
     } finally {
       setDeliverBusy(false);
     }
@@ -971,10 +856,7 @@ function InboxAndShareModal({
                 {fleet.nodes.map((node) => (
                   <option key={node.nodeId} value={node.nodeId}>
                     {node.alias || node.displayName} (
-                    {node.rttMs != null
-                      ? `${Math.max(1, Math.round(node.rttMs))}ms`
-                      : node.status}
-                    )
+                    {node.rttMs != null ? `${Math.max(1, Math.round(node.rttMs))}ms` : node.status})
                   </option>
                 ))}
               </select>
@@ -1033,11 +915,12 @@ export function FleetExperienceOverlays() {
   return (
     <>
       <TofuAlertModal />
-      {!fleet.tofuAlert && showPair && (
-        <PairModal onClose={fleetUi.closeOverlay} />
-      )}
+      {!fleet.tofuAlert && showPair && <PairModal onClose={fleetUi.closeOverlay} />}
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "roster" && (
         <RosterModal onClose={fleetUi.closeOverlay} />
+      )}
+      {!fleet.tofuAlert && !showPair && fleetUi.overlay === "local" && (
+        <LocalHostModal onClose={fleetUi.closeOverlay} />
       )}
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "modpack" && (
         <ModpackModal onClose={fleetUi.closeOverlay} />
@@ -1045,28 +928,17 @@ export function FleetExperienceOverlays() {
       {!fleet.tofuAlert &&
         !showPair &&
         (fleetUi.overlay === "inbox" || fleetUi.overlay === "share") && (
-          <InboxAndShareModal
-            initialTab={fleetUi.overlay}
-            onClose={fleetUi.closeOverlay}
-          />
+          <InboxAndShareModal initialTab={fleetUi.overlay} onClose={fleetUi.closeOverlay} />
         )}
     </>
   );
 }
 
-export function MobileCompanionBar({
-  activeView,
-}: {
-  activeView: string | null;
-}) {
+export function MobileCompanionBar({ activeView }: { activeView: string | null }) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
 
-  if (
-    fleet.nodes.length === 0 &&
-    fleet.shareItems.length === 0 &&
-    fleet.hostKind === "browser"
-  ) {
+  if (fleet.nodes.length === 0 && fleet.shareItems.length === 0 && fleet.hostKind === "browser") {
     return null;
   }
 

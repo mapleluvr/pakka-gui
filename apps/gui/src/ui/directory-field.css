@@ -27,13 +27,14 @@
   --app-text: var(--color-text-primary);
   --app-muted: var(--color-text-secondary);
   --app-line: var(--color-border);
-  font-family: var(--reading-font, var(--font-family-body));
+  font-family: var(--gui-font, var(--font-family-body));
   display: flex;
   flex-direction: column;
   max-height: min(740px, calc(100dvh - 32px));
   color: var(--app-text);
   background: var(--app-surface);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-radius: 18px;
 }
 .directory-picker-heading {
@@ -147,6 +148,31 @@
 .directory-breadcrumbs button[aria-current] {
   color: var(--app-text);
   font-weight: 600;
+}
+.directory-create-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  font-size: 13px;
+}
+.directory-create-form {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--app-line);
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+.directory-create-form p {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.directory-create-form [role="alert"] {
+  color: var(--color-text-error);
 }
 .directory-picker-body {
   display: grid;
@@ -357,8 +383,12 @@
 }
 @media (max-width: 600px) {
   .directory-picker {
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 96px);
     border-radius: 14px;
+    overflow-y: auto;
+  }
+  .directory-picker > * {
+    flex-shrink: 0;
   }
   .directory-picker-heading {
     padding: 14px 12px 8px;
@@ -382,7 +412,8 @@
   .directory-picker-body {
     display: flex;
     flex-direction: column;
-    height: min(380px, 47dvh);
+    height: min(220px, 32dvh);
+    flex: 0 0 auto;
   }
   .directory-locations {
     display: flex;

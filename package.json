@@ -29,8 +29,8 @@
   "devDependencies": {
     "@astryxdesign/core": "0.7.15",
     "@astryxdesign/theme-neutral": "0.7.15",
-    "@pakka/client": "file:vendor/pakka-client-f6066a91a47c17ce.tgz",
-    "@pakka/protocol": "file:vendor/pakka-protocol-f106dda259dadd7c.tgz",
+    "@pakka/client": "file:vendor/pakka-client-0.1.0-cwd-create-2d9c57cb11e4.tgz",
+    "@pakka/protocol": "file:vendor/pakka-protocol-0.1.0-cwd-create-9a5fb04c413d.tgz",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-virtual": "3.13.12",
     "@tauri-apps/cli": "^2.13.0",

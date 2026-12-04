@@ -10,6 +10,8 @@ Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvide
 
 Session 与对话目录提供直接创建 Session、创建对话与分状态空入口；首页和侧栏统一指向「管理 Session 与对话」。界面 Typography、Fleet 控件尺寸、菜单面板和配对/模组/插件空状态遵循 [GUI 交互与视觉契约](../design/GUI-EXPERIENCE.md)。验收范围与实际结果见 [交互整备验证](../verification/INTERACTION-POLISH.md)。
 
+cwd 选择器的「新建文件夹」在当前显示的主机目录内创建一个子目录，创建后进入新目录，由「选择此目录」回填原表单。创建立即写入磁盘；取消选择保留目录。同名冲突保留名称，结果未知时要求刷新核对并禁止自动重发。窄屏选择器支持内部滚动以访问完整表单和底部操作。使用 `@pakka/protocol` / `@pakka/client` 的公开目录创建能力，完整权限由目标 Pakka 主机核验。实际验收见 [目录创建验证](../verification/CWD-DIRECTORY-CREATION.md)。
+
 本目录记录已落地的模块能力边界：
 
 - 节点发现、配对与模组协商契约见 [../architecture/MODPACK-PROTOCOL.md](../architecture/MODPACK-PROTOCOL.md)。

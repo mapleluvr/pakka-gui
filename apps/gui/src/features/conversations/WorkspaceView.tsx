@@ -1,3 +1,4 @@
+import { workspaceEntryState } from "./workspace-entry.js";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -317,8 +318,23 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
   const selectedSession = sessions?.sessions.find((row) => row.id === selected);
   const unavailable =
     sessions?.sessions.filter((row) => row.status !== "ready") ?? [];
+  const readySessions =
+    sessions?.sessions.filter((row) => row.status === "ready") ?? [];
+  const canCreate = !!sessions?.canCreate && !!defaults;
+  const hasFilters = !!search || folder !== "*" || archived !== "active";
+  const emptyState = workspaceEntryState({
+    filtered: hasFilters,
+    canCreate,
+    readyCount: readySessions.length,
+    unavailableCount: unavailable.length,
+    selectedName: selectedSession?.name,
+  });
+  function createSession() {
+    if (!canCreate || !defaults || blocked) return;
+    setEditor({ kind: "session", name: "", cwd: defaults.cwd });
+  }
   function createConversation() {
-    if (!defaults || blocked) return;
+    if (!canCreate || !defaults || blocked || !readySessions.length) return;
     setEditor({
       kind: "conversation",
       name: "",
@@ -349,7 +365,7 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
   return (
     <section className="workspace-directory">
       <header className="workspace-directory-heading">
-        <h1>对话</h1>
+        <h1>Session 与对话</h1>
         <div className="workspace-directory-heading-actions">
           <IconButton
             label={loading ? "正在读取…" : "刷新对话目录"}
@@ -359,38 +375,29 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
             isDisabled={loading}
             onClick={() => setRefresh((v) => v + 1)}
           />
-          {sessions?.canCreate && defaults && (
-            <Button
-              label="新建对话"
-              isDisabled={
-                blocked ||
-                !sessions.sessions.some((row) => row.status === "ready")
-              }
-              onClick={createConversation}
-            />
+          {canCreate && (
+            <>
+              <Button
+                label="新建 Session"
+                variant={readySessions.length ? "secondary" : "primary"}
+                isDisabled={blocked}
+                onClick={createSession}
+              />
+              <Button
+                label="新建对话"
+                variant={readySessions.length ? "primary" : "secondary"}
+                isDisabled={blocked || !readySessions.length}
+                onClick={createConversation}
+              />
+            </>
           )}
           <MoreMenu
             label="目录操作"
             icon={<UiIcon name="more" />}
-            className="workspace-directory-icon"
             alignment="end"
             presentation="adaptive"
             items={[
               { label: "Session 来源", onClick: () => setPanel("sources") },
-              ...(sessions?.canCreate && defaults
-                ? [
-                    {
-                      label: "新建 Session",
-                      isDisabled: blocked,
-                      onClick: () =>
-                        setEditor({
-                          kind: "session",
-                          name: "",
-                          cwd: defaults.cwd,
-                        }),
-                    },
-                  ]
-                : []),
               ...(navigation
                 ? [
                     {
@@ -590,27 +597,35 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
         ) : (
           <div className="workspace-directory-empty">
             <UiIcon name="chat" />
-            <h2>
-              {listing.navigation?.length ? "没有匹配的对话" : "从一个对话开始"}
-            </h2>
-            <p>
-              {listing.navigation?.length
-                ? "试试其他名称，或清除筛选。"
-                : "创建后，可以在这里查找与整理。"}
-            </p>
-            {listing.navigation?.length ? (
+            <h2>{emptyState.title}</h2>
+            <p>{emptyState.description}</p>
+            {emptyState.action === "clear" ? (
               <Button label="清除筛选" variant="ghost" onClick={clearFilters} />
             ) : (
-              sessions?.canCreate && (
-                <Button
-                  label="新建对话"
-                  onClick={createConversation}
-                  isDisabled={
-                    blocked ||
-                    !sessions.sessions.some((s) => s.status === "ready")
-                  }
-                />
-              )
+              <div className="actions">
+                {emptyState.action && (
+                  <Button
+                    label={
+                      emptyState.action === "conversation"
+                        ? "新建对话"
+                        : "创建 Session"
+                    }
+                    onClick={
+                      emptyState.action === "conversation"
+                        ? createConversation
+                        : createSession
+                    }
+                    isDisabled={blocked}
+                  />
+                )}
+                {emptyState.showSources && (
+                  <Button
+                    label="查看 Session 来源"
+                    variant="ghost"
+                    onClick={() => setPanel("sources")}
+                  />
+                )}
+              </div>
             )}
           </div>
         ))}

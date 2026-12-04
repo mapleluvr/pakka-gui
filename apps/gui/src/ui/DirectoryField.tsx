@@ -35,9 +35,7 @@ const basename = (path: string) =>
     .split(/[\\/]/u)
     .at(-1) || path;
 function breadcrumbs(path: string) {
-  const root = path.match(
-    /^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|\/)/u,
-  )?.[0];
+  const root = path.match(/^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|\/)/u)?.[0];
   if (!root) return [{ label: path, path }];
   const separator = path.includes("\\") ? "\\" : "/";
   let current = root.replace(/[\\/]+$/u, "");
@@ -54,7 +52,7 @@ function breadcrumbs(path: string) {
   ];
 }
 
-/** Browsing is read-only; confirming updates the owning form's draft. */
+/** Selection updates the form draft; explicit folder creation writes to the connected host. */
 export function DirectoryField({
   ui,
   connection,
@@ -77,6 +75,11 @@ export function DirectoryField({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<string[]>([]);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [creationUnknown, setCreationUnknown] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const entry = useRef<HTMLButtonElement>(null);
   const trail = useRef<HTMLElement>(null);
@@ -93,14 +96,10 @@ export function DirectoryField({
   }, [view?.path, open]);
   useEffect(
     () => () => pending.current?.abort(),
-    [
-      connection,
-      target?.sessionId,
-      target?.conversationId,
-      target?.incarnation,
-    ],
+    [connection, target?.sessionId, target?.conversationId, target?.incarnation],
   );
   const close = () => {
+    if (creating) return;
     pending.current?.abort();
     pending.current = null;
     setOpen(false);
@@ -112,12 +111,13 @@ export function DirectoryField({
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    const signal = AbortSignal.any([
-      requestSignal(ui.signal, connection),
-      controller.signal,
-    ]);
+    const signal = AbortSignal.any([requestSignal(ui.signal, connection), controller.signal]);
     setBusy(true);
     setError(null);
+    setFolderName(null);
+    setCreateError(null);
+    setCreationUnknown(false);
+    setNotice(null);
     try {
       const result = await connection.workbench.request(
         target
@@ -125,10 +125,7 @@ export function DirectoryField({
           : { op: "creation.directories", ...(path ? { path } : {}) },
         { signal },
       );
-      if (
-        result.kind !== "directories" &&
-        result.kind !== "creation.directories"
-      )
+      if (result.kind !== "directories" && result.kind !== "creation.directories")
         throw new Error("未收到目录列表。");
       if (signal.aborted || pending.current !== controller) return;
       if (back) setHistory((rows) => rows.slice(0, -1));
@@ -138,12 +135,68 @@ export function DirectoryField({
       setAddress(result.view.path);
       setFilter("");
     } catch (reason) {
-      if (!signal.aborted && pending.current === controller)
-        setError(describeFailure(reason));
+      if (!signal.aborted && pending.current === controller) setError(describeFailure(reason));
     } finally {
       if (pending.current === controller) {
         setBusy(false);
         pending.current = null;
+      }
+    }
+  }
+  async function createFolder() {
+    if (!view || !folderName?.trim() || busy || pending.current || creationUnknown || disabled)
+      return;
+    const parent = view.path,
+      name = folderName.trim();
+    if (
+      name === "." ||
+      name === ".." ||
+      /[<>:"/\\\\|?*\x00-\x1f\x7f]/.test(name) ||
+      /[. ]$/.test(name)
+    ) {
+      setCreateError("请输入单个文件夹名称，不含路径分隔符或特殊字符。");
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = AbortSignal.any([requestSignal(ui.signal, connection), controller.signal]);
+    setBusy(true);
+    setCreating(true);
+    setCreateError(null);
+    setNotice(null);
+    try {
+      const result = await connection.workbench.request(
+        target
+          ? { op: "directory.create", target, input: { parent, name } }
+          : { op: "creation.directory.create", input: { parent, name } },
+        { signal },
+      );
+      if (signal.aborted || pending.current !== controller) return;
+      if (result.kind !== "directory.created") throw new Error("未收到创建结果。");
+      setCreating(false);
+      pending.current = null;
+      await browse(result.path);
+      if (!signal.aborted) setNotice(`已创建文件夹“${name}”。`);
+    } catch (reason) {
+      if (!signal.aborted && pending.current === controller) {
+        const failure = reason as { code?: string; outcome?: string };
+        const unknown = failure.outcome !== "denied";
+        setCreationUnknown(unknown);
+        setCreateError(
+          unknown
+            ? "创建结果尚未确认。请刷新目录核对；系统不会自动重试。"
+            : failure.code === "CONFLICT"
+              ? "此位置已存在同名文件或文件夹，请换一个名称。"
+              : failure.code === "INVALID_REQUEST" || failure.code === "UNSUPPORTED"
+                ? "名称无效，或主机版本尚不支持新建文件夹。"
+                : "无法创建文件夹，请检查当前位置的写入权限。",
+        );
+      }
+    } finally {
+      setCreating(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        setBusy(false);
       }
     }
   }
@@ -196,6 +249,7 @@ export function DirectoryField({
               type="button"
               className="directory-icon"
               aria-label="关闭目录选择"
+              disabled={creating}
               onClick={close}
             >
               <svg
@@ -232,6 +286,7 @@ export function DirectoryField({
             </button>
             <input
               aria-label="目录路径"
+              disabled={creating}
               value={address}
               autoComplete="off"
               spellCheck={false}
@@ -255,20 +310,14 @@ export function DirectoryField({
             </button>
           </div>
           {view && (
-            <nav
-              ref={trail}
-              className="directory-breadcrumbs"
-              aria-label="当前位置"
-            >
+            <nav ref={trail} className="directory-breadcrumbs" aria-label="当前位置">
               {breadcrumbs(view.path).map((part, index) => (
                 <span key={part.path}>
                   {index > 0 && <UiIcon name="chevron" />}
                   <button
                     type="button"
                     disabled={busy}
-                    aria-current={
-                      part.path === view.path ? "location" : undefined
-                    }
+                    aria-current={part.path === view.path ? "location" : undefined}
                     title={part.path}
                     onClick={() => void browse(part.path)}
                   >
@@ -278,14 +327,64 @@ export function DirectoryField({
               ))}
             </nav>
           )}
+          <div className="directory-create-toolbar">
+            <Button
+              label="新建文件夹"
+              variant="secondary"
+              isDisabled={disabled || busy || !view || !!error || address !== view.path}
+              onClick={() => {
+                setFolderName("");
+                setCreateError(null);
+                setCreationUnknown(false);
+                setNotice(null);
+              }}
+            />
+            {notice && <span role="status">{notice}</span>}
+          </div>
+          {folderName !== null && (
+            <div
+              className="directory-create-form"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void createFolder();
+                }
+              }}
+            >
+              <TextInput
+                label="文件夹名称"
+                value={folderName}
+                onChange={setFolderName}
+                isDisabled={creating || creationUnknown}
+                hasAutoFocus
+                autoComplete="off"
+              />
+              <p>在当前显示的位置立即创建；取消选择目录不会删除已创建的文件夹。</p>
+              {createError && <p role="alert">{createError}</p>}
+              <div className="directory-picker-actions">
+                <Button
+                  label="取消新建"
+                  variant="ghost"
+                  isDisabled={creating}
+                  onClick={() => setFolderName(null)}
+                />
+                {creationUnknown ? (
+                  <Button label="刷新目录核对" onClick={() => void browse(view!.path)} />
+                ) : (
+                  <Button
+                    label={creating ? "正在创建…" : "创建并进入"}
+                    isDisabled={busy || !folderName.trim()}
+                    onClick={() => void createFolder()}
+                  />
+                )}
+              </div>
+            </div>
+          )}
           <div className="directory-picker-body">
             <aside className="directory-locations" aria-label="常用位置">
               <p>位置</p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void browse("")}
-              >
+              <button type="button" disabled={busy} onClick={() => void browse("")}>
                 <FolderIcon />
                 <span>获准位置</span>
               </button>
@@ -300,9 +399,7 @@ export function DirectoryField({
                 >
                   <FolderIcon />
                   <span>
-                    {/^[a-z]:[\\/]?$/iu.test(path) || path === "/"
-                      ? path
-                      : basename(path)}
+                    {/^[a-z]:[\\/]?$/iu.test(path) || path === "/" ? path : basename(path)}
                   </span>
                 </button>
               ))}
@@ -316,11 +413,7 @@ export function DirectoryField({
                   onChange={(event) => setFilter(event.target.value)}
                   placeholder="筛选当前目录"
                 />
-                <span>
-                  {view
-                    ? `${directories.length}${view.truncated ? "+" : ""} 个`
-                    : ""}
-                </span>
+                <span>{view ? `${directories.length}${view.truncated ? "+" : ""} 个` : ""}</span>
               </div>
               {error && (
                 <div className="directory-error" role="alert">
@@ -335,16 +428,11 @@ export function DirectoryField({
                   </div>
                 </div>
               )}
-              <div
-                className="directory-list"
-                role="region"
-                aria-label="子目录"
-                aria-busy={busy}
-              >
+              <div className="directory-list" role="region" aria-label="子目录" aria-busy={busy}>
                 {busy ? (
                   <p className="directory-empty" role="status">
                     <UiIcon name="spinner" />
-                    正在读取目录…
+                    {creating ? "正在创建文件夹…" : "正在读取目录…"}
                   </p>
                 ) : (
                   directories.map((path) => (
@@ -368,27 +456,21 @@ export function DirectoryField({
                 )}
               </div>
               {view?.truncated && (
-                <p className="directory-limit">
-                  仅显示部分目录。可在上方输入完整路径继续定位。
-                </p>
+                <p className="directory-limit">仅显示部分目录。可在上方输入完整路径继续定位。</p>
               )}
             </div>
           </div>
           <footer className="directory-picker-footer">
             <div className="directory-selection">
               <span>将选择</span>
-              <strong title={view?.path}>
-                {view?.path ?? "请选择一个可访问的目录"}
-              </strong>
+              <strong title={view?.path}>{view?.path ?? "请选择一个可访问的目录"}</strong>
               <small>确认后回到表单，保存时生效</small>
             </div>
             <div className="directory-picker-actions">
-              <Button label="取消" variant="ghost" onClick={close} />
+              <Button label="取消" variant="ghost" isDisabled={creating} onClick={close} />
               <Button
                 label="选择此目录"
-                isDisabled={
-                  disabled || busy || !view || !!error || address !== view.path
-                }
+                isDisabled={disabled || busy || !view || !!error || address !== view.path}
                 onClick={() => {
                   if (view) {
                     onChange(view.path);

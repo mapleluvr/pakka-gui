@@ -103,10 +103,15 @@ impl Captures {
         }
     }
 }
+#[cfg(windows)]
+use pakka_gui_host_core::vault::EncryptedFileVault as DeviceVault;
+#[cfg(not(windows))]
+use pakka_gui_host_core::vault::MemoryVault as DeviceVault;
+
 pub struct Sessions {
     path: PathBuf,
     pins: PinRegistry,
-    vault: MemoryVault,
+    vault: DeviceVault,
     bindings: BTreeMap<String, (String, watch::Sender<()>)>,
     http: NativeTransport,
 }
@@ -122,7 +127,10 @@ impl Sessions {
         Ok(Self {
             path,
             pins,
-            vault: MemoryVault::default(),
+            #[cfg(windows)]
+            vault: DeviceVault::for_windows_user(dir.join("device-logins-v1.dpapi")),
+            #[cfg(not(windows))]
+            vault: DeviceVault::default(),
             bindings: BTreeMap::new(),
             http: NativeTransport::new()?,
         })
@@ -182,15 +190,18 @@ impl Sessions {
             .pins
             .get(&p.node_id)
             .is_some_and(|pin| pin.approved_endpoints.contains(&ep));
-        let authenticated = self.bindings.contains_key(&p.node_id)
-            && self.vault.get_valid_token(&p.node_id, now_ms())?.is_some();
-        if node_id.is_some() && !authenticated {
-            return Err(HostError::Unauthenticated);
+        if node_id.is_some() {
+            if self.vault.get_valid_token(&p.node_id, now_ms())?.is_none() {
+                return Err(HostError::Unauthenticated);
+            }
+            if !approved {
+                return Err(HostError::EndpointNotApproved);
+            }
+            self.bindings
+                .entry(p.node_id.clone())
+                .or_insert_with(|| (ep.clone(), watch::channel(()).0));
         }
-        if node_id.is_some() && !approved {
-            return Err(HostError::EndpointNotApproved);
-        }
-        if approved && authenticated {
+        if approved {
             if let Some((active, _)) = self.bindings.get_mut(&p.node_id) {
                 active.clone_from(&ep);
             }
@@ -229,16 +240,19 @@ impl Sessions {
         {
             return Err(HostError::FingerprintMismatch);
         }
-        let p = self.http.exchange(&pair, &ep, &self.vault).await?;
+        // Publish the new bearer only after its approved destinations are durable.
+        let staged = MemoryVault::default();
+        let p = self.http.exchange(&pair, &ep, &staged).await?;
+        let issued = staged
+            .get_valid_session(&p.node_id, now_ms())?
+            .ok_or(HostError::Unauthenticated)?;
         let mut pins = self.pins.clone();
-        if let Err(e) = pins
-            .observe(&p, Some(&pair.fingerprint), &ep, now_ms())
-            .and_then(|_| pins.finish_pair(&p.node_id, ep.clone(), pair.endpoints))
-            .and_then(|_| self.save(pins))
-        {
-            self.revoke(&p.node_id)?;
-            return Err(e);
-        }
+        pins.observe(&p, Some(&pair.fingerprint), &ep, now_ms())?;
+        pins.finish_pair(&p.node_id, ep.clone(), pair.endpoints)?;
+        self.revoke(&p.node_id)?;
+        self.save(pins)?;
+        self.vault
+            .store_token(&p.node_id, issued.secret, issued.expires_at_ms)?;
         self.bindings
             .insert(pair.node_id, (ep, watch::channel(()).0));
         Ok(())

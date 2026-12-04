@@ -87,6 +87,16 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         .unwrap();
     assert_eq!(result.action, "spawned");
     assert!(result.paired);
+    #[cfg(windows)]
+    {
+        *sessions.lock().await = Sessions::open(dir.path().join("vault")).unwrap();
+        let attached = local.start_and_pair(&sessions, &p.id, None).await.unwrap();
+        assert_eq!(attached.action, "attached");
+        assert!(
+            !attached.paired,
+            "GUI restart must reuse the original login"
+        );
+    }
     let body = serde_json::to_string(&result).unwrap();
     let control_record: serde_json::Value = serde_json::from_slice(
         &fs::read(home.join("custom-data/pair-control/active.json")).unwrap(),

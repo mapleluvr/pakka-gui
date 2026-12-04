@@ -132,7 +132,11 @@ async fn failover_uses_only_authorized_signed_origins() {
     let node = p["nodeId"].as_str().unwrap();
     let fp = p["fingerprint"].as_str().unwrap();
     let issued = serde_json::json!({"kind":"pakka.token.issued","nodeId":node,"fingerprint":fp,"sessionToken":"b".repeat(43),"expiresAt":u64::MAX});
-    let (a, ja) = serve(vec![(p.clone(), false), (issued, false)]);
+    let mut first = vec![(p.clone(), false), (issued, false)];
+    if cfg!(windows) {
+        first.push((p.clone(), false));
+    }
+    let (a, ja) = serve(first);
     let mut invalid = p.clone();
     invalid["fingerprint"] = "wrong".into();
     let (b, jb) = serve(vec![
@@ -152,6 +156,14 @@ async fn failover_uses_only_authorized_signed_origins() {
     ))
     .unwrap();
     s.exchange(pair, &a).await.unwrap();
+    #[cfg(windows)]
+    {
+        drop(s);
+        s = Sessions::open(dir.path().into()).unwrap();
+        assert!(s.bindings.is_empty());
+        s.ping(&a, Some(node)).await.unwrap();
+        assert_eq!(s.bindings.get(node).map(|binding| &binding.0), Some(&a));
+    }
     let pin = s.pins.get(node).unwrap();
     assert_eq!(pin.endpoints, [a.clone(), b.clone()]);
     assert_eq!(pin.approved_endpoints, [a.clone()]);
@@ -175,6 +187,13 @@ async fn failover_uses_only_authorized_signed_origins() {
         .unwrap();
     assert!(s.ping(&b, Some(node)).await.is_err());
     assert!(!s.bindings.contains_key(node));
+    #[cfg(windows)]
+    {
+        drop(s);
+        let reopened = Sessions::open(dir.path().into()).unwrap();
+        assert!(!reopened.bindings.contains_key(node));
+        assert!(reopened.vault.get_valid_token(node, 0).unwrap().is_none());
+    }
     for j in [ja, jb, jp] {
         j.join().unwrap();
     }

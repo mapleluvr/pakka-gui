@@ -47,8 +47,42 @@ pub(super) fn active_release(home: &Path) -> Result<ResolvedEntry> {
     };
     check().map_err(|_| HostError::ReleaseInvalid)
 }
+fn clean_path_syntax(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.to_string_lossy().chars().any(char::is_control)
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = path.to_str() {
+            if let Some(rest) = s.strip_prefix(r"\\?\") {
+                if !rest.starts_with("UNC\\") && rest.len() >= 3 && rest.as_bytes()[1] == b':' {
+                    return PathBuf::from(rest);
+                }
+            }
+        }
+    }
+    path
+}
 fn plain_file(path: &Path) -> bool {
     validate_path(path).is_ok() && path.is_file()
+}
+fn canonical_plain_file(path: &Path) -> Option<PathBuf> {
+    if !clean_path_syntax(path) {
+        return None;
+    }
+    // Global npm installs (npm install -g / npm link / nvm / Homebrew) commonly use junctions or
+    // symlinks; resolve them to the actual target file and strip Windows verbatim \\?\ prefixes
+    // because Node.js fails on verbatim drive-letter entry paths.
+    let resolved = strip_verbatim(fs::canonicalize(path).ok()?);
+    if plain_file(&resolved) {
+        Some(resolved)
+    } else {
+        None
+    }
 }
 fn global_entry(node: Option<&Path>) -> Option<PathBuf> {
     let mut candidates = vec![];
@@ -66,7 +100,17 @@ fn global_entry(node: Option<&Path>) -> Option<PathBuf> {
             candidates.push(prefix.join("lib/node_modules/@pakka/cli/dist/main.js"));
         }
     }
-    candidates.into_iter().find(|p| plain_file(p))
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            if dir.is_absolute() {
+                candidates.push(dir.join("node_modules/@pakka/cli/dist/main.js"));
+                if let Some(prefix) = dir.parent() {
+                    candidates.push(prefix.join("lib/node_modules/@pakka/cli/dist/main.js"));
+                }
+            }
+        }
+    }
+    candidates.into_iter().find_map(|p| canonical_plain_file(&p))
 }
 pub fn resolve_entry(
     home: &Path,
@@ -77,11 +121,7 @@ pub fn resolve_entry(
         return active_release(home);
     }
     let path = if let Some(path) = &config.cli_entry_path {
-        let path = PathBuf::from(path);
-        if !plain_file(&path) {
-            return Err(HostError::CliNotFound);
-        }
-        path
+        canonical_plain_file(Path::new(path)).ok_or(HostError::CliNotFound)?
     } else {
         global_entry(node).ok_or(HostError::CliNotFound)?
     };
@@ -93,7 +133,9 @@ pub fn resolve_entry(
 pub async fn resolve_node(config: &LocalHostEnvConfig) -> Result<(PathBuf, String)> {
     let mut paths = vec![];
     if let Some(p) = &config.node_path {
-        validate_path(Path::new(p)).map_err(|_| HostError::NodeNotFound)?;
+        if !clean_path_syntax(Path::new(p)) {
+            return Err(HostError::NodeNotFound);
+        }
         paths.push(PathBuf::from(p));
     } else {
         if let Some(path) = std::env::var_os("PATH") {
@@ -112,13 +154,9 @@ pub async fn resolve_node(config: &LocalHostEnvConfig) -> Result<(PathBuf, Strin
     }
     for path in paths {
         // System package managers commonly use symlinks for Node; resolve those to the actual executable.
-        let path = match fs::canonicalize(&path) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        if !plain_file(&path) {
+        let Some(path) = canonical_plain_file(&path) else {
             continue;
-        }
+        };
         let mut cmd = tokio::process::Command::new(&path);
         cmd.arg("--version")
             .stdin(Stdio::null())
@@ -156,7 +194,9 @@ pub async fn inspect_env(config: LocalHostEnvConfig) -> LocalHostEnvStatus {
     match resolve_node(&config).await {
         Ok((node, version)) => {
             s.resolved_global_cli_path = match &config.cli_entry_path {
-                Some(path) => Some(path).filter(|p| plain_file(Path::new(p))).cloned(),
+                Some(path) => {
+                    canonical_plain_file(Path::new(path)).map(|p| p.to_string_lossy().into())
+                }
                 None => global_entry(Some(&node)).map(|p| p.to_string_lossy().into()),
             };
             s.resolved_node_path = Some(node.to_string_lossy().into());

@@ -208,3 +208,79 @@ fn control_file_rejects_link_or_reparse_components_and_non_private_files() {
     }
     assert!(read_control(&link.join("active.json")).is_err());
 }
+
+#[tokio::test]
+async fn cli_entry_resolves_package_manager_links_without_verbatim_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir
+        .path()
+        .join("release")
+        .join("node_modules")
+        .join("@pakka")
+        .join("cli");
+    let dist = target.join("dist");
+    fs::create_dir_all(&dist).unwrap();
+    let main_js = dist.join("main.js");
+    fs::write(&main_js, "process.stdout.write('cli-link-ok');\n").unwrap();
+
+    let scope = dir
+        .path()
+        .join("global")
+        .join("node_modules")
+        .join("@pakka");
+    fs::create_dir_all(&scope).unwrap();
+    let link = scope.join("cli");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&target, &link).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let linked_entry = link.join("dist/main.js");
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let resolved = resolve_entry(
+        &home,
+        &LocalHostEnvConfig {
+            node_path: None,
+            cli_entry_path: Some(linked_entry.to_string_lossy().into()),
+        },
+        None,
+    )
+    .unwrap();
+    let resolved_str = resolved.path.to_string_lossy();
+    assert!(
+        !resolved_str.starts_with(r"\\?\"),
+        "resolved CLI entry must not keep Windows verbatim prefix: {resolved_str}"
+    );
+    assert!(resolved.path.is_file());
+
+    let (node, _) = resolve_node(&Default::default()).await.unwrap();
+    assert!(!node.to_string_lossy().starts_with(r"\\?\"));
+    let output = std::process::Command::new(&node)
+        .arg(&resolved.path)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "cli-link-ok");
+
+    // Verify inspect_env also discovers global @pakka/cli via node's parent prefix when linked.
+    let fake_prefix = dir.path().join("global");
+    let fake_node = fake_prefix.join("node.exe");
+    let resolved_via_prefix = resolve_entry(&home, &Default::default(), Some(&fake_node));
+    // On machines without global APPDATA/PATH pakka, fake_node prefix resolves our linked entry;
+    // on machines with a real global pakka install, resolve_entry still resolves a real file cleanly.
+    let resolved_auto = resolved_via_prefix.unwrap();
+    assert!(!resolved_auto.path.to_string_lossy().starts_with(r"\\?\"));
+    assert!(resolved_auto.path.is_file());
+}

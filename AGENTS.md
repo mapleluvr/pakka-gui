@@ -14,5 +14,5 @@
 - `packages/sdk/`：`@pakka/gui-sdk`（兼容 `@pakka/webui-sdk` 插件契约、共享图标与 React 上下文）。
 - `packages/fleet/`：`@pakka/gui-fleet`（纯 TypeScript 多节点核心引擎：`EndpointRegistry`、多路径并发测速、TOFU 节点指纹核验、`ModpackNegotiator`、`ContentAddressedBundleStore`、`FleetConnectionManager` 与跨节点 `GlobalAttentionInbox`）。
 - `apps/gui/`：`@pakka/gui-app`（基于 Meta StyleX + Astryx 的桌面端 Fleet Workbench 与移动端 Mobile Companion 界面）。
-- `apps/tauri/`：`pakka-gui-native`（Tauri v2 Rust 原生宿主与 `@pakka/gui-tauri-bridge`：原生 HTTP/SSE 跨网段直连、Ed25519 TOFU 指纹库、系统安全钥匙串、`pakka://pair` 扫码配对与移动端系统分享接收器）。
+- `apps/tauri/`：`pakka-gui-native`（Tauri v2 Rust 原生宿主与 `@pakka/gui-tauri-bridge`：原生 HTTP/SSE 跨网段直连、Ed25519 TOFU 指纹库、系统安全钥匙串、`pakka://pair` 链接配对与移动端系统分享接收器）。
 - `docs/architecture/`：顶层规划（`MASTER-PLAN.md`）、模组握手协议（`MODPACK-PROTOCOL.md`）与原生宿主契约（`NATIVE-HOST.md`）。

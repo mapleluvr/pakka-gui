@@ -480,7 +480,7 @@ export function WorkspaceNavigation({
                 dismiss();
               }}
             >
-              管理对话与文件夹
+              管理 Session 与对话
             </a>
           ) : (
             <span>{entries.length} 个入口</span>

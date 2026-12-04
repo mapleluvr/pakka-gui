@@ -1,5 +1,22 @@
 :root {
   font-size: 16px;
+  --gui-font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+:root,
+[data-astryx-theme="neutral"] {
+  --font-family-body: var(--gui-font);
+  --font-family-heading: var(--gui-font);
+}
+body {
+  font-family: var(--gui-font);
+  line-height: 1.6;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--gui-font);
+  line-height: 1.35;
+  letter-spacing: -0.015em;
 }
 .workspace,
 .dialog-content,
@@ -78,15 +95,7 @@ button,
 /* A native control owns its ring. Astryx fields already focus their rounded
    wrapper; leave their inner input, selector trigger and icon actions to Astryx. */
 @layer native-focus {
-  :where(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    summary,
-    [role="separator"]
-  ):focus-visible {
+  :where(button, a, input, textarea, select, summary, [role="separator"]):focus-visible {
     outline: 2px solid var(--app-accent, Highlight);
     outline-offset: 2px;
   }

@@ -37,7 +37,7 @@ import {
   type PakkaExtensions,
 } from "../integrations/pakka/extensions.js";
 import { ConversationExtensions } from "../integrations/pakka/ConversationExtensions.js";
-import {FleetProvider,useFleet} from "../features/fleet/FleetContext.js";
+import { FleetProvider, useFleet } from "../features/fleet/FleetContext.js";
 import { Application } from "./Application.js";
 import "./style.css";
 
@@ -60,7 +60,11 @@ function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
             ui={props.ui}
             target={target}
             extensions={extensions}
-            preferenceKey={JSON.stringify(["pakka.plugin-menu", props.bindings.serverId, props.bindings.person.id])}
+            preferenceKey={JSON.stringify([
+              "pakka.plugin-menu",
+              props.bindings.serverId,
+              props.bindings.person.id,
+            ])}
           />
         )}
       />
@@ -71,18 +75,18 @@ function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
     runtime: "react19-astryx0.7.15",
     id: "conversations",
     version: "0.1.0",
-    title: "Conversations",
+    title: "Session 与对话",
     views: [
       {
         id: "workspace",
-        title: "Conversations",
+        title: "Session 与对话",
         placement: "page",
         navigation: true,
         render: WorkspaceView,
       },
       {
         id: "history",
-        title: "Conversation",
+        title: "对话",
         placement: "page",
         resourceTypes: [{ source: "pakka", type: "conversation" }],
         render: History,
@@ -109,16 +113,25 @@ const peopleSettings = defineUiPlugin<PakkaConnection>({
 const initialCredential = takeLoginCredential();
 function Root() {
   const fleet = useFleet();
-  const useCookie = fleet.hostKind === "browser" && !fleet.nodes.length && /^https?:$/.test(location.protocol);
+  const useCookie =
+    fleet.hostKind === "browser" &&
+    !fleet.nodes.length &&
+    /^https?:$/.test(location.protocol);
   const cookie = usePakkaConnection(useCookie);
-  const identity = useCookie ? cookie : {
-    connection:fleet.activeConnection,busy:fleet.connecting,error:fleet.connectionError,
-    login:async () => {
-      if (!fleet.activeNodeId) return false;
-      return fleet.selectNode(fleet.activeNodeId);
-    },
-    logout:async () => { if(fleet.activeNodeId) await fleet.revokeNode(fleet.activeNodeId); }
-  };
+  const identity = useCookie
+    ? cookie
+    : {
+        connection: fleet.activeConnection,
+        busy: fleet.connecting,
+        error: fleet.connectionError,
+        login: async () => {
+          if (!fleet.activeNodeId) return false;
+          return fleet.selectNode(fleet.activeNodeId);
+        },
+        logout: async () => {
+          if (fleet.activeNodeId) await fleet.revokeNode(fleet.activeNodeId);
+        },
+      };
   const current = useRef<PakkaConnection | null>(null);
   const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(
     null,
@@ -265,7 +278,12 @@ function Root() {
       registry.publish({
         plugin: extensionSettings,
         generation: connection.identity,
-        bindings: { connection, synchronize: attached.refresh, registry, extensions: attached },
+        bindings: {
+          connection,
+          synchronize: attached.refresh,
+          registry,
+          extensions: attached,
+        },
       });
     void attached.refresh().catch(() => {
       if (!connection.signal.aborted)
@@ -347,4 +365,8 @@ function Root() {
 
 const element = document.getElementById("app");
 if (!element) throw new Error("Application entry is missing");
-createRoot(element).render(<FleetProvider><Root /></FleetProvider>);
+createRoot(element).render(
+  <FleetProvider>
+    <Root />
+  </FleetProvider>,
+);

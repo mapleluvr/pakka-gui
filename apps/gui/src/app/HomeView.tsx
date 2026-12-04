@@ -134,6 +134,7 @@ function HomeConversations({
               >
                 <span className="home-conversation-icon" aria-hidden="true">
                   <svg
+                    aria-hidden="true"
                     width="22"
                     height="22"
                     viewBox="0 0 24 24"
@@ -231,6 +232,71 @@ export function HomeView({
     }
   }
 
+  function renderPrimaryAction() {
+    if (connection)
+      return (
+        <a
+          className="home-primary"
+          href={viewHref({ plugin: "conversations", view: "workspace" })}
+          onClick={linkClick}
+        >
+          管理 Session 与对话 <ArrowIcon />
+        </a>
+      );
+    if (fleet.nodes.length > 0 && activeNode)
+      return (
+        <button
+          className="home-primary"
+          type="button"
+          disabled={busy}
+          onClick={() => void fleet.selectNode(activeNode.nodeId)}
+        >
+          {busy ? "正在连接主机…" : "重新连接当前主机"} <ArrowIcon />
+        </button>
+      );
+    if (fleet.localSupported) {
+      let label = "在本机启动 Pakka";
+      if (runningLocal) label = "连接本机 Pakka";
+      if (localStarting) label = "正在启动并连接本机…";
+      return (
+        <button
+          className="home-primary"
+          type="button"
+          disabled={busy || localStarting}
+          onClick={() => void handlePrimaryLocalAction()}
+        >
+          {label} <ArrowIcon />
+        </button>
+      );
+    }
+    if (fleet.hostKind === "tauri")
+      return (
+        <button
+          className="home-primary"
+          type="button"
+          onClick={() => fleetUi.openOverlay("pair")}
+        >
+          配对第一台主机 <ArrowIcon />
+        </button>
+      );
+    return (
+      <button
+        className="home-primary"
+        type="button"
+        disabled={busy}
+        onClick={openLogin}
+      >
+        {loginLabel} <ArrowIcon />
+      </button>
+    );
+  }
+  let loginHint = "连接你的工作空间，开始一个对话。";
+  if (fleet.nodes.length === 0 && fleet.hostKind === "tauri")
+    loginHint =
+      "在运行 Pakka 的主机执行 pakka pair，将配对链接粘贴到这里即可连接。";
+  if (fleet.nodes.length === 0 && fleet.localSupported)
+    loginHint = "可在本机启动 Pakka，也可通过配对链接连接另一台主机。";
+
   return (
     <section className="home" aria-label="Pakka GUI 首页">
       <header className="home-hero">
@@ -253,9 +319,9 @@ export function HomeView({
             <span aria-hidden="true">·</span>
             <span>
               当前聚焦 {activeNode.alias || activeNode.displayName}
-              {activeNode.rttMs != null
-                ? `（${Math.max(1, Math.round(activeNode.rttMs))}ms）`
-                : ""}
+              {activeNode.rttMs == null
+                ? ""
+                : `（${Math.max(1, Math.round(activeNode.rttMs))}ms）`}
             </span>
           </div>
         )}
@@ -267,57 +333,7 @@ export function HomeView({
         )}
 
         <div className="home-cta-row">
-          {connection ? (
-            <a
-              className="home-primary"
-              href={viewHref({ plugin: "conversations", view: "workspace" })}
-              onClick={linkClick}
-            >
-              进入工作台 <ArrowIcon />
-            </a>
-          ) : fleet.nodes.length > 0 && activeNode ? (
-            <button
-              className="home-primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void fleet.selectNode(activeNode.nodeId)}
-            >
-              {busy ? "正在连接主机…" : "重新连接当前主机"}
-              <ArrowIcon />
-            </button>
-          ) : fleet.localSupported ? (
-            <button
-              className="home-primary"
-              type="button"
-              disabled={busy || localStarting}
-              onClick={() => void handlePrimaryLocalAction()}
-            >
-              {localStarting
-                ? "正在启动并连接本机…"
-                : runningLocal
-                  ? "连接本机 Pakka"
-                  : "在本机启动 Pakka"}
-              <ArrowIcon />
-            </button>
-          ) : fleet.hostKind === "tauri" ? (
-            <button
-              className="home-primary"
-              type="button"
-              onClick={() => fleetUi.openOverlay("pair")}
-            >
-              配对第一台主机 <ArrowIcon />
-            </button>
-          ) : (
-            <button
-              className="home-primary"
-              type="button"
-              disabled={busy}
-              onClick={openLogin}
-            >
-              {loginLabel}
-              <ArrowIcon />
-            </button>
-          )}
+          {renderPrimaryAction()}
 
           {fleet.localSupported && (
             <button
@@ -339,13 +355,16 @@ export function HomeView({
             onClick={() => fleetUi.openOverlay("pair")}
           >
             <PlusIcon />
-            <span>扫码配对节点</span>
+            <span>配对主机</span>
           </button>
         </div>
       </header>
 
       {fleet.nodes.length > 0 && (
-        <section className="home-fleet-section" aria-labelledby="home-fleet-title">
+        <section
+          className="home-fleet-section"
+          aria-labelledby="home-fleet-title"
+        >
           <div className="home-section-heading">
             <h2 id="home-fleet-title">已配对主机（Fleet）</h2>
             <button
@@ -367,6 +386,9 @@ export function HomeView({
                 node.modpack?.manifest.extensions.length ??
                 node.lastSummary?.extensionCount ??
                 0;
+              let latency = node.status === "tofu-mismatch" ? "已拦截" : "离线";
+              if (node.rttMs != null)
+                latency = `${Math.max(1, Math.round(node.rttMs))}ms`;
               let pillTone: "ok" | "warn" | "err" | "info" = "info";
               let pillLabel = "待连接";
               if (tone === "healthy") {
@@ -401,13 +423,7 @@ export function HomeView({
                       )}
                     </span>
                     <span className="home-node-tile-meta">
-                      {routeLabel} ·{" "}
-                      {node.rttMs != null
-                        ? `${Math.max(1, Math.round(node.rttMs))}ms`
-                        : node.status === "tofu-mismatch"
-                          ? "已拦截"
-                          : "离线"}{" "}
-                      · {modCount} mods
+                      {routeLabel} · {latency} · {modCount} mods
                     </span>
                   </span>
                   <span className="fleet-pill" data-tone={pillTone}>
@@ -427,18 +443,12 @@ export function HomeView({
           nodeLabel={
             activeNode
               ? activeNode.alias || activeNode.displayName
-              : connection.nodeName ?? null
+              : (connection.nodeName ?? null)
           }
           linkClick={linkClick}
         />
       ) : (
-        <p className="home-login-hint">
-          {fleet.localSupported && fleet.nodes.length === 0
-            ? "可直接在本机后台拉起并自动连接 Pakka，也可在远端主机执行 pakka pair 跨网段接入。"
-            : fleet.hostKind === "tauri" && fleet.nodes.length === 0
-              ? "在任意运行 Pakka Runtime 的主机执行 pakka pair，扫码或粘贴链接即可跨网段接续对话。"
-              : "连接你的工作空间，开始一个对话。"}
-        </p>
+        <p className="home-login-hint">{loginHint}</p>
       )}
 
       <nav className="home-shortcuts" aria-label="首页快捷入口">
@@ -492,13 +502,13 @@ export function HomeView({
           >
             <span>
               <strong>设备与主机配对</strong>
-              <span>扫码接入新 Runtime 并托管系统钥匙串凭据</span>
+              <span>通过配对链接连接另一台 Pakka 主机</span>
             </span>
             <ArrowIcon />
           </button>
         )}
 
-        {hasModelSettings ? (
+        {hasModelSettings && (
           <a
             href={viewHref({ plugin: "model-settings", view: "connections" })}
             onClick={linkClick}
@@ -509,7 +519,8 @@ export function HomeView({
             </span>
             <ArrowIcon />
           </a>
-        ) : hasPeopleSettings ? (
+        )}
+        {!hasModelSettings && hasPeopleSettings && (
           <a
             href={viewHref({ plugin: "people-settings", view: "people" })}
             onClick={linkClick}
@@ -520,7 +531,8 @@ export function HomeView({
             </span>
             <ArrowIcon />
           </a>
-        ) : (
+        )}
+        {!hasModelSettings && !hasPeopleSettings && (
           <button
             type="button"
             className="home-shortcut-btn"

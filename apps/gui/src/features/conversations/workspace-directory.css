@@ -25,11 +25,15 @@
 }
 .workspace-directory-heading-actions {
   justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.workspace-directory-heading {
+  flex-wrap: wrap;
 }
 .workspace-directory-heading-actions > button {
   white-space: nowrap;
 }
-.workspace-directory-icon,
+button.workspace-directory-icon,
 .workspace-directory-icon-space {
   min-width: 44px;
   width: 44px;
@@ -324,8 +328,25 @@
   font-size: 0.85rem;
 }
 .workspace-directory-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   text-align: center;
-  padding: 36px 12px;
+  padding: 56px 16px;
+}
+.workspace-directory-empty > .ui-icon {
+  width: 32px;
+  height: 32px;
+  color: var(--app-muted);
+}
+.workspace-directory-empty h2,
+.workspace-directory-empty p {
+  margin: 0;
+  max-width: 48ch;
+}
+.workspace-directory-empty .actions {
+  justify-content: center;
 }
 .workspace-directory-empty h2 {
   font-size: 1.1rem;

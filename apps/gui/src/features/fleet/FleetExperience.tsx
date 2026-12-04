@@ -69,12 +69,12 @@ function RosterModal({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalShell
-      label="Pakka 节点花名册"
-      subtitle="本机 / LAN / EasyTier P2P 自动选路与设备钥匙串隔离"
+      label="主机与连接"
+      subtitle="选择工作主机，查看连接状态或管理已批准的地址。"
       onClose={onClose}
       footer={
         <>
-          <span>共享基座：react19-astryx0.7.15 · uiApi 1–2</span>
+          <span>仅在已批准的地址之间自动切换</span>
           <div style={{ display: "flex", gap: 8 }}>
             {fleet.nodes.length > 0 && (
               <button type="button" className="fleet-btn" onClick={() => void fleet.probeAll()}>
@@ -95,7 +95,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
               className="fleet-btn fleet-btn-primary"
               onClick={() => fleetUi.openOverlay("pair")}
             >
-              + 扫码配对新节点
+              + 配对主机
             </button>
           </div>
         </>
@@ -110,7 +110,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
         <div className="fleet-node-card">
           <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
             尚未绑定远端或本机节点。在任意运行 Pakka Runtime 的主机执行{" "}
-            <code className="fleet-mono">pakka pair</code>，即可扫码或粘贴配对链接接入。
+            <code className="fleet-mono">pakka pair</code>，然后粘贴生成的配对链接。
           </p>
           <div>
             <button
@@ -304,12 +304,12 @@ function PairModal({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalShell
-      label="配对新的 Pakka Node"
-      subtitle="在目标主机运行 pakka pair，扫码或粘贴配对链接；设备令牌直接受系统钥匙串保护，不落入网页存储。"
+      label="配对主机"
+      subtitle="在目标主机运行 pakka pair，将生成的一次性配对链接粘贴到这里。"
       onClose={handleCancel}
       footer={
         <>
-          <span>Ed25519 TOFU 首次信任锁定</span>
+          <span>连接前请核对主机名称与指纹</span>
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" className="fleet-btn" onClick={handleCancel}>
               取消
@@ -320,7 +320,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
               disabled={!preview || !chosenEndpoint || busy}
               onClick={() => void handleConfirm()}
             >
-              {busy ? "正在验签绑定…" : "验签并绑定到钥匙串"}
+              {busy ? "正在连接…" : "确认并连接"}
             </button>
           </div>
         </>
@@ -330,14 +330,14 @@ function PairModal({ onClose }: { onClose: () => void }) {
         <div
           style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}
         >
-          <span>配对链接（pakka://pair?... · 封闭隔离输入，提取即擦除令牌）</span>
+          <span>配对链接</span>
           <button
             type="button"
             className="fleet-btn"
             disabled={busy}
             onClick={() => void handleReadClipboard()}
           >
-            从剪贴板安全读取
+            粘贴链接
           </button>
         </div>
         <SecretPairUriInput
@@ -351,13 +351,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
 
       {preview && (
         <div className="fleet-pair-preview">
-          <svg className="fleet-qr-mark" viewBox="0 0 21 21" aria-label="已解析配对节点标识">
-            <rect width="21" height="21" fill="#fff" />
-            <path
-              fill="#111"
-              d="M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3zM13 1h7v7h-7zM14 2v5h5V2zM15 3h3v3h-3zM1 13h7v7H1zM2 14v5h5v-5zM3 15h3v3H3zM10 2h2v2h-2zM9 5h3v2H9zM10 9h2v2h-2zM13 10h2v2h-2zM17 10h3v2h-3zM10 13h3v2h-3zM15 13h2v3h-2zM18 14h2v2h-2zM11 17h4v3h-4zM17 18h3v2h-3z"
-            />
-          </svg>
+          <UiIcon name="link" width={32} height={32} />
           <div style={{ display: "grid", gap: 5, minWidth: 0 }}>
             <strong>{preview.name || preview.nodeId}</strong>
             <span className="fleet-mono" style={{ color: "var(--app-muted)" }}>
@@ -468,6 +462,7 @@ function TofuAlertModal() {
 
 function ModpackModal({ onClose }: { onClose: () => void }) {
   const fleet = useFleet();
+  const fleetUi = useFleetUi();
   const node =
     fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? fleet.nodes[0] ?? null;
   const report = node?.modpack ?? null;
@@ -480,14 +475,14 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
   return (
     <ModalShell
       label={node ? `Modpack 模组对齐 — ${node.alias || node.displayName}` : "Modpack 模组对齐检视"}
-      subtitle="按节点扩展清单动态协商 UI API 与共享运行时，跨主机复用 SHA-256 内容寻址缓存"
+      subtitle="查看当前主机的扩展、兼容状态与需要处理的问题。"
       onClose={onClose}
       footer={
         <>
           <span>
             {report
               ? `SHA-256 缓存命中 ${report.cacheHits} 次 · 新拉取 ${report.cacheMisses} 次`
-              : "连接节点后自动读取 /pakka-webui/modpack"}
+              : "连接主机后自动检查模组兼容性"}
           </span>
           <button type="button" className="fleet-btn" onClick={onClose}>
             返回工作区
@@ -496,10 +491,12 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
       }
     >
       {!node ? (
-        <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
-          当前以同源单实例模式运行或尚未选择配对主机。配对多台 Pakka Node
-          后可在此检视各主机的扩展模组对齐详情。
-        </p>
+        <div className="flow">
+          <p className="muted">连接一台主机后，即可查看它的扩展版本与兼容状态。</p>
+          <button type="button" className="fleet-btn" onClick={() => fleetUi.openOverlay("roster")}>
+            选择或配对主机
+          </button>
+        </div>
       ) : (
         <>
           <div className="fleet-mod-summary">
@@ -756,7 +753,9 @@ function InboxAndShareModal({
       {tab === "inbox" ? (
         fleet.inboxItems.length === 0 ? (
           <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
-            所有已配对主机运行平稳，暂无待处理的跨节点通知或异常提醒。
+            {fleet.nodes.length
+              ? "暂无待处理提醒。主机的连接状态可在“主机与连接”中查看。"
+              : "尚未配对主机。连接后，这里会汇总各主机的待处理提醒。"}
           </p>
         ) : (
           fleet.inboxItems.map((item) => {
@@ -828,6 +827,18 @@ function InboxAndShareModal({
         )
       ) : (
         <div className="fleet-triage-card">
+          {!fleet.nodes.length && (
+            <div className="flow">
+              <p className="muted">先选择或配对一台主机，再选择要接收内容的对话。</p>
+              <button
+                type="button"
+                className="fleet-btn"
+                onClick={() => fleetUi.openOverlay("roster")}
+              >
+                选择或配对主机
+              </button>
+            </div>
+          )}
           <label style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
             <span>
               {activeShareId
@@ -837,7 +848,7 @@ function InboxAndShareModal({
             <textarea
               className="fleet-input"
               rows={3}
-              disabled={deliverBusy}
+              disabled={deliverBusy || !fleet.nodes.length}
               placeholder="粘贴网页链接、代码片段或巡检备注…"
               value={shareText}
               onChange={(event) => setShareText(event.target.value)}
@@ -884,6 +895,12 @@ function InboxAndShareModal({
             </label>
           )}
 
+          {fleet.nodes.length > 0 && !conversations.length && (
+            <p className="muted">
+              当前没有可选对话。请确认目标主机已连接，并在“Session 与对话”中创建或打开对话。
+            </p>
+          )}
+
           {deliverStatus && (
             <p className="fleet-pill" data-tone="warn" role="alert">
               {deliverStatus}
@@ -894,7 +911,7 @@ function InboxAndShareModal({
             <button
               type="button"
               className="fleet-btn fleet-btn-primary"
-              disabled={!shareText.trim() || deliverBusy}
+              disabled={!shareText.trim() || deliverBusy || !fleet.nodes.length}
               onClick={() => void handleDeliverToDraft()}
             >
               {deliverBusy ? "正在打开目标对话…" : "填入目标对话草稿并打开"}

@@ -249,7 +249,7 @@ export function LocalHostModal({ onClose }: { onClose: () => void }) {
   return (
     <ModalShell
       label="本机 Pakka 实例托管"
-      subtitle="后台独立驻留运行 · 原生内存零粘贴自动配对 · 多 PAKKA_HOME 隔离"
+      subtitle="连接或启动本机 Pakka，管理各个数据目录中的实例。"
       onClose={onClose}
       footer={
         <>

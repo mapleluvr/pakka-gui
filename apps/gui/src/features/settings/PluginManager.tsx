@@ -244,7 +244,13 @@ export function PluginManager({
               </button>
             );
           })}
-          {!shown.length && <p className="muted">没有匹配的插件。</p>}
+          {!shown.length && (
+            <p className="muted">
+              {ids.length
+                ? "没有匹配的插件。试试清除搜索或切换状态。"
+                : "在主机端安装并启用插件后，点击刷新状态即可查看使用入口。"}
+            </p>
+          )}
         </div>
       </section>
       <section className="plugin-detail" aria-label="插件详情">

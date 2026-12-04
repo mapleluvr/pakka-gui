@@ -110,7 +110,9 @@ fn global_entry(node: Option<&Path>) -> Option<PathBuf> {
             }
         }
     }
-    candidates.into_iter().find_map(|p| canonical_plain_file(&p))
+    candidates
+        .into_iter()
+        .find_map(|p| canonical_plain_file(&p))
 }
 pub fn resolve_entry(
     home: &Path,

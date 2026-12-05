@@ -85,6 +85,51 @@ test("thinking conflict uses effective reasoning and a non-empty map; null disab
     api.hasThinkingConflict({ reasoning: true, thinkingLevelMap: { high: "high" } }),
     false,
   );
+  // Inherited catalog thinkingLevelMap participates when local override only sets reasoning: false
+  const inherited = api.effectiveThinkingMap({
+    data: { reasoning: false },
+    readBase: { reasoning: false },
+    catalogParameters: { reasoning: false, thinkingLevelMap: { high: "high" } },
+    override: true,
+  });
+  assert.deepEqual(inherited, { high: "high" });
+  assert.equal(
+    api.hasThinkingConflict({ reasoning: false, thinkingLevelMap: inherited }),
+    true,
+  );
+  // Clearing a previously saved local override key does not echo the stale catalog entry
+  const clearedSaved = api.effectiveThinkingMap({
+    data: { reasoning: false },
+    readBase: { reasoning: false, thinkingLevelMap: { high: "xhigh" } },
+    catalogParameters: { reasoning: false, thinkingLevelMap: { high: "xhigh" } },
+    override: true,
+  });
+  assert.deepEqual(clearedSaved, {});
+  assert.equal(
+    api.hasThinkingConflict({ reasoning: false, thinkingLevelMap: clearedSaved }),
+    false,
+  );
+  // Local null disable overrides catalog mapping explicitly
+  const disabledLocal = api.effectiveThinkingMap({
+    data: { reasoning: false, thinkingLevelMap: { high: null } },
+    readBase: {},
+    catalogParameters: { thinkingLevelMap: { high: "high" } },
+    override: true,
+  });
+  assert.deepEqual(disabledLocal, { high: null });
+  assert.equal(
+    api.hasThinkingConflict({ reasoning: false, thinkingLevelMap: disabledLocal }),
+    true,
+  );
+  // Custom models never inherit catalog thinkingLevelMap
+  assert.deepEqual(
+    api.effectiveThinkingMap({
+      data: { reasoning: false },
+      catalogParameters: { thinkingLevelMap: { high: "high" } },
+      override: false,
+    }),
+    {},
+  );
 });
 test("field index spans eight model categories, seven Thinking levels, and dynamic compatibility paths", () => {
   const fields = api.modelFieldIndex("openai-completions", true);
@@ -163,6 +208,54 @@ test(
         /自定义 1 · 内置 0/,
       );
       assert.equal(await evaluate('!!document.querySelector(".mc-save-dock")'), false);
+      // Desktop sidebar collapse must shrink the workspace grid track to 48px even with .divider-sidebar mounted
+      await click("收起侧栏");
+      await wait('document.querySelector(".workspace").dataset.sidebarCollapsed === "true"');
+      const collapsedMetrics = await evaluate(
+        `({ cols: getComputedStyle(document.querySelector('.workspace')).gridTemplateColumns, sidebar: Math.round(document.querySelector('.sidebar').getBoundingClientRect().width) })`,
+      );
+      assert.ok(collapsedMetrics.cols.startsWith("48px "), JSON.stringify(collapsedMetrics));
+      assert.equal(collapsedMetrics.sidebar, 48, JSON.stringify(collapsedMetrics));
+      await click("展开侧栏");
+      await wait('document.querySelector(".workspace").dataset.sidebarCollapsed === "false"');
+      // Provider configuration mode must not overflow horizontally at medium widths with 300px sidebar
+      await click("提供商配置");
+      await wait('!!document.querySelector(".mc-inspector")');
+      for (const width of [1280, 1120, 1060, 1040, 960, 900, 861, 820, 760, 420, 375, 320]) {
+        await cdp("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 900,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        await evaluate(`window.shellProbe.setMobile(${width <= 760})`);
+        await evaluate(
+          "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
+        );
+        const layout = await evaluate(
+          `({ viewport: innerWidth, scroll: document.documentElement.scrollWidth, body: Math.round(document.querySelector('.mc-category-body').getBoundingClientRect().width) })`,
+        );
+        assert.ok(layout.scroll <= width, `provider config overflow: ${JSON.stringify(layout)}`);
+        assert.ok(layout.body >= 260, `provider config body too narrow: ${JSON.stringify(layout)}`);
+      }
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate("window.shellProbe.setMobile(false)");
+      await click("模型目录");
+      await wait('!!document.querySelector(".provider-overview")');
+      // Inherited catalog thinkingLevelMap with local reasoning: false must show inspector conflict banner
+      await click("catalog-think");
+      await wait('document.querySelector(".mc-shell").dataset.inspectingModel === "true"');
+      await click("Thinking");
+      await wait(
+        'document.querySelector(\'[aria-label="Thinking"] .mc-warning[role="alert"]\')?.textContent.includes("Thinking 映射当前不生效")',
+      );
+      await click("返回 custom");
+      await wait('!!document.querySelector(".provider-overview")');
       await click("model-one");
       await wait('document.querySelector(".mc-shell").dataset.inspectingModel === "true"');
       assert.equal(
@@ -223,10 +316,19 @@ test(
         ),
         "0",
       );
+      // IME composition must NOT trigger '/' shortcut or Enter jump
+      await evaluate(
+        `document.body.focus();window.dispatchEvent(new KeyboardEvent('keydown',{key:'/',isComposing:true,bubbles:true}));`,
+      );
+      assert.equal(await evaluate('!!document.querySelector("dialog[open]")'), false);
       await evaluate(
         `document.body.focus();window.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true}));`,
       );
       await wait('!!document.querySelector("dialog[open]")');
+      await evaluate(
+        `document.querySelector('dialog input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));`,
+      );
+      assert.equal(await evaluate('!!document.querySelector("dialog[open]")'), true);
       await cdp("Input.dispatchKeyEvent", {
         type: "keyDown",
         key: "Escape",

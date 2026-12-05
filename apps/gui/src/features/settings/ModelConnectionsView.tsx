@@ -9,6 +9,7 @@ import { FieldInspector, literal, type Inheritance } from "./FieldInspector.js";
 import { ModelFieldJumpModal } from "./ModelFieldJumpModal.js";
 import {
   buildBatchDiscoveryEdits,
+  effectiveThinkingMap,
   fieldId,
   modelFieldIndex,
   hasThinkingConflict,
@@ -74,6 +75,8 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        e.isComposing ||
+        e.key === "Process" ||
         e.key !== "/" ||
         e.ctrlKey ||
         e.metaKey ||
@@ -144,7 +147,7 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
           <p>
             {state.pending === "unreadable"
               ? "原请求记录不可读，请保留本地记录。"
-              : "原保存 " + state.pending.requestId + " 结果尚未确认。"}
+              : `原保存 ${state.pending.requestId} 结果尚未确认。`}
             写入已锁定，防止重复提交。
           </p>
           <Button
@@ -316,10 +319,11 @@ function ConnectionEditor({
     value: (p) => valueAt(data, p),
     change: (p) => controls.find((c) => JSON.stringify(c.path) === JSON.stringify(p)),
     protected: (p) => managed(base, [...ctx.path, ...p]),
-    set: (p, v, text, problem) => {
+    set: (p, v, text, initialProblem) => {
       if (locked || stale || missing || next) return;
       state.clearFeedback();
       try {
+        let problem = initialProblem;
         const full = [...ctx.path, ...p];
         if (text !== undefined)
           checkNativeText(full, v && typeof v === "object" ? "json" : "text", text);
@@ -437,7 +441,13 @@ function ConnectionEditor({
   }
   const effective = {
     ...data,
-    reasoning: data.reasoning ?? inherit(["reasoning"]).value ?? item?.parameters.reasoning ?? null,
+    reasoning: data.reasoning ?? inherit(["reasoning"]).value ?? null,
+    thinkingLevelMap: effectiveThinkingMap({
+      data,
+      readBase,
+      catalogParameters: item?.parameters as Record<string, Json> | undefined,
+      override: isOverride,
+    }),
   };
   const conflict = hasThinkingConflict(effective);
   const fields = modelFieldIndex(compatApi, isModel, { override: isOverride, nonChat, data });
@@ -447,7 +457,7 @@ function ConnectionEditor({
     setJumpOpen(false);
     requestAnimationFrame(() => {
       const row = editorRoot.current?.querySelector<HTMLElement>(
-        '[data-field-id="' + CSS.escape(field.id) + '"]',
+        `[data-field-id="${CSS.escape(field.id)}"]`,
       );
       if (!row) return;
       for (let ancestor = row.parentElement; ancestor; ancestor = ancestor.parentElement)
@@ -469,7 +479,7 @@ function ConnectionEditor({
       retain(result.draft);
       setReferenceUndo(null);
       setReferenceMessage(
-        result.kept ? "已撤销应用，保留 " + result.kept + " 项后续手改。" : "已撤销这次应用。",
+        result.kept ? `已撤销应用，保留 ${result.kept} 项后续手改。` : "已撤销这次应用。",
       );
       setReset((n) => n + 1);
     } catch (e) {
@@ -545,7 +555,7 @@ function ConnectionEditor({
           options={[
             { value: "", label: "选择 chat 模型" },
             ...(catalog?.ready
-              ? overrideChoices.map((m) => ({ value: m.id, label: m.id + " (" + m.api + ")" }))
+              ? overrideChoices.map((m) => ({ value: m.id, label: `${m.id} (${m.api})` }))
               : []),
           ]}
         />
@@ -558,7 +568,7 @@ function ConnectionEditor({
       )}
       {collision && (
         <Button
-          label={"打开已配置提供商 " + provider.trim()}
+          label={`打开已配置提供商 ${provider.trim()}`}
           onClick={() => navigate({ provider: provider.trim(), model: "", layer: "provider" })}
         />
       )}
@@ -588,7 +598,7 @@ function ConnectionEditor({
         </div>
         {mobileList && draft && (
           <Button
-            label={"继续编辑草稿 · " + (provider || "新提供商")}
+            label={`继续编辑草稿 · ${provider || "新提供商"}`}
             onClick={() => setMobileList(false)}
           />
         )}
@@ -663,7 +673,7 @@ function ConnectionEditor({
           <header className="mc-model-breadcrumb">
             <Button
               className="mc-back-btn"
-              label={"返回 " + provider}
+              label={`返回 ${provider}`}
               icon={<ModelIcon name="back" />}
               variant="ghost"
               isDisabled={locked}
@@ -675,7 +685,8 @@ function ConnectionEditor({
               </code>
             </h2>
             <span className="mc-badge">
-              {layer.startsWith("new-") ? "新增模型" : isOverride ? "目录覆盖" : "本地定义"}
+              {({ override: "目录覆盖", definition: "本地定义" } as Record<string, string>)[layer] ??
+                "新增模型"}
             </span>
             <div className="mc-inheritance">
               <span>Pi 默认</span>
@@ -807,7 +818,7 @@ function ConnectionEditor({
             <fieldset
               className="editor-fields"
               disabled={locked || !!next || stale || missing}
-              key={layer + ":" + reset}
+              key={`${layer}:${reset}`}
             >
               <FieldInspector
                 form={form}
@@ -850,7 +861,9 @@ function ConnectionEditor({
                   )
                 }
                 native={
-                  !missing ? (
+                  missing ? (
+                    <p>对象身份不可用。</p>
+                  ) : (
                     <AdvancedModelFields
                       draft={currentDraft}
                       api={compatApi}
@@ -861,8 +874,6 @@ function ConnectionEditor({
                       update={retain}
                       onChange={state.clearFeedback}
                     />
-                  ) : (
-                    <p>对象身份不可用。</p>
                   )
                 }
                 reference={reference}
@@ -871,9 +882,9 @@ function ConnectionEditor({
           </>
         )}
         {showDock && (
-          <footer className="mc-save-dock" aria-label="配置保存">
+          <section className="mc-save-dock" aria-label="配置保存">
             <div className="mc-save-status">
-              <strong>{creating ? "创建中" : controls.length + " 项待保存"}</strong>
+              <strong>{creating ? "创建中" : `${controls.length} 项待保存`}</strong>
               {error && (
                 <p role="alert" className="error-text">
                   {error}
@@ -911,7 +922,7 @@ function ConnectionEditor({
                         <code>{c.error ? c.text : literal(valueAt(data, c.path))}</code>
                       </span>
                       <Button
-                        label={"撤销 " + c.path.join(".")}
+                        label={`撤销 ${c.path.join(".")}`}
                         variant="ghost"
                         isDisabled={locked || !!next}
                         onClick={() => discard(c.path)}
@@ -940,7 +951,7 @@ function ConnectionEditor({
                 onClick={() => save(false)}
               />
             </div>
-          </footer>
+          </section>
         )}
       </section>
       {jumpOpen && (

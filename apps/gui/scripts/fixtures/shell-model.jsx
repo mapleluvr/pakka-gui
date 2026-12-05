@@ -36,6 +36,9 @@ const documentValue = {
           samplingParams: { seed: -3, custom_flag: false },
         },
       ],
+      modelOverrides: {
+        "catalog-think": { reasoning: false },
+      },
     },
   },
 };
@@ -67,7 +70,29 @@ const connection = {
             },
           };
         case "model-catalog.read":
-          return { page: { status: "ready", revision: "catalog1", models: [], nextOffset: null } };
+          return {
+            page: {
+              status: "ready",
+              revision: "catalog1",
+              models: [
+                {
+                  id: "catalog-think",
+                  name: "Catalog Think",
+                  provider: "custom",
+                  type: "chat",
+                  api: "openai-completions",
+                  input: ["text"],
+                  parameters: {
+                    reasoning: false,
+                    contextWindow: 128000,
+                    maxTokens: 16384,
+                    thinkingLevelMap: { high: "high" },
+                  },
+                },
+              ],
+              nextOffset: null,
+            },
+          };
         case "provider-models.list":
           return { ids: ["model-one", "discovered-a", "discovered-a", "discovered-b"] };
         case "model-connections.validate":
@@ -159,6 +184,7 @@ function Fixture() {
     <Theme theme={neutralTheme} mode={themeMode}>
       <FleetUiProvider>
         <div className="workspace" data-sidebar-collapsed={collapsed}>
+          <div className="desk-divider divider-sidebar" />
         <WorkspaceNavigation
           state={state}
           registry={registry}

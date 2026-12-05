@@ -34,6 +34,7 @@ export function ModelFieldJumpModal({
       <div
         className="mc-field-jump"
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.key === "Process") return;
           if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
             setIndex(

@@ -324,7 +324,7 @@ export function ProviderOverview({
           const reasoning = r.values.reasoning ?? r.item?.parameters.reasoning;
           const image = Array.isArray(r.values.input)
             ? r.values.input.includes("image")
-            : r.item?.input.includes("image");
+            : r.item?.input?.includes("image");
           return (
             <Button
               key={`${r.layer}:${r.id}:${i}`}

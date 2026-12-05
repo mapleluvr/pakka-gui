@@ -196,7 +196,8 @@
   box-shadow: 0 8px 28px color-mix(in srgb, var(--app-text) 10%, transparent);
 }
 @media (min-width: 761px) {
-  .workspace[data-sidebar-collapsed="true"] {
+  .workspace[data-sidebar-collapsed="true"],
+  .workspace[data-sidebar-collapsed="true"]:has(.divider-sidebar) {
     grid-template-columns: 48px minmax(0, 1fr);
   }
   .workspace[data-sidebar-collapsed="true"] .rail-content,

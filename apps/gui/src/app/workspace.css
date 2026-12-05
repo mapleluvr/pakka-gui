@@ -2,7 +2,7 @@
   display: none;
 }
 @media (min-width: 761px) and (pointer: fine) {
-  .workspace:has(.divider-sidebar) {
+  .workspace:not([data-sidebar-collapsed="true"]):has(.divider-sidebar) {
     grid-template-columns: var(--desk-sidebar, 300px) minmax(0, 1fr);
   }
   .desk-divider {

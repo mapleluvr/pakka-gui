@@ -120,6 +120,30 @@ export function searchModelFields(fields: FieldIndexEntry[], query: string) {
     ),
   );
 }
+export function effectiveThinkingMap(options: {
+  data: Record<string, Json>;
+  readBase?: Json;
+  catalogParameters?: Record<string, Json>;
+  override: boolean;
+}): Record<string, Json> {
+  const local = record(options.data.thinkingLevelMap);
+  const saved = record(record(options.readBase).thinkingLevelMap);
+  const catalog = options.override ? record(options.catalogParameters?.thinkingLevelMap) : {};
+  const merged: Record<string, Json> = {};
+  for (const key of new Set([...Object.keys(catalog), ...Object.keys(local)])) {
+    if (Object.hasOwn(local, key) && local[key] !== undefined) {
+      merged[key] = local[key];
+    } else if (
+      options.override &&
+      !Object.hasOwn(saved, key) &&
+      Object.hasOwn(catalog, key) &&
+      catalog[key] !== undefined
+    ) {
+      merged[key] = catalog[key];
+    }
+  }
+  return merged;
+}
 export function hasThinkingConflict(effective: Record<string, Json>) {
   return (
     effective.reasoning === false && Object.keys(record(effective.thinkingLevelMap)).length > 0

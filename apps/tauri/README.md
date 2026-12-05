@@ -30,9 +30,9 @@ const { kind, host } = createAutoGuiHost();
 
 配对时确认的候选 origin 保存在 pin 的 `approvedEndpoints`。持有有效会话时，宿主只会将绑定切换至该集合内验签成功的同一节点。普通探针的观察记录独立保留。手工添加 origin 调用 `approveEndpoint(nodeId, endpoint)`，原生宿主显示操作系统确认框，再核验该节点身份。
 
-原生壳默认使用内存会话仓，退出后需重新配对。核心的 `EncryptedFileVault::new(path, key)` 支持有外部密钥提供者的宿主。它使用 XChaCha20-Poly1305、随机 nonce、独立文件锁和同目录原子替换。调用方负责从受保护的密钥来源提供 32 字节密钥。
+Windows 原生壳使用当前 Windows 用户的 DPAPI（Data Protection API）加密保存登录授权，重开后核验节点身份、已批准端点和到期时间，再复用原授权。其他平台的原生壳仍使用内存会话仓，退出后需重新配对。核心的 `EncryptedFileVault::new(path, key)` 另支持有外部密钥提供者的宿主，使用 XChaCha20-Poly1305、随机 nonce、独立文件锁和同目录原子替换；调用方负责提供受保护的 32 字节密钥。
 
-HTTP 局域网模式假设链路受信，适用于有加密保护的 P2P 隧道。签名覆盖协议定义的 ping 字段，Bearer 请求及响应的传输保密性依赖 TLS 或隧道。原生 relay 禁止重定向和自动重试。JSON 上限 8 MiB，资产上限 32 MiB，ping 上限 16 KiB。连接超时 5 秒，普通请求总超时和 SSE 读取空闲超时均为 30 秒。
+HTTP 局域网模式假设链路受信，适用于有加密保护的 P2P 隧道。签名覆盖协议定义的 ping 字段，Bearer 请求及响应的传输保密性依赖 TLS 或隧道。原生 relay 禁止重定向和自动重试。JSON 上限 8 MiB，资产 relay 上限 64 MiB，ping 上限 16 KiB。连接超时 5 秒，普通请求总超时和 SSE 读取空闲超时均为 30 秒。
 
 ## 桌面本机实例
 
@@ -42,7 +42,7 @@ HTTP 局域网模式假设链路受信，适用于有加密保护的 P2P 隧道�
 
 启动先查本机私密控制通道与已签名 ping，已运行则接管。未运行时检查默认与配置指向的全部 dataDir，维护门禁、恢复 hold 与未确认的 opening 状态都会阻断启动。固定发行版优先校验 `active-release.json` 的入口 SHA-256，失败不回退到全局 CLI。首次初始化要求已存在的工作目录，并通过进程 cwd 传递；实际参数只有 `--no-open`。Windows 使用独立进程组与隐藏窗口，Unix 使用新 Session；输出追加到 `logs/gui-host.log`，关闭 GUI 不结束后台实例。
 
-私密控制请求固定使用 `X-Pakka-Pair-Control`，只连接 `127.0.0.1`，禁用代理与重定向。控制文件拒绝 symlink/reparse 路径、超限文件及非当前用户私有权限（Windows 检查 owner 与 DACL，Unix 检查 uid/mode/link count）。配对 URI 与控制密钥在 Rust 内处理，`Sessions::exchange` 验签后将 Bearer 放入内存 Vault；前端只收到档案和 Fleet 身份。
+私密控制请求固定使用 `X-Pakka-Pair-Control`，只连接 `127.0.0.1`，禁用代理与重定向。控制文件拒绝 symlink/reparse 路径、超限文件及非当前用户私有权限（Windows 检查 owner 与 DACL，Unix 检查 uid/mode/link count）。配对 URI 与控制密钥在 Rust 内处理，`Sessions::exchange` 验签后将 Bearer 放入宿主凭据仓（Windows 使用 DPAPI 持久化，其他平台使用内存仓）；前端只收到档案和 Fleet 身份。
 
 旧版控制服务的 `local-status` 可能返回 403 或 404，此时通过 launcher 端口的签名 ping 接管并标记无法优雅停机。`local-stop` 的 403/404 返回 `LOCAL_STOP_UNSUPPORTED`，不会终止进程。启动等待最多 25 秒，停机等待最多 15 秒；超时返回 `TRANSPORT_OUTCOME_UNKNOWN`，需重新探测原实例。每个档案串行处理启动和停机，进程等待期间不持有全局 Sessions 锁。
 

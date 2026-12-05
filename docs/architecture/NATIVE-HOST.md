@@ -16,7 +16,7 @@
 1. `pairing`：严格解析与校验 `pakka://pair?v=1&...` URI（校验 `nodeId` 格式、`ed25519-sha256` 指纹格式、候选 `http/https` URL 规范性、一次性 `token` 长度边界）。
 2. `tofu`：管理 `nodeId -> PinnedNode { nodeId, fingerprint, publicKeySpkiBase64, pinnedAt, alias, endpoints }`，并实现 `verify_ping_signature(ping_payload, expected_fingerprint)`（使用 `ed25519-dalek` + `sha2` + `base64` 完整校验 SPKI 公钥哈希与 `pakka-ping-v1\n...` 签名！）。
 3. `vault`：定义 `CredentialVault` trait（提供 `MemoryVault` 与基于文件锁/系统凭据的受保护实现），支持 `store_token(node_id, token, expires_at)`、`get_valid_token(node_id, now_ms)`、`revoke_token(node_id)`；令牌绝不序列化进普通日志或 Debug 输出（实现自定义 `Debug` 脱敏）。
-4. `transport`：基于 `reqwest`（`rustls-tls`）实现有界 HTTP JSON/Binary 请求与分块 SSE 转发，自动从 `vault` 注入 `Authorization: Bearer <token>`，限制最大响应体积（默认 JSON 8 MiB、插件资产 32 MiB）与连接超时。
+4. `transport`：基于 `reqwest`（`rustls-tls`）实现有界 HTTP JSON/Binary 请求与分块 SSE 转发，自动从 `vault` 注入 `Authorization: Bearer <token>`，限制最大响应体积（默认 JSON 8 MiB、插件资产 relay 64 MiB）与连接超时。
 5. `share_inbox`：有界 FIFO 队列（上限 32 条），暂存来自系统 Share Sheet 或 Deep Link 的待投递项 `SharedCaptureItem { id, receivedAt, title, text, url, targetHint }`，支持幂等消费确认 `ack_share_item(id)`。
 
 ## 3. TypeScript 桥接包（`apps/tauri/bridge` — `@pakka/gui-tauri-bridge`）
@@ -26,7 +26,7 @@
 - `createTauriNativeHost(ipc)`：对接 Tauri v2 IPC。
 - `createBrowserFallbackHost(options)`：在纯浏览器 / PWA 开发预览下仅使用内存 `Map` 保管当次会话令牌（不写 `localStorage`），通过标准 `fetch` 工作，使 `apps/gui` 在浏览器与原生 App 中共享完全一致的调用代码。
 
-原生客户端在用户退出登录时，以当前节点绑定调用 `session.logout`。节点确认后释放该节点的本机凭据。正常关闭和重开客户端时沿用持久化授权。服务端的其他有效授权各自保有独立 ID 和到期时间。
+原生客户端在用户退出登录时，以当前节点绑定调用 `session.logout`。节点确认后释放该节点的本机凭据。Windows 原生壳以当前用户的 DPAPI 加密持久化授权，正常关闭和重开后核验节点身份、已批准端点与到期时间，再复用授权；其他平台原生壳和浏览器回退使用内存凭据。服务端的其他有效授权各自保有独立 ID 和到期时间。
 
 ## 4. 桌面端本机实例托管器（Local Node Supervisor）
 

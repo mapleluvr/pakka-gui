@@ -98,6 +98,7 @@ export class FleetStore {
   private selectionVersion = 0;
   private drainVersion = 0;
   private pairing = false;
+  private loggingOut: string | null = null;
   private current: ReturnType<FleetStore["state"]>;
   constructor(
     runtime: Runtime,
@@ -121,7 +122,7 @@ export class FleetStore {
       nodes,
       activeNodeId: this.active,
       activeConnection: (this.active && this.connections.get(this.active)) || null,
-      connecting: node?.status === "connecting" || node?.status === "reconnecting",
+      connecting: (this.active !== null && this.active === this.loggingOut) || node?.status === "connecting" || node?.status === "reconnecting",
       connectionError: node?.lastError ?? null,
       tofuAlert: this.alert,
       pendingPair: this.pair,
@@ -172,6 +173,7 @@ export class FleetStore {
   probeNode = async (id: string) => {
     const row = this.rows.get(id);
     if (!row) throw Error("节点未登记。");
+    if (this.loggingOut === id) return false;
     this.stop(id);
     const life = new AbortController();
     this.lives.set(id, life);
@@ -288,7 +290,7 @@ export class FleetStore {
   confirmPair = async (id: string, endpoint: string) => {
     const preview = this.pair,
       ep = endpointOrigin(endpoint);
-    if (this.pairing || !preview || preview.id !== id || !preview.endpoints.includes(ep))
+    if (this.loggingOut || this.pairing || !preview || preview.id !== id || !preview.endpoints.includes(ep))
       throw Error("配对预览已失效。");
     const selection = this.selectionVersion,
       capture = this.captureVersion;
@@ -328,6 +330,24 @@ export class FleetStore {
     row.endpoints = [...new Set([...row.endpoints, ep])];
     this.save();
     this.emit();
+  };
+  logoutNode = async (id: string) => {
+    const connection = this.connections.get(id);
+    const row = this.rows.get(id);
+    if (!connection || !row || this.loggingOut || this.localBusyProfileId || this.pairing) return;
+    this.loggingOut = id;
+    row.lastError = null;
+    this.emit();
+    try {
+      const response = await connection.workbench.request({ op: "session.logout" });
+      if (response.kind !== "updated") throw Error("退出未确认");
+      await this.revokeNode(id);
+    } catch {
+      row.lastError = "退出尚未确认，请检查连接并核对当前登录授权。";
+    } finally {
+      this.loggingOut = null;
+      this.emit();
+    }
   };
   revokeNode = async (id: string) => {
     this.stop(id);
@@ -472,6 +492,7 @@ export class FleetStore {
     const local = this.host.local;
     if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
     if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
+    if (this.loggingOut) throw Error("正在退出登录，请稍后再进入工作台。");
     const selection = this.selectionVersion;
     const known = this.localProfiles.find((p) => p.id === id) ?? null;
     this.localBusyProfileId = id;

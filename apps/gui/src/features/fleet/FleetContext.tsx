@@ -60,7 +60,7 @@ export function useFleet() {
     probeNode,
     probeAll,
     addManualEndpoint,
-    revokeNode,
+    logoutNode,
     removeNode,
     approveTofuRotation,
     dismissTofuAlert,
@@ -80,6 +80,7 @@ export function useFleet() {
   } = store;
   return {
     ...state,
+    logoutNode,
     getSnapshot,
     selectionEpoch,
     selectNode,
@@ -88,7 +89,6 @@ export function useFleet() {
     probeNode,
     probeAll,
     addManualEndpoint,
-    revokeNode,
     removeNode,
     approveTofuRotation,
     dismissTofuAlert,

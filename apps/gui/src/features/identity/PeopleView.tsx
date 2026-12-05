@@ -230,7 +230,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
           <section className="flow" aria-label="我的登录授权">
             <h2>我的登录授权</h2>
             <p className="muted">
-              这里列出仍然有效的登录。同一台电脑上的桌面应用、浏览器或重新配对的客户端可以各有一条。
+              退出只撤销当前授权。首次启动生成的 Owner 登录链接和其他客户端也可能各有一条有效授权。
             </p>
             <ul className="resource-list">
               {[...settings.devices]
@@ -244,7 +244,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
                     <div>
                       <h3>
                         {device.current
-                          ? "当前登录"
+                          ? `当前登录 · ${device.id.slice(0, 8)}`
                           : `登录 ${device.id.slice(0, 8)}`}
                       </h3>
                       <p className="muted">

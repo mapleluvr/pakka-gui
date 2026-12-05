@@ -1,0 +1,291 @@
+.workspace-stage {
+  min-width: 0;
+  --workspace-header-height: 56px;
+}
+.shell-top-bar {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 56px;
+  padding: 6px 12px;
+  min-width: 0;
+  background: var(--app-surface);
+  border-bottom: 1px solid var(--app-line);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.shell-top-bar[data-reading="true"] {
+  background: var(--app-background);
+  border-bottom: 0;
+}
+.shell-top-bar > button {
+  flex: 0 0 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.shell-top-title,
+.shell-breadcrumb {
+  flex: 1;
+  min-width: 0;
+}
+.shell-top-title h1 {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-top-title .conversation-state {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  padding: 0;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-breadcrumb,
+.shell-host-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shell-breadcrumb {
+  overflow: hidden;
+}
+.shell-breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shell-breadcrumb > span {
+  color: var(--app-muted);
+  white-space: nowrap;
+}
+.shell-breadcrumb svg,
+.shell-breadcrumb img {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.shell-host-controls {
+  flex-shrink: 0;
+}
+.shell-host-pill {
+  border: 1px solid var(--app-line);
+  border-radius: 999px;
+  max-width: 248px;
+  min-height: 36px;
+  height: 36px;
+  padding-inline: 12px;
+}
+.shell-host-pill-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.shell-host-pill .fleet-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--app-muted);
+}
+.shell-host-pill .fleet-dot[data-tone="connected"] {
+  background: var(--color-text-success, #24603c);
+}
+.shell-host-pill .fleet-dot[data-tone="degraded"],
+.shell-host-pill .fleet-dot[data-tone="reconnecting"] {
+  background: var(--color-text-warning, #9a6700);
+}
+.shell-host-pill .fleet-dot[data-tone="offline"],
+.shell-host-pill .fleet-dot[data-tone="error"],
+.shell-host-pill .fleet-dot[data-tone="attention"] {
+  background: var(--color-text-error, #b3261e);
+}
+.shell-host-name {
+  max-width: 132px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shell-host-short {
+  display: none;
+}
+.shell-host-latency {
+  color: var(--app-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.shell-return,
+.shell-mods {
+  min-height: 36px;
+  height: 36px;
+}
+.shell-mods {
+  position: relative;
+  font-size: 0.75rem;
+}
+.shell-warning-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 4px;
+  background: var(--color-text-warning);
+  border-radius: 50%;
+}
+.shell-top-actions {
+  min-width: 0;
+}
+.shell-top-bar .conversation-top-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.shell-top-bar .reader-action,
+.shell-top-bar .input-summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  color: var(--app-text);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.shell-top-bar .reader-action:hover {
+  background: var(--color-background-muted);
+}
+.shell-top-bar .reader-action:disabled {
+  opacity: 0.55;
+}
+.shell-top-bar svg,
+.shell-top-bar .conversation-top-actions .reading-icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.shell-top-bar .conversation-top-actions .input-summary > span {
+  display: none;
+}
+.shell-top-bar .conversation-top-actions > button[aria-label="刷新对话记录"],
+.shell-top-bar .usage-desktop-entry {
+  display: inline-flex;
+}
+.shell-top-bar .usage-mobile-entry {
+  display: none;
+}
+.workspace-stage .conversation-view {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+}
+.shell-top-bar .reference-content {
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--app-text) 10%, transparent);
+}
+@media (min-width: 761px) {
+  .workspace[data-sidebar-collapsed="true"],
+  .workspace[data-sidebar-collapsed="true"]:has(.divider-sidebar) {
+    grid-template-columns: 48px minmax(0, 1fr);
+  }
+  .workspace[data-sidebar-collapsed="true"] .rail-content,
+  .workspace[data-sidebar-collapsed="true"] .divider-sidebar {
+    display: none;
+  }
+  .workspace[data-sidebar-collapsed="true"] .rail-shell {
+    grid-template-columns: 48px;
+  }
+}
+@media (max-width: 1039px) {
+  .workspace-stage[data-reading="true"] {
+    --workspace-header-height: 104px;
+  }
+  .shell-top-bar[data-reading="true"] {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-rows: 44px 44px;
+    height: 104px;
+    gap: 4px;
+    padding: 4px 8px 8px;
+  }
+  .shell-top-bar[data-reading="true"] .shell-top-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .shell-top-bar[data-reading="true"] .shell-host-controls {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .shell-top-bar .conversation-top-actions {
+    justify-content: flex-end;
+  }
+  .shell-host-name,
+  .shell-host-latency {
+    display: none;
+  }
+  .shell-host-short {
+    display: inline;
+  }
+}
+@media (max-width: 760px) {
+  .shell-top-bar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .shell-top-title h1 {
+    font-size: 0.9375rem;
+  }
+  .shell-breadcrumb > span,
+  .shell-breadcrumb > svg {
+    display: none;
+  }
+  .shell-return {
+    font-size: 0.75rem;
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 6px;
+  }
+  .shell-host-pill {
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 10px;
+  }
+  .shell-mods {
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 420px) {
+  .shell-top-bar .conversation-top-actions {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-behavior: smooth;
+  }
+  .shell-top-bar .conversation-top-actions > * {
+    flex-shrink: 0;
+  }
+  .shell-top-bar .conversation-reference[open] .reference-content {
+    position: fixed;
+    top: 104px;
+    right: 8px;
+    max-height: calc(100dvh - 120px);
+    overflow-y: auto;
+  }
+  .shell-breadcrumb {
+    font-size: 0.75rem;
+  }
+}

@@ -129,7 +129,7 @@ function Root() {
           return fleet.selectNode(fleet.activeNodeId);
         },
         logout: async () => {
-          if (fleet.activeNodeId) await fleet.revokeNode(fleet.activeNodeId);
+          if (fleet.activeNodeId) await fleet.logoutNode(fleet.activeNodeId);
         },
       };
   const current = useRef<PakkaConnection | null>(null);

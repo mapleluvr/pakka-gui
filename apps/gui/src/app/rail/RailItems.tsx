@@ -5,13 +5,10 @@ import { HOME_HREF } from "../../host/links.js";
 import { BrandMark } from "../../ui/BrandMark.js";
 import { UiIcon } from "../../sdk/icons.js";
 import { useFleet } from "../../features/fleet/FleetContext.js";
-import {
-  nodeHealthTone,
-  shortNodeBadge,
-  useFleetUi,
-} from "../../features/fleet/FleetUiContext.js";
+import { useFleetUi } from "../../features/fleet/FleetUiContext.js";
 export function RailTrack({
   zones,
+  openedCount,
   zone,
   setChoice,
   person,
@@ -20,6 +17,7 @@ export function RailTrack({
   dismiss,
 }: {
   zones: readonly Zone[];
+  openedCount: number;
   zone: Zone;
   setChoice(z: Zone): void;
   person?: string;
@@ -29,10 +27,6 @@ export function RailTrack({
 }) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
-  const activeNode =
-    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
-    fleet.nodes[0] ??
-    null;
   return (
     <nav className="rail-track" aria-label="导航分区">
       <a
@@ -44,37 +38,6 @@ export function RailTrack({
       >
         <BrandMark />
       </a>
-      <button
-        type="button"
-        className="rail-node-trigger"
-        aria-label={
-          activeNode
-            ? `切换 Pakka 主机（当前 ${activeNode.alias || activeNode.displayName}）`
-            : "配对或切换 Pakka 主机"
-        }
-        title={
-          activeNode
-            ? `${activeNode.alias || activeNode.displayName} · 点击切换主机`
-            : "配对新的 Pakka 主机"
-        }
-        onClick={() => {
-          dismiss?.();
-          fleetUi.openOverlay(activeNode ? "roster" : "pair");
-        }}
-      >
-        <span>
-          {activeNode
-            ? shortNodeBadge(activeNode.alias || activeNode.displayName)
-            : "+"}
-        </span>
-        {activeNode && (
-          <i
-            className="fleet-dot"
-            data-tone={nodeHealthTone(activeNode)}
-            aria-hidden="true"
-          />
-        )}
-      </button>
       <span className="rail-divider" aria-hidden="true" />
       {zones.map((z) => (
         <button
@@ -86,6 +49,7 @@ export function RailTrack({
           onClick={() => setChoice(z)}
         >
           <Glyph name={z} />
+          {z === "opened" && openedCount > 0 && <b className="rail-count">{openedCount}</b>}
         </button>
       ))}
       <button
@@ -103,10 +67,9 @@ export function RailTrack({
         }}
       >
         <UiIcon name="thought" />
-        {fleet.totalUnread > 0 && (
-          <b className="rail-unread-badge">{fleet.totalUnread}</b>
-        )}
+        {fleet.totalUnread > 0 && <b className="rail-unread-badge">{fleet.totalUnread}</b>}
       </button>
+      <span className="rail-divider" aria-hidden="true" />
       <button
         type="button"
         className="rail-account"
@@ -124,6 +87,7 @@ export function RailRow({
   e,
   current,
   hint,
+  badge,
   action,
   visit,
   hold,
@@ -131,24 +95,41 @@ export function RailRow({
   e: Entry;
   current: boolean;
   hint?: string;
+  badge?: string;
   action?: { title: string; label: string; run(): void };
   visit(entry: Entry, event: MouseEvent<HTMLAnchorElement>): void;
   hold: boolean;
 }) {
   return (
     <div key={e.key} className="rail-row" data-current={current || undefined}>
-      {e.run ? <button type="button" className="rail-entry-action" onClick={() => void e.run?.()} title={[e.title, hint].filter(Boolean).join(" · ")}><Glyph name={e.icon}/><span>{e.title}{hint && <small>{hint}</small>}</span></button> : <a
-        href={e.address}
-        onClick={(event) => visit(e, event)}
-        aria-current={current ? "page" : undefined}
-        title={[e.title, hint].filter(Boolean).join(" · ")}
-      >
-        <Glyph name={e.icon} />
-        <span>
-          {e.title}
-          {hint && <small>{hint}</small>}
-        </span>
-      </a>}
+      {e.run ? (
+        <button
+          type="button"
+          className="rail-entry-action"
+          onClick={() => void e.run?.()}
+          title={[e.title, hint].filter(Boolean).join(" · ")}
+        >
+          <Glyph name={e.icon} />
+          <span>
+            {e.title}
+            {hint && <small>{hint}</small>}
+          </span>
+        </button>
+      ) : (
+        <a
+          href={e.address}
+          onClick={(event) => visit(e, event)}
+          aria-current={current ? "page" : undefined}
+          title={[e.title, hint].filter(Boolean).join(" · ")}
+        >
+          <Glyph name={e.icon} />
+          <span>
+            {e.title}
+            {hint && <small>{hint}</small>}
+          </span>
+        </a>
+      )}
+      {badge && <small className="rail-status">{badge}</small>}
       {action && (
         <button
           type="button"
@@ -206,6 +187,7 @@ export function RailGroups({
                 <small>{g.entries.length}</small>
               </button>
             )}
+            {!canFold && <h3 className="rail-group-title">{g.title}</h3>}
             {!closed && g.entries.map((e) => row(e))}
           </section>
         );

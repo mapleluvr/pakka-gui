@@ -13,16 +13,10 @@ import {
   requestSignal,
   type PakkaConnection,
 } from "../../integrations/pakka/connection.js";
-import {
-  readPending,
-  claimPending,
-  clearPending,
-} from "../../integrations/pakka/pending.js";
+import { readPending, claimPending, clearPending } from "../../integrations/pakka/pending.js";
 
-export function useModelConnections(
-  ui: UiContext,
-  connection: PakkaConnection,
-) {
+import { setModelStatus } from "./modelStatusStore.js";
+export function useModelConnections(ui: UiContext, connection: PakkaConnection) {
   const key = JSON.stringify([
     connection.nodeId ?? location.origin,
     connection.person.id,
@@ -31,14 +25,15 @@ export function useModelConnections(
   const restore = () => readPending(key, decodeModelConfigurationChange);
   const [view, setView] = useState<ModelConfigurationView | null>(null);
   const [pending, setPending] = useState(restore);
-  const [receipt, setReceipt] = useState<ModelConfigurationReceipt | null>(
-    null,
-  );
+  const [receipt, setReceipt] = useState<ModelConfigurationReceipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pageFeedback, setPageFeedback] = useState(true);
   const [busy, setBusy] = useState(false);
   const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    setModelStatus(connection, { hasPending: !!pending });
+  }, [connection, pending]);
   const admission = useRef(false);
   function clearFeedback() {
     setMessage(null);
@@ -58,30 +53,17 @@ export function useModelConnections(
   }
   useEffect(() => {
     const controller = new AbortController();
-    void read(AbortSignal.any([controller.signal, signal()])).catch(
-      (reason) => {
-        if (!controller.signal.aborted && alive())
-          setError(describeFailure(reason));
-      },
-    );
+    void read(AbortSignal.any([controller.signal, signal()])).catch((reason) => {
+      if (!controller.signal.aborted && alive()) setError(describeFailure(reason));
+    });
     return () => controller.abort();
   }, [ui, connection]);
   function release(requestId: string) {
-    const remaining = clearPending(
-      key,
-      requestId,
-      decodeModelConfigurationChange,
-    );
+    const remaining = clearPending(key, requestId, decodeModelConfigurationChange);
     if (alive()) setPending(remaining);
   }
-  async function accept(
-    result: ModelConfigurationReceipt,
-    original: ModelConfigurationChange,
-  ) {
-    if (
-      result.requestId !== original.requestId ||
-      result.actorId !== connection.person.id
-    )
+  async function accept(result: ModelConfigurationReceipt, original: ModelConfigurationChange) {
+    if (result.requestId !== original.requestId || result.actorId !== connection.person.id)
       throw new Error("原配置请求身份未得到确认。");
     if (alive()) setReceipt(result);
     if (result.state === "saved") {
@@ -96,8 +78,7 @@ export function useModelConnections(
       try {
         await read();
       } catch (reason) {
-        if (alive())
-          setError(`保存已确认，读取当前配置失败。${describeFailure(reason)}`);
+        if (alive()) setError(`保存已确认，读取当前配置失败。${describeFailure(reason)}`);
       }
     }
   }
@@ -131,24 +112,15 @@ export function useModelConnections(
         { op: "model-connections.validate", change },
         { signal: signal() },
       );
-      if (!validation.valid)
-        throw new Error("原生配置校验未通过，请检查端点、协议与模型参数。");
+      if (!validation.valid) throw new Error("原生配置校验未通过，请检查端点、协议与模型参数。");
       if (validateOnly) {
         if (alive()) setMessage("原生配置校验通过，尚未保存。");
         return;
       }
-      const reserved = claimPending(
-        key,
-        change,
-        decodeModelConfigurationChange,
-      );
+      const reserved = claimPending(key, change, decodeModelConfigurationChange);
       if (alive()) setPending(reserved);
-      if (
-        reserved === "unreadable" ||
-        reserved.requestId !== change.requestId
-      ) {
-        if (alive())
-          setError("另一个界面有原请求尚未确认，请先核对；本次修改未提交。");
+      if (reserved === "unreadable" || reserved.requestId !== change.requestId) {
+        if (alive()) setError("另一个界面有原请求尚未确认，请先核对；本次修改未提交。");
         return;
       }
       onReserved?.(change.requestId);
@@ -159,11 +131,7 @@ export function useModelConnections(
       );
       await accept(result.receipt, change);
     } catch (reason) {
-      if (
-        sent &&
-        reason instanceof PocketRemoteError &&
-        reason.outcome === "denied"
-      ) {
+      if (sent && reason instanceof PocketRemoteError && reason.outcome === "denied") {
         try {
           release(sent.requestId);
         } catch {
@@ -191,8 +159,7 @@ export function useModelConnections(
         { signal: signal() },
       );
       if (result.receipt) await accept(result.receipt, original);
-      else if (alive())
-        setMessage("尚未找到原请求的回执，结果仍未知；未重新提交。");
+      else if (alive()) setMessage("尚未找到原请求的回执，结果仍未知；未重新提交。");
     } catch (reason) {
       if (alive()) setError(describeFailure(reason));
     } finally {
@@ -216,9 +183,7 @@ export function useModelConnections(
         );
         if (alive())
           setMessage(
-            result.load === "ready"
-              ? "原生配置已重载。"
-              : "重载尚未成功，已保存的配置仍保留。",
+            result.load === "ready" ? "原生配置已重载。" : "重载尚未成功，已保存的配置仍保留。",
           );
       }
       loading = false;

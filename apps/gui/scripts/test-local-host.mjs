@@ -77,6 +77,9 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
   let declineNextStop = true;
   let mismatchNextStart = false;
   const startCalls = [];
+  const liveLogins = new Set(["other-device"]);
+  let localLogin;
+  let issued = 0;
 
   const makeSnap = () => ({
     id: "default",
@@ -132,6 +135,10 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
         if (profileState === "needs_init" && !initialCwd) {
           throw new Error("LOCAL_NEEDS_INITIAL_CWD");
         }
+        if (!localLogin) {
+          localLogin = `native-${++issued}`;
+          liveLogins.add(localLogin);
+        }
         profileState = "running";
         return {
           profile: makeSnap(),
@@ -181,7 +188,7 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
     stream: async () => {},
     shareDrain: async () => [],
     shareAck: async () => {},
-    revoke: async () => {},
+    revoke: async () => { localLogin = undefined; },
     approveRotation: async () => {},
   };
 
@@ -204,7 +211,14 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
       person: { id: "owner", name: "Owner", role: "owner" },
       signal,
       services: { request: async () => ({ kind: "ok" }) },
-      workbench: { request: async () => ({ kind: "list", navigation: [] }) },
+      workbench: { request: async ({ op }) => {
+        if (op === "session.logout") {
+          assert.equal(signal.aborted, false);
+          assert.ok(liveLogins.delete(localLogin));
+          return { kind: "updated" };
+        }
+        return { kind: "list", navigation: [] };
+      } },
     };
   };
 
@@ -241,6 +255,11 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
 
   profileState = "running";
   await store.refreshLocalHost();
+  await store.startLocalProfile("default");
+  await store.logoutNode(NODE_ID);
+  assert.deepEqual([...liveLogins], ["other-device"]);
+  await store.startLocalProfile("default");
+  assert.deepEqual([...liveLogins], ["other-device", "native-2"]);
   mismatchNextStart = true;
   await assert.rejects(() => store.startLocalProfile("default"), /FINGERPRINT_MISMATCH/);
   assert.equal(store.snapshot().tofuAlert?.nodeId, NODE_ID);

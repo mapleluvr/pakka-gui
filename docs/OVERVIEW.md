@@ -1,9 +1,16 @@
 # Pakka GUI 总览
 
-当前阶段：推进四阶段顶层架构落地（Node 远端模组与免 Cookie 协议、多节点 Fleet 核心引擎、Tauri v2 原生宿主桥、Meta StyleX + Astryx 桌面指挥台与移动端 Companion 界面）。
+Pakka GUI 是独立于单个 Runtime、共享前端内核的多节点桌面与移动客户端。
 
-- 顶层计划：[docs/architecture/MASTER-PLAN.md](architecture/MASTER-PLAN.md)
-- 节点与模组协议：[docs/architecture/MODPACK-PROTOCOL.md](architecture/MODPACK-PROTOCOL.md)
-- 原生宿主契约：[docs/architecture/NATIVE-HOST.md](architecture/NATIVE-HOST.md)
-- 界面与交互规范：[docs/design/GUI-EXPERIENCE.md](design/GUI-EXPERIENCE.md)
-- 状态记录：[docs/state/README.md](state/README.md)
+当前契约见 [state/gui.md](state/gui.md)。跨主机 P2P/EasyTier 联调待专项调研对齐；已完成的平台验收与限制见 [M3 验证记录](verification/M3-PACKAGING.md)。
+
+- [顶层架构](architecture/MASTER-PLAN.md) · [节点与模组协议](architecture/MODPACK-PROTOCOL.md)
+- [原生宿主契约](architecture/NATIVE-HOST.md) · [界面与交互](design/GUI-EXPERIENCE.md)
+
+本地策略：
+
+```yaml
+验证底座: npm run check、npm test、npm run build、npm run format:check；Rust 见 apps/tauri/README.md
+压缩键与活前提判据: 按模块归并；保留未编码约束与已证伪路线依据，固定验收留 verification
+临时区退场边界: 收尾时核对独有改动与活前提后直删过程痕迹；固定证据包保留
+```

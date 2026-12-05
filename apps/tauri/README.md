@@ -51,5 +51,5 @@ HTTP 局域网模式假设链路受信，适用于有加密保护的 P2P 隧道�
 ## 深度链接和系统分享
 
 - 桌面和移动宿主均注册 `pakka://`，冷启动和运行中都可接收链接。文件引用通过可重复的 `file=<编码后的 content:// URI>` 参数传递，文本、标题和 URL 通过 `pakka://share?text=…&title=…&url=…` 的 URL 编码查询字段投递。应用收到系统输入后只入队，分享目标由用户确认。
-- `shareDrain()` 按接收顺序返回快照，`receivedAt` 为 Unix 毫秒，有文件时 `files` 按分享顺序列出 URI。消费完成后调用 `shareAck(id)`。队列保存最近 32 项，重复确认同一项安全。
+- `shareDrain()` 按接收顺序返回快照，`receivedAt` 为 Unix 毫秒，有文件时 `files` 按分享顺序列出 URI。消费完成后调用 `shareAck(id)`。队列有界保留最近条目，重复确认同一项安全；容量与消费回归见 [contracts.rs](crates/host-core/tests/contracts.rs)。
 - Android 在 Tauri 生成项目中注册 支持 `ACTION_SEND` 和 `ACTION_SEND_MULTIPLE` 的 Activity，将分享转换为限定本包的 VIEW intent。iOS 通过自定义 scheme 接收。可在系统「快捷指令」中启用分享表单，接收文本或 URL，对输入执行 URL 编码，拼成 `pakka://share?text=<编码后的输入>` 后执行「打开 URL」。iOS 独立 Share Extension、移动端签名安装和设备验收属于发行装配。

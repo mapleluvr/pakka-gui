@@ -17,7 +17,7 @@
 2. `tofu`：管理 `nodeId -> PinnedNode { nodeId, fingerprint, publicKeySpkiBase64, pinnedAt, alias, endpoints }`，并实现 `verify_ping_signature(ping_payload, expected_fingerprint)`（使用 `ed25519-dalek` + `sha2` + `base64` 完整校验 SPKI 公钥哈希与 `pakka-ping-v1\n...` 签名！）。
 3. `vault`：定义 `CredentialVault` trait（提供 `MemoryVault` 与基于文件锁/系统凭据的受保护实现），支持 `store_token(node_id, token, expires_at)`、`get_valid_token(node_id, now_ms)`、`revoke_token(node_id)`；令牌绝不序列化进普通日志或 Debug 输出（实现自定义 `Debug` 脱敏）。
 4. `transport`：基于 `reqwest`（`rustls-tls`）实现有界 HTTP JSON/Binary 请求与分块 SSE 转发，自动从 `vault` 注入 `Authorization: Bearer <token>`，限制最大响应体积（默认 JSON 8 MiB、插件资产 relay 64 MiB）与连接超时。
-5. `share_inbox`：有界 FIFO 队列（上限 32 条），暂存来自系统 Share Sheet 或 Deep Link 的待投递项 `SharedCaptureItem { id, receivedAt, title, text, url, targetHint }`，支持幂等消费确认 `ack_share_item(id)`。
+5. `share_inbox`：有界 FIFO 队列，暂存来自系统 Share Sheet 或 Deep Link 的待投递项，支持幂等消费确认。容量与载荷形状由 [share_inbox.rs](../../apps/tauri/crates/host-core/src/share_inbox.rs) 和 [contracts.rs](../../apps/tauri/crates/host-core/tests/contracts.rs) 维护。
 
 ## 3. TypeScript 桥接包（`apps/tauri/bridge` — `@pakka/gui-tauri-bridge`）
 

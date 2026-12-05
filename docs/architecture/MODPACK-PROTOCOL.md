@@ -1,6 +1,6 @@
 # Pakka Node 远端连接与 Modpack 握手协议规范
 
-本文档定义 `pakka`（Node 服务端与客户端 SDK）与 `pakka-gui`（Fleet 引擎与原生宿主）之间的精确线协议契约。
+本文说明 `pakka`（Node 服务端与客户端 SDK）与 `pakka-gui`（Fleet 引擎与原生宿主）之间的连接、认证与模组协商边界。线协议类型以公开包 `@pakka/protocol/gui` 为准，消费版本由 [package.json](../../package.json) 与锁文件固定；GUI 运行时解码见 [protocol.ts](../../packages/fleet/src/protocol.ts)，对应回归见 [protocol-endpoints.test.ts](../../packages/fleet/test/protocol-endpoints.test.ts)。
 
 ## 1. 持久节点身份（Node Identity）
 
@@ -18,35 +18,8 @@
 
 - **认证**：免登录只读探针；单响应体上限 16 KiB；`Cache-Control: no-store`。
 - **CORS**：返回 `Access-Control-Allow-Origin: *`（不附带 `Access-Control-Allow-Credentials`），支持独立 GUI 与健康探测并发测速。
-- **签名原文**：UTF-8 字节串 ``pakka-ping-v1\n${nodeId}\n${bootId}\n${timestamp}``，使用节点 Ed25519 私钥签名，输出 `base64url` 字符串 `signature`。
-- **响应结构（`GuiNodePingResponse`，HTTP 200）**：
-
-```ts
-export interface GuiNodePingResponse {
-  readonly kind: "pakka.node.ping";
-  readonly schema: 1;
-  readonly nodeId: string;
-  readonly bootId: string;
-  readonly serverId: string;
-  readonly displayName: string;
-  readonly fingerprint: string;
-  readonly publicKey: string;
-  readonly timestamp: number;
-  readonly signature: string;
-  readonly protocol: {
-    readonly pocketVersion: number;
-    readonly pocketMin: number;
-    readonly pocketMax: number;
-    readonly webuiServiceApi: number;
-    readonly extensionRpcApi: number;
-    readonly uiApiSupported: readonly number[];
-  };
-  readonly summary: {
-    readonly personalMode: boolean;
-    readonly extensionCount: number;
-  };
-}
-```
+- **签名原文**：UTF-8 字节串 `pakka-ping-v1\n${nodeId}\n${bootId}\n${timestamp}`，使用节点 Ed25519 私钥签名，输出 `base64url` 字符串 `signature`。
+- **响应结构**：HTTP 200，使用 `@pakka/protocol/gui` 的 `GuiNodePingResponse`。
 
 ## 3. 免 Cookie 设备会话通道与配对（Bearer Transport & Pairing）
 
@@ -62,31 +35,7 @@ export interface GuiNodePingResponse {
 
 ### 3.2 令牌签发端点 `POST /pakka-webui/token-exchange`
 
-- **请求体（`GuiTokenExchangeRequest`）**：
-
-```ts
-export interface GuiTokenExchangeRequest {
-  readonly kind: "session" | "invite" | "pair";
-  readonly token: string;
-  readonly name?: string;
-  readonly deviceName?: string;
-}
-```
-
-- **响应体（`GuiTokenExchangeResponse`，HTTP 200，不写 Set-Cookie）**：
-
-```ts
-export interface GuiTokenExchangeResponse {
-  readonly kind: "pakka.token.issued";
-  readonly sessionToken: string;
-  readonly expiresAt: number;
-  readonly nodeId: string;
-  readonly bootId: string;
-  readonly serverId: string;
-  readonly fingerprint: string;
-  readonly person: PocketPerson;
-}
-```
+- **请求与响应**：使用 `@pakka/protocol/gui` 的 `GuiTokenExchangeRequest` 与 `GuiTokenExchangeResponse`；成功响应为 HTTP 200，不写 Set-Cookie。
 
 - 无效、过期或已消费的一次性配对码返回 HTTP `401`（`UNAUTHORIZED`）。
 
@@ -104,50 +53,7 @@ export interface GuiTokenExchangeResponse {
 ### 4.1 `GET /pakka-webui/modpack`
 
 - **认证**：需有效 `Bearer` 或同源 `Cookie` 会话（任意已登录成员可读实例级模组清单，具体 Conversation 调用仍在执行时做资源级 `people.check`）。
-- **响应结构（`GuiModpackManifest`，HTTP 200）**：
-
-```ts
-export interface GuiModpackAsset {
-  readonly path: string;
-  readonly sha256: string;
-  readonly bytes: number;
-  readonly contentType: string;
-}
-
-export interface GuiModpackWebUiFacet {
-  readonly uiApi: number;
-  readonly runtime: string;
-  readonly entryAsset: string;
-  readonly styleAssets: readonly string[];
-  readonly bundleSha256: string;
-  readonly assets: readonly GuiModpackAsset[];
-}
-
-export interface GuiModpackEntry {
-  readonly id: string;
-  readonly version: string;
-  readonly generation: string;
-  readonly enabled: boolean;
-  readonly state: "loading" | "ready" | "unknown" | "disabled";
-  readonly facets: {
-    readonly backend: boolean;
-    readonly agent: boolean;
-    readonly client: boolean;
-    readonly webui: GuiModpackWebUiFacet | null;
-  };
-  readonly metadata?: ExtensionMetadata;
-  readonly interfaces: readonly ExtensionInterface[];
-}
-
-export interface GuiModpackManifest {
-  readonly kind: "pakka.node.modpack";
-  readonly schema: 1;
-  readonly nodeId: string;
-  readonly bootId: string;
-  readonly serverId: string;
-  readonly extensions: readonly GuiModpackEntry[];
-}
-```
+- **响应结构**：HTTP 200，使用 `@pakka/protocol/gui` 的 `GuiModpackManifest`；插件、WebUI facet 与资源分别由 `GuiModpackEntry`、`GuiModpackWebUiFacet` 和 `GuiModpackAsset` 描述。
 
 ### 4.2 客户端协商分类规则（`ModpackNegotiator`）
 

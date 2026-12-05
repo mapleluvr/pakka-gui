@@ -22,7 +22,8 @@ import { Collaboration } from "./Collaboration.js";
 import { ReadingWidth, useReadingWidth } from "./ReadingWidth.js";
 import { MoreIcon } from "./ReadingIcons.js";
 import { useFleet } from "../fleet/FleetContext.js";
-import { nodeHealthTone, useFleetUi } from "../fleet/FleetUiContext.js";
+import { useFleetUi } from "../fleet/FleetUiContext.js";
+import { ShellConversationSlots } from "../../app/ShellTopBar.js";
 import "./conversation.css";
 import "./floating-composer.css";
 
@@ -52,10 +53,11 @@ export function ConversationView({
   const [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
-  function closeUsage() {setUsageOpen(false);requestAnimationFrame(()=>usageTrigger.current?.focus({preventScroll:true}));}
-  const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(
-    null,
-  );
+  function closeUsage() {
+    setUsageOpen(false);
+    requestAnimationFrame(() => usageTrigger.current?.focus({ preventScroll: true }));
+  }
+  const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
   const [stopTarget, setStopTarget] = useState<HTMLDivElement | null>(null);
   const [searchTarget, setSearchTarget] = useState<HTMLDivElement | null>(null);
   const personal = usePeopleSettings(bindings).mode === "personal";
@@ -72,11 +74,14 @@ export function ConversationView({
   const [followRevision, setFollowRevision] = useState(0);
   const [forkEntry, setForkEntry] = useState<string | null>(null);
   const scroll = useRef<HTMLElement>(null);
-  const [readingControls, setReadingControls] = useState<HTMLElement | null>(
-    null,
+  const [readingControls, setReadingControls] = useState<HTMLElement | null>(null);
+  const { resolution, history, error, loading, observation } = useConversationHistory(
+    ui,
+    bindings,
+    reference,
+    before,
+    refresh,
   );
-  const { resolution, history, error, loading, observation } =
-    useConversationHistory(ui, bindings, reference, before, refresh);
   const name = useConversationName(
     ui,
     bindings,
@@ -85,9 +90,7 @@ export function ConversationView({
     refresh,
   );
   const title =
-    resolution?.status === "loaded" && name
-      ? name
-      : `Conversation ${reference.conversationId}`;
+    resolution?.status === "loaded" && name ? name : `Conversation ${reference.conversationId}`;
   useEffect(() => {
     if (!ui.signal.aborted && !bindings.signal.aborted) onTitle?.(title);
   }, [title, onTitle, ui.signal, bindings.signal]);
@@ -129,11 +132,7 @@ export function ConversationView({
             setBefore(boundary);
             break;
           }
-          if (
-            !p.entriesTruncated ||
-            !p.olderBeforeId ||
-            p.olderBeforeId === boundary
-          )
+          if (!p.entriesTruncated || !p.olderBeforeId || p.olderBeforeId === boundary)
             throw Error("原内容暂不可用");
           boundary = p.olderBeforeId;
         }
@@ -149,9 +148,7 @@ export function ConversationView({
   const fleet = useFleet();
   const fleetUi = useFleetUi();
   const activeNode =
-    (bindings.nodeId
-      ? fleet.nodes.find((item) => item.nodeId === bindings.nodeId)
-      : null) ?? null;
+    (bindings.nodeId ? fleet.nodes.find((item) => item.nodeId === bindings.nodeId) : null) ?? null;
   const degradedMods =
     activeNode?.modpack?.negotiation.extensions.filter(
       (item: { verdict: string }) => item.verdict === "degraded-ui-unsupported",
@@ -162,40 +159,30 @@ export function ConversationView({
   else if (status) stateText = resolutionLabels[status];
   return (
     <ConversationPanelHost style={readingWidth.style}>
-      <header className="conversation-heading">
-        <div className="conversation-title">
-          <div className="conversation-title-row">
-            <h1>{title}</h1>
-            {(activeNode || bindings.nodeName) && (
-              <button
-                type="button"
-                className="conversation-node-pill"
-                title="切换连接的 Pakka 主机"
-                onClick={() => fleetUi.openOverlay("roster")}
-              >
-                <span
-                  className="fleet-dot"
-                  data-tone={activeNode ? nodeHealthTone(activeNode) : "healthy"}
-                />
-                <span>
-                  {activeNode
-                    ? activeNode.alias || activeNode.displayName
-                    : bindings.nodeName}
-                  {activeNode?.rttMs != null
-                    ? ` · ${Math.max(1, Math.round(activeNode.rttMs))}ms`
-                    : ""}
-                </span>
-              </button>
+      <ShellConversationSlots
+        ui={ui}
+        title={
+          <>
+            <h1 title={title}>{title}</h1>
+            {stateText && (
+              <span className="conversation-state" role="status">
+                {stateText}
+              </span>
             )}
-          </div>
-          {stateText && (
-            <div className="conversation-state" role="status">
-              {stateText && <span>{stateText}</span>}
-            </div>
-          )}
-        </div>
+          </>
+        }
+      >
         <div className="conversation-top-actions">
-          <button ref={usageTrigger} className="reader-action usage-desktop-entry" type="button" title="用量与调用" aria-label="用量与调用" onClick={()=>setUsageOpen(true)}><UsageIcon/></button>
+          <button
+            ref={usageTrigger}
+            className="reader-action usage-desktop-entry"
+            type="button"
+            title="用量与调用"
+            aria-label="用量与调用"
+            onClick={() => setUsageOpen(true)}
+          >
+            <UsageIcon />
+          </button>
           <ReadingWidth preference={readingWidth} />
           <div ref={setSearchTarget} className="conversation-search-controls" />
           <button
@@ -231,20 +218,23 @@ export function ConversationView({
               locate={(r) => void locate(r)}
             />
           )}
-          <div
-            ref={setSettingsTarget}
-            className="conversation-settings-control"
-          />
+          <div ref={setSettingsTarget} className="conversation-settings-control" />
           <details className="conversation-reference">
-            <summary
-              className="reader-action"
-              aria-label="对话操作"
-              title="对话操作"
-            >
+            <summary className="reader-action" aria-label="对话操作" title="对话操作">
               <MoreIcon />
             </summary>
             <div className="reference-content">
-              <button className="reader-action usage-mobile-entry" type="button" onClick={event=>{event.currentTarget.closest("details")?.removeAttribute("open");setUsageOpen(true);}}><UsageIcon/>用量与调用</button>
+              <button
+                className="reader-action usage-mobile-entry"
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  setUsageOpen(true);
+                }}
+              >
+                <UsageIcon />
+                用量与调用
+              </button>
               <button
                 className="reader-action"
                 type="button"
@@ -256,15 +246,15 @@ export function ConversationView({
               <div ref={setMenuTarget} />
               <h2>会话标识</h2>
               <p className="identifier">Session {reference.sessionId}</p>
-              <p className="identifier">
-                Conversation {reference.conversationId}
-              </p>
+              <p className="identifier">Conversation {reference.conversationId}</p>
               <p className="muted">可用于在其他客户端找到同一段对话。</p>
             </div>
           </details>
         </div>
-      </header>
-      {resolution?.status === "loaded" && menuTarget && contributions?.(resolution.target, menuTarget)}
+      </ShellConversationSlots>
+      {resolution?.status === "loaded" &&
+        menuTarget &&
+        contributions?.(resolution.target, menuTarget)}
       <section
         ref={scroll}
         className="conversation-reading"
@@ -276,7 +266,8 @@ export function ConversationView({
             <div className="conversation-modpack-banner" role="status">
               <span>
                 <strong>模组部分降级：</strong>
-                {primaryDegradedMod.id} 的前端界面与当前客户端不兼容，已安全隔离；核心对话与服务端工具正常可用。
+                {primaryDegradedMod.id}{" "}
+                的前端界面与当前客户端不兼容，已安全隔离；核心对话与服务端工具正常可用。
               </span>
               <button
                 type="button"
@@ -290,11 +281,7 @@ export function ConversationView({
           {resolution?.status === "loaded" && (
             <div className="conversation-tools">
               {!personal && (
-                <Collaboration
-                  ui={ui}
-                  connection={bindings}
-                  target={resolution.target}
-                />
+                <Collaboration ui={ui} connection={bindings} target={resolution.target} />
               )}
             </div>
           )}
@@ -304,19 +291,16 @@ export function ConversationView({
               {error}
             </p>
           )}
-          {resolution &&
-            resolution.status !== "loaded" &&
-            resolution.status !== "unloaded" && (
-              <div className="surface flow">
-                <h2>{resolutionLabels[resolution.status]}</h2>
-                <p>请检查会话标识，以及当前账号是否仍有权读取这段对话。</p>
-              </div>
-            )}
+          {resolution && resolution.status !== "loaded" && resolution.status !== "unloaded" && (
+            <div className="surface flow">
+              <h2>{resolutionLabels[resolution.status]}</h2>
+              <p>请检查会话标识，以及当前账号是否仍有权读取这段对话。</p>
+            </div>
+          )}
           {!error &&
             resolution &&
             !history &&
-            (resolution.status === "loaded" ||
-              resolution.status === "unloaded") && (
+            (resolution.status === "loaded" || resolution.status === "unloaded") && (
               <p role="status">正在读取原历史…</p>
             )}
           {history?.status === "unloaded" && (
@@ -325,16 +309,15 @@ export function ConversationView({
               {history.page.saved.busy ? "处理中" : "空闲"}；浏览不会恢复执行。
             </p>
           )}
-          {resolution?.status === "loaded" &&
-            bindings.person.role === "admin" && (
-              <ForkConversation
-                ui={ui}
-                connection={bindings}
-                target={resolution.target}
-                entryId={forkEntry}
-                close={() => setForkEntry(null)}
-              />
-            )}
+          {resolution?.status === "loaded" && bindings.person.role === "admin" && (
+            <ForkConversation
+              ui={ui}
+              connection={bindings}
+              target={resolution.target}
+              entryId={forkEntry}
+              close={() => setForkEntry(null)}
+            />
+          )}
           <ReadingState
             followRevision={followRevision}
             controls={readingControls}
@@ -358,20 +341,11 @@ export function ConversationView({
                   entries={page.entries}
                   inputs={resolution?.status === "loaded" ? inputs : null}
                   processingLive={
-                    !before &&
-                    observation === "live" &&
-                    !loading &&
-                    !error &&
-                    running
+                    !before && observation === "live" && !loading && !error && running
                   }
-                  live={
-                    history?.status === "loaded" && !before
-                      ? history.snapshot.live
-                      : undefined
-                  }
+                  live={history?.status === "loaded" && !before ? history.snapshot.live : undefined}
                   onFork={
-                    resolution?.status === "loaded" &&
-                    bindings.person.role === "admin"
+                    resolution?.status === "loaded" && bindings.person.role === "admin"
                       ? setForkEntry
                       : undefined
                   }
@@ -381,8 +355,7 @@ export function ConversationView({
                 />
                 <div className="history-footer">
                   <span className="muted">
-                    {before ? "较早历史" : "最近保存的历史"} ·{" "}
-                    {page.entries.length} 条
+                    {before ? "较早历史" : "最近保存的历史"} · {page.entries.length} 条
                   </span>
                   <div className="actions">
                     <Button
@@ -434,7 +407,19 @@ export function ConversationView({
           </div>
         </footer>
       )}
-      {usageOpen && <ConversationUsage ui={ui} connection={bindings} reference={reference} title={title} close={closeUsage} locate={source=>{closeUsage();void locate(source);}}/>}
+      {usageOpen && (
+        <ConversationUsage
+          ui={ui}
+          connection={bindings}
+          reference={reference}
+          title={title}
+          close={closeUsage}
+          locate={(source) => {
+            closeUsage();
+            void locate(source);
+          }}
+        />
+      )}
     </ConversationPanelHost>
   );
 }

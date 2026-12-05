@@ -26,13 +26,7 @@ import {
   type Mode,
 } from "./rail/catalog.js";
 import { viewHref } from "../host/links.js";
-import { useFleet } from "../features/fleet/FleetContext.js";
-import {
-  endpointKindLabel,
-  nodeHealthTone,
-  useFleetUi,
-} from "../features/fleet/FleetUiContext.js";
-import { endpointKind } from "../features/fleet/roster.js";
+import { useModelStatus } from "../features/settings/modelStatusStore.js";
 import "./rail/sidebar.css";
 type Ticket = NonNullable<ReturnType<UiRegistry["reopenTicket"]>>;
 type Props = {
@@ -44,17 +38,12 @@ type Props = {
   mobile: boolean;
   drawer: boolean;
   dismiss(): void;
+  expand(): void;
   select(id: string): void;
   linkClick(e: MouseEvent<HTMLAnchorElement>): void;
-  restore(
-    ticket: Ticket,
-    foreground: boolean,
-    allowed: () => boolean,
-  ): Promise<string | null>;
+  restore(ticket: Ticket, foreground: boolean, allowed: () => boolean): Promise<string | null>;
 };
-type Overlay =
-  | { type: "search" | "account" }
-  | { type: "folder" | "group"; key: string };
+type Overlay = { type: "search" | "account" } | { type: "folder" | "group"; key: string };
 export function WorkspaceNavigation({
   state,
   registry,
@@ -67,10 +56,9 @@ export function WorkspaceNavigation({
   select,
   linkClick,
   restore,
+  expand,
 }: Props) {
-  const [choice, setChoice] = useState<Zone>(
-      connection ? "library" : "settings",
-    ),
+  const [choice, setChoice] = useState<Zone>(connection ? "library" : "settings"),
     [libraryMode, setLibrary] = useState<Mode>("folder"),
     [openMode, setOpen] = useState<Mode>("work");
   const key = JSON.stringify([
@@ -96,8 +84,7 @@ export function WorkspaceNavigation({
   const directory = useDirectory(connection, activePanel);
   const all = catalog(state, directory.data),
     workspace = state.navigation.find(
-      (v) =>
-        v.plugin === workspaceTarget.plugin && v.view === workspaceTarget.view,
+      (v) => v.plugin === workspaceTarget.plugin && v.view === workspaceTarget.view,
     );
   const zones = (["library", "opened", "bench", "settings"] as const).filter(
     (z) =>
@@ -114,32 +101,28 @@ export function WorkspaceNavigation({
         .trim()
         .toLowerCase()
         .split(/\s+/u)
-        .every((k) =>
-          [e.title, e.source, e.plugin, e.session]
-            .join(" ")
-            .toLowerCase()
-            .includes(k),
-        );
+        .every((k) => [e.title, e.source, e.plugin, e.session].join(" ").toLowerCase().includes(k));
   const titleCounts = new Map<string, number>();
-  for (const row of entries)
-    titleCounts.set(row.title, (titleCounts.get(row.title) ?? 0) + 1);
-  const filtered =
-    zone === "bench" ? entries.filter((e) => matches(e, benchSearch)) : entries;
+  for (const row of entries) titleCounts.set(row.title, (titleCounts.get(row.title) ?? 0) + 1);
+  const filtered = zone === "bench" ? entries.filter((e) => matches(e, benchSearch)) : entries;
   const groups = organize(zone, filtered, mode, directory.data, work),
     scope = zone + ":" + mode;
-  const { hold, manual, manage } = useCloseHandles(
-    zone,
-    activePanel,
-    !!overlay,
-  );
-  const openActive = all.opened.find((e) => e.key === active);
+  const { hold, manual, manage } = useCloseHandles(zone, activePanel, !!overlay);
+  const activeView = state.instances.find((v) => v.id === active);
+  const activeAddress = activeView
+    ? viewHref({
+        plugin: activeView.plugin,
+        view: activeView.view,
+        resource: activeView.ui.resource,
+      })
+    : undefined;
+  const modelStatus = useModelStatus(connection);
   const shownUndo =
     undo &&
     (undo.ticket.available() || undo.ticket.rediscoverable) &&
     !all.opened.some(
       (e) =>
-        (e.organizationKey ?? e.address) ===
-          (undo.entry.organizationKey ?? undo.entry.address) &&
+        (e.organizationKey ?? e.address) === (undo.entry.organizationKey ?? undo.entry.address) &&
         !undo.existing.has(e.key),
     )
       ? undo
@@ -148,16 +131,17 @@ export function WorkspaceNavigation({
     if (undo && !shownUndo) setUndo(null);
   }, [undo, shownUndo]);
   useLayoutEffect(() => {
-    if (scroller.current)
-      scroller.current.scrollTop = positions.current.get(scope) ?? 0;
+    if (scroller.current) scroller.current.scrollTop = positions.current.get(scope) ?? 0;
   }, [scope, activePanel]);
   function visit(e: Entry, event: MouseEvent<HTMLAnchorElement>) {
-    if (event.button || event.ctrlKey || event.shiftKey || event.metaKey)
-      return;
+    if (event.button || event.ctrlKey || event.shiftKey || event.metaKey) return;
     if (event.altKey) event.preventDefault();
     show(null);
     const id =
-      e.instance?.id ?? all.opened.find((v) => v.address === e.address)?.key;
+      e.instance?.id ??
+      state.instances.find(
+        (v) => viewHref({ plugin: v.plugin, view: v.view, resource: v.ui.resource }) === e.address,
+      )?.id;
     if (id) {
       event.preventDefault();
       select(id);
@@ -180,9 +164,7 @@ export function WorkspaceNavigation({
       entry: e,
       fallback: location.hash,
       foreground,
-      existing: new Set(
-        all.opened.filter((v) => v.key !== e.key).map((v) => v.key),
-      ),
+      existing: new Set(all.opened.filter((v) => v.key !== e.key).map((v) => v.key)),
     });
   }
   function row(e: Entry, context: "panel" | "search" = "panel") {
@@ -192,20 +174,14 @@ export function WorkspaceNavigation({
         zone === "library" &&
         !!e.row?.resourceId &&
         !!directory.data.personal;
-    const current = isOpen
-      ? e.key === active
-      : openActive?.address === e.address;
+    const current = isOpen ? e.key === active : activeAddress === e.address;
     const duplicate = (titleCounts.get(e.title) ?? 0) > 1;
     let hint =
       duplicate && e.session
-        ? (directory.data.sessions.find((s) => s.id === e.session)?.name ??
-          e.session)
+        ? (directory.data.sessions.find((s) => s.id === e.session)?.name ?? e.session)
         : undefined;
     if (context === "search") hint = e.source ?? hint;
-    else if (
-      zone === "bench" &&
-      all.bench.filter((x) => x.plugin === e.plugin).length === 1
-    )
+    else if (zone === "bench" && all.bench.filter((x) => x.plugin === e.plugin).length === 1)
       hint = e.source;
     return (
       <RailRow
@@ -229,22 +205,33 @@ export function WorkspaceNavigation({
             : e
         }
         current={current}
-        hint={hint}
+        hint={
+          hint ??
+          (zone === "settings"
+            ? e.plugin === "appearance-settings"
+              ? "此客户端的显示偏好"
+              : "当前主机设置"
+            : undefined)
+        }
+        badge={
+          e.plugin === "model-settings" &&
+          e.address === viewHref({ plugin: "model-settings", view: "connections" })
+            ? modelStatus.hasPending
+              ? "待核对"
+              : modelStatus.hasDraft
+                ? "草稿"
+                : undefined
+            : undefined
+        }
         hold={hold}
         visit={visit}
         action={
           isOpen || isFolder
             ? {
-                title: hold
-                  ? "关闭页面"
-                  : isOpen
-                    ? "整理工作分组"
-                    : "移入个人文件夹",
+                title: hold ? "关闭页面" : isOpen ? "整理工作分组" : "移入个人文件夹",
                 label: hold ? `关闭${e.title}页面` : `整理 ${e.title}`,
                 run: () =>
-                  hold
-                    ? closeEntry(e)
-                    : show({ type: isOpen ? "group" : "folder", key: e.key }),
+                  hold ? closeEntry(e) : show({ type: isOpen ? "group" : "folder", key: e.key }),
               }
             : undefined
         }
@@ -252,8 +239,7 @@ export function WorkspaceNavigation({
     );
   }
   function setGroup(e: Entry, n: string | null) {
-    const names =
-      n && !work.names.includes(n) ? [...work.names, n] : work.names;
+    const names = n && !work.names.includes(n) ? [...work.names, n] : work.names;
     const a = new Map(work.assignments);
     const address = e.organizationKey ?? e.address;
     a.delete(address);
@@ -272,29 +258,23 @@ export function WorkspaceNavigation({
   }
   const searchRows = [
     ...new Map(
-      [...all.opened, ...all.library, ...all.bench, ...all.settings].map(
-        (e) => [e.address, e],
-      ),
+      [...all.opened, ...all.library, ...all.bench, ...all.settings].map((e) => [e.address, e]),
     ).values(),
   ].filter((e) => matches(e, query));
   const edit =
     overlay && "key" in overlay
-      ? (overlay.type === "group" ? all.opened : all.library).find(
-          (e) => e.key === overlay.key,
-        )
+      ? (overlay.type === "group" ? all.opened : all.library).find((e) => e.key === overlay.key)
       : null;
-  const fleet = useFleet();
-  const fleetUi = useFleetUi();
-  const activeNode =
-    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ??
-    fleet.nodes[0] ??
-    null;
   const content = (
     <div className="rail-shell">
       <RailTrack
         zones={zones}
         zone={zone}
-        setChoice={setChoice}
+        openedCount={all.opened.length}
+        setChoice={(z) => {
+          expand();
+          setChoice(z);
+        }}
         person={connection?.person.name}
         home={(e) => {
           linkClick(e);
@@ -304,46 +284,6 @@ export function WorkspaceNavigation({
         dismiss={dismiss}
       />
       <div className="rail-content">
-        {activeNode && (
-          <div className="rail-host-bar">
-            <button
-              type="button"
-              className="rail-host-switch"
-              onClick={() => {
-                dismiss();
-                fleetUi.openOverlay("roster");
-              }}
-              title="切换连接的 Pakka 主机"
-            >
-              <span
-                className="fleet-dot"
-                data-tone={nodeHealthTone(activeNode)}
-              />
-              <span className="rail-host-name">
-                {activeNode.alias || activeNode.displayName}
-              </span>
-              <span className="rail-host-rtt">
-                {activeNode.activeEndpoint
-                  ? endpointKindLabel(endpointKind(activeNode.activeEndpoint))
-                  : "离线"}
-                {activeNode.rttMs != null
-                  ? ` · ${Math.max(1, Math.round(activeNode.rttMs))}ms`
-                  : ""}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="rail-host-mod"
-              onClick={() => {
-                dismiss();
-                fleetUi.openOverlay("modpack");
-              }}
-              title="查看当前主机 Modpack 模组对齐"
-            >
-              Mods
-            </button>
-          </div>
-        )}
         <header>
           <h2>{labels[zone]}</h2>
           <button
@@ -372,16 +312,12 @@ export function WorkspaceNavigation({
               presentation="adaptive"
               value={mode}
               options={[
-                ...(zone === "opened"
-                  ? [{ value: "work", label: "工作分组" }]
-                  : []),
+                ...(zone === "opened" ? [{ value: "work", label: "工作分组" }] : []),
                 { value: "folder", label: "个人文件夹" },
                 { value: "session", label: "Session" },
               ]}
               onChange={(value) =>
-                zone === "library"
-                  ? setLibrary(value as Mode)
-                  : setOpen(value as Mode)
+                zone === "library" ? setLibrary(value as Mode) : setOpen(value as Mode)
               }
             />
           </div>
@@ -399,9 +335,7 @@ export function WorkspaceNavigation({
         <div
           ref={scroller}
           className="rail-scroll"
-          onScroll={(e) =>
-            positions.current.set(scope, e.currentTarget.scrollTop)
-          }
+          onScroll={(e) => positions.current.set(scope, e.currentTarget.scrollTop)}
         >
           <RailGroups
             groups={groups}
@@ -411,8 +345,7 @@ export function WorkspaceNavigation({
             searching={zone === "bench" && !!benchSearch.trim()}
             foldable={(g) =>
               zone !== "settings" &&
-              (zone !== "bench" ||
-                all.bench.filter((e) => e.plugin === g.key).length > 1)
+              (zone !== "bench" || all.bench.filter((e) => e.plugin === g.key).length > 1)
             }
             row={row}
           />
@@ -442,12 +375,10 @@ export function WorkspaceNavigation({
                   onClick={() => {
                     const epoch = ++undoEpoch.current;
                     const allowed = () =>
-                      epoch === undoEpoch.current &&
-                      (!connection || !connection.signal.aborted);
+                      epoch === undoEpoch.current && (!connection || !connection.signal.aborted);
                     void restore(
                       shownUndo.ticket,
-                      shownUndo.foreground &&
-                        location.hash === shownUndo.fallback,
+                      shownUndo.foreground && location.hash === shownUndo.fallback,
                       allowed,
                     )
                       .catch(() => null)
@@ -530,9 +461,7 @@ export function WorkspaceNavigation({
         <GroupEditor
           entry={edit}
           work={work}
-          current={new Map(work.assignments).get(
-            edit.organizationKey ?? edit.address,
-          )}
+          current={new Map(work.assignments).get(edit.organizationKey ?? edit.address)}
           apply={(n) => setGroup(edit, n)}
           close={() => show(null)}
         />
@@ -557,11 +486,7 @@ export function WorkspaceNavigation({
       </RailDialog>
     ) : null;
   return (
-    <aside
-      id="workspace-sidebar"
-      className="sidebar rail-sidebar"
-      aria-label="工作区导航"
-    >
+    <aside id="workspace-sidebar" className="sidebar rail-sidebar" aria-label="工作区导航">
       <DeskDivider kind="sidebar" controls="workspace-sidebar" />
       {contents}
     </aside>

@@ -1,18 +1,9 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import type { ViewTarget } from "@pakka/webui-sdk";
 import { parseViewHref, viewHref } from "../host/links.js";
-import type {
-  OpenView,
-  RegistrySnapshot,
-  UiRegistry,
-} from "../host/registry.js";
+import type { OpenView, RegistrySnapshot, UiRegistry } from "../host/registry.js";
 
+import { isOpenedWorkView } from "./rail/catalog.js";
 const address = (view: OpenView) =>
   viewHref({
     plugin: view.plugin,
@@ -41,27 +32,16 @@ export function useViewNavigation(
   const route = useRef<() => void>(() => {});
   const select = useCallback(
     (id: string | null, mode: "push" | "replace" | "existing" = "push") => {
-      const view = registry
-        .getSnapshot()
-        .instances.find((item) => item.id === id);
+      const view = registry.getSnapshot().instances.find((item) => item.id === id);
       if (id && !view) return;
-      if (activeRef.current)
-        scroll.current.set(activeRef.current, window.scrollY);
+      if (activeRef.current) scroll.current.set(activeRef.current, window.scrollY);
       activeRef.current = id;
-      if (id)
-        visits.current = [...visits.current.filter((key) => key !== id), id];
+      if (id) visits.current = [...visits.current.filter((key) => key !== id), id];
       setActive(id);
       setUnavailable(null);
       const href = view ? address(view) : "#/";
-      if (
-        mode !== "existing" &&
-        (location.hash !== href || history.state?.pakkaView !== id)
-      )
-        history[mode === "push" ? "pushState" : "replaceState"](
-          { pakkaView: id },
-          "",
-          href,
-        );
+      if (mode !== "existing" && (location.hash !== href || history.state?.pakkaView !== id))
+        history[mode === "push" ? "pushState" : "replaceState"]({ pakkaView: id }, "", href);
     },
     [registry],
   );
@@ -73,14 +53,10 @@ export function useViewNavigation(
           id: view.id,
           previous: pos < 0 ? [] : visits.current.slice(0, pos),
           scroll:
-            activeRef.current === view.id
-              ? window.scrollY
-              : (scroll.current.get(view.id) ?? 0),
+            activeRef.current === view.id ? window.scrollY : (scroll.current.get(view.id) ?? 0),
         };
         visits.current = visits.current.filter(
-          (id) =>
-            id !== view.id &&
-            registry.getSnapshot().instances.some((v) => v.id === id),
+          (id) => id !== view.id && registry.getSnapshot().instances.some((v) => v.id === id),
         );
         if (activeRef.current !== view.id) return;
         select(
@@ -88,8 +64,7 @@ export function useViewNavigation(
             registry
               .getSnapshot()
               .instances.filter(
-                (item) =>
-                  item.placement === "page" || item.placement === "settings",
+                (item) => item.placement === "page" || item.placement === "settings",
               )
               .at(-1)?.id ??
             null,
@@ -103,19 +78,14 @@ export function useViewNavigation(
     publications.current = snapshot.navigation;
     const created = snapshot.instances.filter(
       (view) =>
-        !known.current.has(view.id) &&
-        (view.placement === "page" || view.placement === "settings"),
+        !known.current.has(view.id) && (view.placement === "page" || view.placement === "settings"),
     );
     known.current = new Set(snapshot.instances.map((view) => view.id));
     const last = created.at(-1);
     if (last) {
       const foreground = restored.current.get(last.id) ?? true;
       restored.current.delete(last.id);
-      if (foreground)
-        select(
-          last.id,
-          fromRoute.current.delete(last.id) ? "existing" : "push",
-        );
+      if (foreground) select(last.id, fromRoute.current.delete(last.id) ? "existing" : "push");
     } else if (activeRef.current && !known.current.has(activeRef.current)) {
       if (publicationChanged) {
         // Keep the stable destination while a connection/publication is unavailable.
@@ -125,16 +95,12 @@ export function useViewNavigation(
       } else
         select(
           snapshot.instances
-            .filter(
-              (view) =>
-                view.placement === "page" || view.placement === "settings",
-            )
+            .filter((view) => view.placement === "page" || view.placement === "settings")
             .at(-1)?.id ?? null,
           "replace",
         );
     }
-    for (const id of scroll.current.keys())
-      if (!known.current.has(id)) scroll.current.delete(id);
+    for (const id of scroll.current.keys()) if (!known.current.has(id)) scroll.current.delete(id);
   }, [snapshot.instances, snapshot.navigation, select]);
   useEffect(() => {
     route.current = () => {
@@ -148,10 +114,8 @@ export function useViewNavigation(
         const href = viewHref(target),
           views = registry.getSnapshot().instances;
         const existing =
-          views.find(
-            (view) =>
-              view.id === history.state?.pakkaView && address(view) === href,
-          ) ?? views.find((view) => address(view) === href);
+          views.find((view) => view.id === history.state?.pakkaView && address(view) === href) ??
+          views.find((view) => address(view) === href);
         if (existing) {
           select(existing.id, "existing");
           return;
@@ -163,8 +127,7 @@ export function useViewNavigation(
           if (prepare)
             void prepare(target)
               .then(() => {
-                if (location.hash === href && registry.hasView(target))
-                  route.current();
+                if (location.hash === href && registry.hasView(target)) route.current();
               })
               .catch(() => {
                 if (location.hash === href)
@@ -199,14 +162,7 @@ export function useViewNavigation(
     return () => cancelAnimationFrame(frame);
   }, [active]);
   function linkClick(event: MouseEvent<HTMLAnchorElement>) {
-    if (
-      event.button ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (event.currentTarget.hash === location.hash) {
       event.preventDefault();
       route.current();
@@ -219,28 +175,26 @@ export function useViewNavigation(
   ) {
     const initial = activeRef.current,
       href = location.hash;
-    if (!ticket.available() && ticket.rediscoverable && prepare)
-      await prepare(ticket.target);
+    if (!ticket.available() && ticket.rediscoverable && prepare) await prepare(ticket.target);
     if (!allowed()) return null;
     const id = ticket.restore();
     if (!id) return null;
     const remembered = lastClose.current;
     if (remembered?.id === ticket.id) {
-      const prior = remembered.previous
-        .filter((k) => visits.current.includes(k))
-        .at(-1);
-      visits.current.splice(
-        prior ? visits.current.indexOf(prior) + 1 : 0,
-        0,
-        id,
-      );
+      const prior = remembered.previous.filter((k) => visits.current.includes(k)).at(-1);
+      visits.current.splice(prior ? visits.current.indexOf(prior) + 1 : 0, 0, id);
       scroll.current.set(id, remembered.scroll);
     }
-    restored.current.set(
-      id,
-      foreground && initial === activeRef.current && href === location.hash,
-    );
+    restored.current.set(id, foreground && initial === activeRef.current && href === location.hash);
     return id;
   }
-  return { active, unavailable, select, linkClick, restore };
+  const lastResourceId =
+    [...visits.current]
+      .reverse()
+      .find((id) =>
+        snapshot.instances.some(
+          (view) => view.id === id && isOpenedWorkView(view, snapshot.navigation),
+        ),
+      ) ?? null;
+  return { active, lastResourceId, unavailable, select, linkClick, restore };
 }

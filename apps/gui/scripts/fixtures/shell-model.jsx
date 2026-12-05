@@ -1,0 +1,225 @@
+import { useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Theme } from "@astryxdesign/core/theme";
+import { neutralTheme } from "@astryxdesign/theme-neutral/built";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { ShellStage, ShellConversationSlots } from "../../src/app/ShellTopBar.js";
+import { WorkspaceNavigation } from "../../src/app/WorkspaceNavigation.js";
+import { FleetUiProvider } from "../../src/features/fleet/FleetUiContext.js";
+import { ModelConnectionsView } from "../../src/features/settings/ModelConnectionsView.js";
+import { UiIcon } from "../../src/sdk/icons.js";
+import "../../src/app/style.css";
+import "../../src/app/workspace.css";
+import "../../src/app/palettes.css";
+
+// Only transport and node inventory are fixtures. The editor, receipts, sidebar and shell run real code.
+const signal = new AbortController().signal;
+const ui = { signal };
+const readingUi = { signal, resource: { source: "pakka", type: "conversation", id: "fixture" } };
+const backgroundUi = { signal };
+const calls = [];
+let version = 1;
+let failWrite = false;
+let pendingReceipt;
+const documentValue = {
+  providers: {
+    custom: {
+      api: "openai-completions",
+      baseUrl: "https://example.invalid/v1",
+      models: [
+        {
+          id: "model-one",
+          name: "Original",
+          reasoning: false,
+          thinkingLevelMap: { high: "high" },
+          cost: { input: 0 },
+          samplingParams: { seed: -3, custom_flag: false },
+        },
+      ],
+    },
+  },
+};
+const connection = {
+  signal,
+  nodeId: "fixture-node",
+  serverId: "fixture-server",
+  sessionId: "fixture-session",
+  origin: location.origin,
+  person: { id: "fixture-person", name: "Fixture", isAdmin: true },
+  serviceFeatures: ["model-connections", "provider-models.list"],
+  workbench: {
+    request: async ({ op }) => {
+      if (op === "list") return { kind: "list", navigation: [] };
+      if (op === "session.list") return { kind: "sessions", sessions: [] };
+      return { kind: "navigation", view: { folders: [], assignments: [] } };
+    },
+  },
+  services: {
+    request: async (request) => {
+      calls.push(structuredClone(request));
+      switch (request.op) {
+        case "model-connections.read":
+          return {
+            configuration: {
+              version: `v${version}`,
+              document: structuredClone(documentValue),
+              protectedPaths: [],
+            },
+          };
+        case "model-catalog.read":
+          return { page: { status: "ready", revision: "catalog1", models: [], nextOffset: null } };
+        case "provider-models.list":
+          return { ids: ["model-one", "discovered-a", "discovered-a", "discovered-b"] };
+        case "model-connections.validate":
+          return { valid: true };
+        case "model-connections.write": {
+          for (const edit of request.change.edits) {
+            let parent = documentValue;
+            for (const key of edit.path.slice(0, -1)) parent = parent[key] ??= {};
+            if (edit.remove) delete parent[edit.path.at(-1)];
+            else parent[edit.path.at(-1)] = structuredClone(edit.value);
+          }
+          version++;
+          pendingReceipt = {
+            requestId: request.change.requestId,
+            actorId: "fixture-person",
+            state: "saved",
+            reload: "ready",
+          };
+          if (failWrite) {
+            failWrite = false;
+            throw Error("Fixture: transport lost after commit");
+          }
+          return { receipt: pendingReceipt };
+        }
+        case "model-connections.lookup":
+          return { receipt: pendingReceipt };
+        default:
+          throw Error(`Unexpected fixture request ${request.op}`);
+      }
+    },
+  },
+};
+const modelView = {
+  id: "models",
+  plugin: "model-settings",
+  view: "connections",
+  title: "提供商与模型",
+  placement: "settings",
+  sourceTitle: "Pakka",
+  ui,
+};
+const readingView = {
+  id: "reading",
+  plugin: "conversations",
+  view: "history",
+  title: "真实远程主机上的长对话标题",
+  placement: "page",
+  sourceTitle: "Pakka",
+  ui: readingUi,
+};
+const state = {
+  instances: [modelView, readingView],
+  navigation: [modelView],
+  entries: [],
+  notices: [],
+};
+const registry = {
+  onClose: () => () => {},
+  hasInstance: (id) => state.instances.some((v) => v.id === id),
+};
+function RetainedTool() {
+  const [count, setCount] = useState(0);
+  return (
+    <IconButton
+      label="用量与调用"
+      data-count={count}
+      onClick={() => setCount((v) => v + 1)}
+      variant="ghost"
+      icon={<UiIcon name="menu" />}
+    />
+  );
+}
+function Fixture() {
+  const [active, setActive] = useState("models"),
+    [collapsed, setCollapsed] = useState(false),
+    [themeMode, setThemeMode] = useState("light");
+  const [mobile, setMobile] = useState(matchMedia("(max-width:760px)").matches);
+  window.shellProbe = {
+    select: setActive,
+    setMobile,
+    setThemeMode,
+    calls,
+    documentValue,
+    failNextWrite: () => {
+      failWrite = true;
+    },
+  };
+  return (
+    <Theme theme={neutralTheme} mode={themeMode}>
+      <FleetUiProvider>
+        <div className="workspace" data-sidebar-collapsed={collapsed}>
+        <WorkspaceNavigation
+          state={state}
+          registry={registry}
+          active={active}
+          connection={connection}
+          account={() => null}
+          mobile={mobile}
+          drawer={false}
+          dismiss={() => {}}
+          expand={() => setCollapsed(false)}
+          select={setActive}
+          linkClick={(e) => e.preventDefault()}
+          restore={async () => null}
+        />
+        <ShellStage
+          active={active === "models" ? modelView : readingView}
+          lastResource={readingView}
+          mobile={mobile}
+          collapsed={collapsed}
+          toggle={() => setCollapsed((v) => !v)}
+          select={setActive}
+        >
+          <main className="main">
+            <div className="page" hidden={active !== "models"}>
+              <ModelConnectionsView ui={ui} bindings={connection} />
+            </div>
+            <div hidden={active !== "reading"}>
+              <ShellConversationSlots
+                ui={readingUi}
+                title={<h1 title={readingView.title}>{readingView.title}</h1>}
+              >
+                <div className="conversation-top-actions">
+                  <RetainedTool />
+                  {[
+                    "阅读宽度",
+                    "搜索对话",
+                    "刷新对话记录",
+                    "我的输入",
+                    "笔记与置顶",
+                    "目录与 preset",
+                    "更多操作",
+                  ].map((label) => (
+                    <IconButton
+                      key={label}
+                      label={label}
+                      variant="ghost"
+                      icon={<UiIcon name="menu" />}
+                    />
+                  ))}
+                </div>
+              </ShellConversationSlots>
+              <p>阅读正文</p>
+            </div>
+            <ShellConversationSlots ui={backgroundUi} title={<h1>后台不能抢占</h1>}>
+              <button type="button">后台按钮</button>
+            </ShellConversationSlots>
+          </main>
+        </ShellStage>
+      </div>
+      </FleetUiProvider>
+    </Theme>
+  );
+}
+createRoot(document.getElementById("root")).render(<Fixture />);

@@ -1,11 +1,11 @@
 {
   "name": "@pakka/gui-app",
-  "version": "0.1.1-alpha03",
+  "version": "0.1.1-alpha04",
   "private": true,
   "type": "module",
   "description": "Pakka GUI Desktop Fleet Workbench & Mobile Companion application built with React 19, Meta StyleX, and Astryx",
   "scripts": {
-    "test": "node --test scripts/test-fleet-integration.mjs scripts/test-m23-security.mjs scripts/test-local-host.mjs scripts/test-standalone.mjs scripts/test-workspace-entry.mjs scripts/test-shell-navigation.mjs scripts/test-model-connections-redesign.mjs",
+    "test": "node --test scripts/test-fleet-integration.mjs scripts/test-m23-security.mjs scripts/test-local-host.mjs scripts/test-standalone.mjs scripts/test-workspace-entry.mjs scripts/test-shell-navigation.mjs scripts/test-model-connections-redesign.mjs scripts/test-profile-identity.mjs",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "dependencies": {

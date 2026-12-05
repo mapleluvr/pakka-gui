@@ -22,10 +22,46 @@ import { ModelConnectionsView } from "./ModelConnectionsView.js";
 import { ModelDefaultsView } from "./ModelDefaultsView.js";
 import { SessionBudgetView } from "./SessionBudgetView.js";
 import { NotificationSettingsView } from "./NotificationSettingsView.js";
+import { AgentPresetsView } from "../profiles/AgentPresetsView.js";
+import { ConversationProfileView } from "../profiles/ConversationProfileView.js";
 import {
   ExtensionSettingsView,
   type ExtensionSettingsBindings,
 } from "./ExtensionSettingsView.js";
+
+export const presetSettings = defineUiPlugin<PakkaConnection>({
+  api: 1,
+  runtime: "react19-astryx0.7.15",
+  id: "agent-presets",
+  version: "0.1.0",
+  title: "Agent Presets",
+  views: [
+    {
+      id: "catalog",
+      title: "Agent Presets",
+      placement: "settings",
+      navigation: true,
+      render: AgentPresetsView,
+    },
+  ],
+});
+
+export const conversationProfiles = defineUiPlugin<PakkaConnection>({
+  api: 1,
+  runtime: "react19-astryx0.7.15",
+  id: "conversation-profile",
+  version: "0.1.0",
+  title: "Conversation Profile",
+  views: [
+    {
+      id: "edit",
+      title: "Conversation Profile",
+      placement: "page",
+      resourceTypes: [{ source: "pakka", type: "conversation" }],
+      render: ConversationProfileView,
+    },
+  ],
+});
 
 export const extensionSettings = defineUiPlugin<ExtensionSettingsBindings>({
   api: 1,

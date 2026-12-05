@@ -22,6 +22,8 @@ cwd 选择器的「新建文件夹」在当前显示的主机目录内创建一�
 
 模型配置采用提供商目录与配置双视图；进入具体模型时隐藏提供商栏，通过八类字段检查台、跨分类 `/` 速跳、原生字段与参考元数据编辑。草稿显示字段 Diff 与撤销，按需显示保存 Dock；受保护字段继续由宿主管理。
 
+Agent Presets 与 Conversation Profile 使用节点公布的 `agent-presets`、`conversation-profile` 能力。旧节点继续使用已有的基础对话配置。全局目录和 Conversation 使用独立的写入回执与草稿，分别绑定当前节点登录和节点、登录、Session、Conversation。传输中断后保留原请求并锁定重复写入。便携文件使用公开 `pakka.agent-preset.v1` 结构。视觉与交互见 [Agent Presets 与 Conversation Profile](../design/GUI-EXPERIENCE.md#agent-presets-与-conversation-profile)。
+
 Windows GUI 使用当前 Windows 用户的 DPAPI（Data Protection API）加密保存按节点签发的登录授权。重开后首次连接会核验节点签名、指纹、已批准端点和到期时间，再复用原授权。原生退出登录、忘记节点、指纹失配和节点 RPC 返回的未授权响应会清除相应本地凭据。其他平台的原生 GUI 及浏览器回退仍使用内存凭据。「设备与访问」中的「我的登录授权」列出当前身份尚未到期、尚未撤销的登录，当前登录位于首行。同一台电脑上的桌面应用、浏览器及再次配对可以各自取得授权。
 
 本目录记录已落地的模块能力边界：

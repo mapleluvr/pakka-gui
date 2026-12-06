@@ -1,11 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
-import {
-  composerDraft,
-  saveComposerDraft,
-  subscribeComposerDraft,
-} from "../fleet/drafts.js";
-import {useFleet} from "../fleet/FleetContext.js";
+import { composerDraft, saveComposerDraft, subscribeComposerDraft } from "../fleet/drafts.js";
+import { useFleet } from "../fleet/FleetContext.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { Dictation } from "./Dictation.js";
 import { ThinkingPicker } from "./ThinkingPicker.js";
@@ -27,19 +23,21 @@ import { dispatchExtensionCommand } from "../../integrations/pakka/extensions.js
 import { useConversationConfiguration } from "./useConversationConfiguration.js";
 import { useExtensionCommand } from "./useExtensionCommand.js";
 import { ConversationSettings } from "./ConversationSettings.js";
-import {
-  useConversationInput,
-  type InputMode,
-} from "./useConversationInput.js";
+import { useConversationInput, type InputMode } from "./useConversationInput.js";
 
-import {
-  inputModeLabel,
-  inputModeDescription,
-  sendLabel,
-} from "./input-labels.js";
+import { inputModeLabel, inputModeDescription, sendLabel } from "./input-labels.js";
 
 export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
-  return <ScopedComposer key={JSON.stringify([props.connection.identity,props.target.sessionId,props.target.conversationId])} {...props} />;
+  return (
+    <ScopedComposer
+      key={JSON.stringify([
+        props.connection.identity,
+        props.target.sessionId,
+        props.target.conversationId,
+      ])}
+      {...props}
+    />
+  );
 }
 function ScopedComposer({
   ui,
@@ -63,15 +61,20 @@ function ScopedComposer({
   running: boolean;
 }) {
   const config = useConversationConfiguration(ui, connection, target, changed);
-  const delivery = useConversationInput(ui, connection, target, changed);
+  const delivery = useConversationInput(ui, connection, target, changed, (text) => {
+    setDraft((current) => (current === text ? "" : current));
+  });
   const extensionCommand = useExtensionCommand(ui, connection, target, changed);
   const { workspaces } = useFleet();
-  const key = useMemo(() => ({
-    nodeId: connection.nodeId ?? "same-origin",
-    personId: connection.person.id,
-    sessionId: target.sessionId,
-    conversationId: target.conversationId,
-  }), [connection.nodeId, connection.person.id, target.sessionId, target.conversationId]);
+  const key = useMemo(
+    () => ({
+      nodeId: connection.nodeId ?? "same-origin",
+      personId: connection.person.id,
+      sessionId: target.sessionId,
+      conversationId: target.conversationId,
+    }),
+    [connection.nodeId, connection.person.id, target.sessionId, target.conversationId],
+  );
   const [draft, setDraft] = useState(() => composerDraft(workspaces, key));
   useLayoutEffect(() => {
     setDraft(composerDraft(workspaces, key));
@@ -87,9 +90,7 @@ function ScopedComposer({
     }
   }, [workspaces, key, draft, connection]);
   const [mode, setMode] = useState<InputMode>(() =>
-    delivery.pending && delivery.pending !== "unreadable"
-      ? delivery.pending.mode
-      : "prompt",
+    delivery.pending && delivery.pending !== "unreadable" ? delivery.pending.mode : "prompt",
   );
   const [picker, setPicker] = useState<"model" | "thinking" | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -102,12 +103,7 @@ function ScopedComposer({
     () => AbortSignal.any([ui.signal, connection.signal]),
     [ui.signal, connection.signal],
   );
-  const busy =
-    disabled ||
-    config.busy ||
-    delivery.busy ||
-    extensionCommand.busy ||
-    resolving;
+  const busy = disabled || config.busy || delivery.busy || extensionCommand.busy || resolving;
   const configurable =
     !!config.configuration?.canConfigure &&
     config.supportsRequests &&
@@ -115,6 +111,8 @@ function ScopedComposer({
     !busy &&
     !running;
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
+  const inlineError =
+    error ?? config.error ?? (delivery.pending ? null : delivery.error) ?? extensionCommand.error;
   function closePicker() {
     setPicker(null);
     input.current?.focus();
@@ -131,7 +129,7 @@ function ScopedComposer({
     }
   }
   const setThinkingOpen = useCallback((open: boolean) => {
-    setPicker(previous => {
+    setPicker((previous) => {
       if (open) return "thinking";
       return previous === "thinking" ? null : previous;
     });
@@ -161,11 +159,7 @@ function ScopedComposer({
     }
   }
   async function submit(selectedMode: InputMode = mode) {
-    if (
-      draft.trim() === "/model" &&
-      !delivery.pending &&
-      !extensionCommand.pending
-    ) {
+    if (draft.trim() === "/model" && !delivery.pending && !extensionCommand.pending) {
       setPicker("model");
       return;
     }
@@ -215,8 +209,7 @@ function ScopedComposer({
           ui,
           text,
           config.currentTarget(),
-          (call, title, effect) =>
-            extensionCommand.run(call, draft, title, effect),
+          (call, title, effect) => extensionCommand.run(call, draft, title, effect),
         );
         if (!alive()) return;
         if (handled) {
@@ -268,8 +261,7 @@ function ScopedComposer({
         .filter((width) => width > 0);
       const actionWidth =
         controls.reduce((sum, width) => sum + width, 0) +
-        Math.max(0, controls.length - 1) *
-          (parseFloat(getComputedStyle(actions).columnGap) || 0);
+        Math.max(0, controls.length - 1) * (parseFloat(getComputedStyle(actions).columnGap) || 0);
       const compactWidth = matchMedia("(max-width: 700px)").matches
         ? width
         : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
@@ -281,13 +273,11 @@ function ScopedComposer({
         parseFloat(style.paddingTop) +
         parseFloat(style.paddingBottom);
       setMultiline(
-        draft.length > 0 &&
-          (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
+        draft.length > 0 && (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
       );
       element.style.height = "0px";
       element.style.height =
-        Math.min(element.scrollHeight, Math.min(240, innerHeight * 0.28)) +
-        "px";
+        Math.min(element.scrollHeight, Math.min(240, innerHeight * 0.28)) + "px";
     };
     update();
     let lastWidth = element.clientWidth;
@@ -520,32 +510,21 @@ function ScopedComposer({
           </div>
         </div>
       </Dialog>
-      {(error ?? config.error ?? delivery.error ?? extensionCommand.error) && (
+      {inlineError && (
         <p role="alert" className="error-text">
-          {error ?? config.error ?? delivery.error ?? extensionCommand.error}
+          {inlineError}
         </p>
       )}
       {extensionCommand.result && (
         <details className="pending-input-original command-result">
-          <summary>
-            命令已返回 · {extensionCommand.result.original.title}
-          </summary>
-          <p className="muted">
-            这里只确认命令返回；后续工作的状态请在所属页面核对。
-          </p>
-          <pre>
-            {JSON.stringify(extensionCommand.result.operation.value, null, 2)}
-          </pre>
-          <p className="identifier">
-            原请求 {extensionCommand.result.original.requestId}
-          </p>
+          <summary>命令已返回 · {extensionCommand.result.original.title}</summary>
+          <p className="muted">这里只确认命令返回；后续工作的状态请在所属页面核对。</p>
+          <pre>{JSON.stringify(extensionCommand.result.operation.value, null, 2)}</pre>
+          <p className="identifier">原请求 {extensionCommand.result.original.requestId}</p>
         </details>
       )}
       {extensionCommand.pending && (
-        <div
-          role="status"
-          className="input-pending flow compact command-pending"
-        >
+        <div role="status" className="input-pending flow compact command-pending">
           {extensionCommand.pending === "unreadable" ? (
             <p>本地命令原请求不可读。请保留记录，当前已阻止重复提交。</p>
           ) : (
@@ -554,9 +533,7 @@ function ScopedComposer({
               <details className="pending-input-original">
                 <summary>原命令 · {extensionCommand.pending.title}</summary>
                 <pre>{extensionCommand.pending.text}</pre>
-                <p className="identifier">
-                  原请求 {extensionCommand.pending.requestId}
-                </p>
+                <p className="identifier">原请求 {extensionCommand.pending.requestId}</p>
               </details>
               <Button
                 label="核对命令原请求"
@@ -566,9 +543,7 @@ function ScopedComposer({
                   setError(null);
                   void extensionCommand.check().then((acceptedText) => {
                     if (alive() && acceptedText !== undefined)
-                      setDraft((current) =>
-                        current === acceptedText ? "" : current,
-                      );
+                      setDraft((current) => (current === acceptedText ? "" : current));
                   });
                 }}
               />
@@ -577,46 +552,39 @@ function ScopedComposer({
         </div>
       )}
       {delivery.pending && (!delivery.busy || delivery.checking) && (
-        <section
-          aria-label="待确认的消息"
-          className="input-pending flow compact"
-        >
+        <section aria-label="待确认的消息" className="input-pending flow compact">
           {delivery.pending === "unreadable" ? (
             <p>本地待核对记录不可读。请保留原记录，当前已阻止重复提交。</p>
           ) : (
             <>
-              <p>还不能确认这条消息是否已送达。</p>
+              <p>
+                {delivery.recovery === "checking"
+                  ? "正在确认这条消息是否送达…"
+                  : "暂时无法确认是否送达，消息已保留。"}
+              </p>
               <details className="pending-input-original">
                 <summary>
-                  {inputModeLabel[delivery.pending.mode]} · 「
-                  {delivery.pending.text.slice(0, 32)}
+                  {inputModeLabel[delivery.pending.mode]} · 「{delivery.pending.text.slice(0, 32)}
                   {delivery.pending.text.length > 32 ? "…" : ""}」
                 </summary>
                 <pre>{delivery.pending.text}</pre>
-                <p className="identifier">
-                  原请求 {delivery.pending.requestId}
-                </p>
+                <p className="identifier">请求 {delivery.pending.requestId}</p>
+                {delivery.error && <p className="muted">{delivery.error}</p>}
               </details>
               {delivery.pending.receiptId || delivery.pending.target ? (
                 <Button
-                  label={
-                    delivery.checking ? "正在查看发送状态…" : "查看发送状态"
-                  }
+                  label={delivery.checking ? "正在查看发送状态…" : "查看发送状态"}
                   variant="ghost"
                   isDisabled={busy}
                   onClick={() => {
                     void delivery.check().then((acceptedText) => {
                       if (alive() && acceptedText !== undefined)
-                        setDraft((current) =>
-                          current === acceptedText ? "" : current,
-                        );
+                        setDraft((current) => (current === acceptedText ? "" : current));
                     });
                   }}
                 />
               ) : (
-                <p className="muted">
-                  原记录缺少提交时的运行绑定，请保留原请求记录。
-                </p>
+                <p className="muted">原记录缺少提交时的运行绑定，请保留原请求记录。</p>
               )}
             </>
           )}

@@ -44,6 +44,7 @@ import {
   storeProfileDraft,
   useProfileMutation,
 } from "./profileState.js";
+import { profileCheckSubject, profileDraftChanges } from "./profileComparison.js";
 import "./profiles.css";
 
 const sections = [
@@ -118,6 +119,11 @@ export function ConversationProfileView({
           { signal },
         )
       ).receipt,
+    (original) => {
+      if (draft && same(draft.profile, original.profile)) store(null);
+      setNotice("保存已确认。");
+      void refresh();
+    },
   );
   const promotion = useProfileMutation(
     profileKey(connection, "catalog-operation"),
@@ -129,6 +135,11 @@ export function ConversationProfileView({
     async (original, signal) =>
       (await connection.services.request({ op: "agent-presets.lookup", original }, { signal }))
         .committed,
+    () => {
+      setDialog(null);
+      setNotice("全局 Preset 保存已确认。");
+      void refresh();
+    },
   );
   function store(next: Draft | null) {
     setDraft(next);
@@ -213,21 +224,26 @@ export function ConversationProfileView({
     !!view?.canConfigure && !offline && !stale && !locked && !connection.signal.aborted;
   const changes = profile ? profileOverrides(profile.source.values, profile.desired) : [];
   const conflicts = profile?.conflicts ?? [];
+  const alternatePresets = presets.filter(({ id }) => id !== profile?.source.id);
   const sourceName =
     presets.find(({ id }) => id === profile?.source.id)?.name ?? profile?.source.id;
   const latestSource =
     profile && view?.latestSource?.id === profile.source.id ? view.latestSource : profile?.source;
-  const nextSource =
-    saved && view?.latestSource ? rebaseConversationProfile(saved, view.latestSource) : saved;
-  const issues =
-    view?.issues.filter(
-      ({ field }) =>
-        !dirty ||
-        (profile &&
-          nextSource &&
-          sameProfileValue(profile.desired[field], nextSource.desired[field])),
-    ) ?? [];
-  const sourceBlocked = !!view?.issues.some(({ blocking }) => blocking) && nextSource !== saved;
+  const checked = view && profileCheckSubject(view);
+  const sourcePending = Boolean(saved && checked && !same(saved, checked));
+  const saveError = mutation.pending ? "" : mutation.error;
+  const issues = view?.issues ?? [];
+  const saveBlocked =
+    Boolean(profile && checked && same(profile, checked)) &&
+    issues.some(({ blocking }) => blocking);
+  const diff = saved && profile ? profileDraftChanges(saved, profile) : null;
+  const diffCount = diff
+    ? diff.fields.length + Number(diff.mode) + Number(diff.source) + Number(diff.conflicts)
+    : 0;
+  const sourceLabel = (value: ProfileSource) =>
+    `${presets.find(({ id }) => id === value.id)?.name ?? value.id} · v${value.revision}`;
+  const modeLabel = (mode: ConversationProfileState["mode"]) =>
+    mode === "append" ? "追加变更" : "独立 Fork";
   const normalizedName = name.trim().normalize("NFKC").toLowerCase();
   const duplicateName = presets.some(
     (preset) => preset.name.normalize("NFKC").toLowerCase() === normalizedName,
@@ -254,7 +270,7 @@ export function ConversationProfileView({
     edit(setConversationProfileMode(profile, mode, latestSource));
   }
   async function save() {
-    if (!profile || !view || !canWrite || issues.some(({ blocking }) => blocking)) return;
+    if (!profile || !view || !canWrite || saveBlocked) return;
     const change: ProfileChange = { target: view.target, requestId: crypto.randomUUID(), profile };
     if (!(await mutation.run(change))) return;
     store(null);
@@ -267,7 +283,7 @@ export function ConversationProfileView({
     const changed = changes.includes(field);
     const staged = saved && !sameProfileValue(profile.desired[field], saved.desired[field]);
     const effective = view?.effective[field];
-    const fieldIssues = issues.filter((issue) => issue.field === field);
+    const fieldIssues = sourcePending ? [] : issues.filter((issue) => issue.field === field);
     if (!overlapping && !changed && !staged && !fieldIssues.length) return null;
     return (
       <div className="profile-field-meta">
@@ -285,14 +301,14 @@ export function ConversationProfileView({
           )}
           {fieldIssues.map((issue) => (
             <span key={issue.code} className="profile-mark" data-tone="warning">
-              {issue.blocking ? "不兼容" : "部分生效"}
+              {issue.blocking ? "配置检查未通过" : "部分选择不可用"}
             </span>
           ))}
         </div>
         {(staged || fieldIssues.length > 0) && saved && (
           <dl className="profile-truth">
             <div>
-              <dt>期望</dt>
+              <dt>{staged ? "本次草稿" : "配置选择"}</dt>
               <dd>{formatProfileValue(profile.desired[field])}</dd>
             </div>
             <div>
@@ -301,7 +317,7 @@ export function ConversationProfileView({
             </div>
             {effective !== undefined && (
               <div>
-                <dt>实际生效</dt>
+                <dt>当前采用</dt>
                 <dd>{formatProfileValue(effective)}</dd>
               </div>
             )}
@@ -407,9 +423,12 @@ export function ConversationProfileView({
         />
       )}
       <div className="profile-scroll">
-        {(loading || error || mutation.error || notice) && (
+        {((loading && !mutation.pending) ||
+          error ||
+          saveError ||
+          (!mutation.pending && notice)) && (
           <div className="profile-feedback" role="status">
-            {loading && "正在读取 Profile…"}
+            {loading && !mutation.pending && "正在读取 Profile…"}
             {error && (
               <>
                 <span>
@@ -419,8 +438,8 @@ export function ConversationProfileView({
                 <Button label="重新连接并读取" variant="ghost" onClick={() => void refresh()} />
               </>
             )}
-            {mutation.error && <span>{mutation.error}</span>}
-            {notice && !error && !mutation.error && <span>{notice}</span>}
+            {saveError && <span>{saveError}</span>}
+            {notice && !error && !saveError && !mutation.pending && <span>{notice}</span>}
           </div>
         )}
         {stale && (
@@ -440,7 +459,7 @@ export function ConversationProfileView({
           <>
             {view?.sourceDeleted && (
               <div className="profile-banner" data-tone="warning">
-                来源 Preset 已删除。此对话保留最后保存的独立配置。
+                来源 Preset 已删除。此对话保留最后保存的配置。
               </div>
             )}
             {conflicts.length > 0 && (
@@ -455,26 +474,91 @@ export function ConversationProfileView({
                 />
               </div>
             )}
-            {sourceBlocked && !dirty && nextSource && (
-              <div className="profile-banner" data-tone="warning" role="status">
-                <span>
-                  来源 v{nextSource.source.revision} 需要调整。当前执行继续使用已保存配置。
-                </span>
-                <Button
-                  label="调整来源更新"
-                  className="profile-control"
-                  variant="ghost"
-                  isDisabled={locked}
-                  onClick={() => edit(nextSource)}
-                />
-              </div>
+            {saved && checked && (sourcePending || issues.length > 0) && (
+              <section
+                className="profile-banner profile-check"
+                data-tone="warning"
+                aria-label="配置可用性检查"
+              >
+                <div>
+                  <strong>{sourcePending ? "来源更新尚未采用" : "当前配置可用性检查"}</strong>
+                  <p>
+                    当前采用：{sourceLabel(saved.source)} · {modeLabel(saved.mode)}
+                  </p>
+                  {sourcePending && (
+                    <p>
+                      本次检查：{sourceLabel(checked.source)} · {modeLabel(checked.mode)}
+                    </p>
+                  )}
+                  {issues.length > 0 && (
+                    <ul>
+                      {issues.map((issue) => (
+                        <li key={issue.code}>
+                          {messageForIssue[issue.code]}{" "}
+                          <span className="profile-mono">{issue.values.join("、")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {sourcePending && !dirty && (
+                  <Button
+                    label="预览来源更新"
+                    className="profile-control"
+                    variant="ghost"
+                    isDisabled={locked}
+                    onClick={() => edit(checked)}
+                  />
+                )}
+              </section>
             )}
-            {issues.map((issue) => (
-              <div key={issue.code} className="profile-banner" data-tone="warning" role="status">
-                {messageForIssue[issue.code]}{" "}
-                <span className="profile-mono">{issue.values.join("、")}</span>
-              </div>
-            ))}
+            {dirty && diff && saved && (
+              <details
+                className="profile-save-preview"
+                open={diff.mode || diff.source || diff.conflicts || undefined}
+              >
+                <summary>本次保存预览 · {diffCount || "有"} 项修改</summary>
+                <dl className="profile-truth">
+                  {diff.mode && (
+                    <div>
+                      <dt>方式</dt>
+                      <dd>
+                        {modeLabel(saved.mode)} → {modeLabel(profile.mode)}
+                      </dd>
+                    </div>
+                  )}
+                  {diff.source && (
+                    <div>
+                      <dt>来源</dt>
+                      <dd>
+                        {sourceLabel(saved.source)} → {sourceLabel(profile.source)}
+                      </dd>
+                    </div>
+                  )}
+                  {diff.conflicts && (
+                    <div>
+                      <dt>待审阅项</dt>
+                      <dd>
+                        {saved.conflicts.map(({ field }) => fieldLabels[field]).join("、") || "无"}{" "}
+                        →{" "}
+                        {profile.conflicts.map(({ field }) => fieldLabels[field]).join("、") ||
+                          "无"}
+                      </dd>
+                    </div>
+                  )}
+                  {diff.fields.map((field) => (
+                    <div key={field}>
+                      <dt>{fieldLabels[field]}</dt>
+                      <dd>
+                        <span>已保存：{formatProfileValue(saved.desired[field])}</span>
+                        <br />
+                        <span>草稿：{formatProfileValue(profile.desired[field])}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
             <div className="profile-split">
               <aside className="profile-source" hidden={narrow && part !== "source"}>
                 <h2>来源与方式</h2>
@@ -488,21 +572,20 @@ export function ConversationProfileView({
                     ? "继承来源更新，保留本对话覆盖。"
                     : "当前对话使用独立快照。"}
                 </p>
-                {presets.length > 0 && (
+                {alternatePresets.length > 0 && (
                   <Selector
-                    label="应用来源 Preset"
-                    value={
-                      presets.some((row) => row.id === profile.source.id) ? profile.source.id : ""
-                    }
+                    label="更换来源 Preset"
+                    placeholder="选择其他 Preset"
+                    value=""
                     isDisabled={locked}
                     controlClassName="profile-control"
                     presentation="adaptive"
-                    options={presets.map(({ id, name, revision }) => ({
+                    options={alternatePresets.map(({ id, name, revision }) => ({
                       value: id,
                       label: `${name} · v${revision}`,
                     }))}
                     onChange={(id) => {
-                      const source = presets.find((row) => row.id === id);
+                      const source = alternatePresets.find((row) => row.id === id);
                       if (source)
                         edit({
                           mode: "append",
@@ -584,44 +667,40 @@ export function ConversationProfileView({
         <footer className="profile-dock">
           {mutation.pending ? (
             <>
-              <span>{mutation.pending === "unreadable" ? "原请求不可读" : "保存结果待核对"}</span>
+              <span>
+                {mutation.pending === "unreadable"
+                  ? "保存记录暂不可读，修改已保留"
+                  : mutation.recovery === "checking"
+                    ? "正在确认保存结果…"
+                    : "暂时无法确认保存结果"}
+              </span>
               <Button
-                label="核对原请求"
+                label="检查 Profile 保存结果"
                 className="profile-control"
                 isDisabled={mutation.busy || mutation.pending === "unreadable"}
-                onClick={() => {
-                  void mutation.run().then((ok) => {
-                    if (ok) {
-                      store(null);
-                      void refresh();
-                    }
-                  });
-                }}
+                onClick={() => void mutation.run()}
               />
             </>
           ) : promotion.pending ? (
             <>
-              <span>全局 Preset 保存结果待核对</span>
+              <span>
+                {promotion.pending === "unreadable"
+                  ? "保存记录暂不可读"
+                  : promotion.recovery === "checking"
+                    ? "正在确认全局 Preset 保存结果…"
+                    : "暂时无法确认全局 Preset 保存结果"}
+              </span>
               <Button
-                label="核对原请求"
+                label="检查全局 Preset 保存结果"
                 className="profile-control"
                 isDisabled={promotion.busy || promotion.pending === "unreadable"}
-                onClick={() => {
-                  void promotion.run().then((ok) => {
-                    if (ok) {
-                      setDialog(null);
-                      void refresh();
-                    }
-                  });
-                }}
+                onClick={() => void promotion.run()}
               />
             </>
           ) : (
             <>
               <span role="status">
-                {offline
-                  ? "离线草稿"
-                  : `${saved && profile ? profileFields.filter((field) => !sameProfileValue(saved.desired[field], profile.desired[field])).length : ""} 项字段草稿`}
+                {offline ? "离线草稿" : diffCount ? `${diffCount} 项待保存` : "有修改待保存"}
               </span>
               <Button
                 label="撤销"
@@ -632,7 +711,7 @@ export function ConversationProfileView({
               <Button
                 label="保存 Profile"
                 className="profile-control"
-                isDisabled={!canWrite || issues.some((issue) => issue.blocking)}
+                isDisabled={!canWrite || saveBlocked}
                 onClick={() => void save()}
               />
             </>

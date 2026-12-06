@@ -101,11 +101,15 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
   }, [slots.activeUi, props.ui]);
   const actions = [
     { label: "重新读取配置", isDisabled: state.busy, onClick: () => void state.refresh(false) },
-    {
-      label: "重载已保存配置",
-      isDisabled: state.busy || !!state.pending,
-      onClick: () => void state.refresh(true),
-    },
+    ...(!state.view || state.view.load === "unavailable"
+      ? []
+      : [
+          {
+            label: "重新加载主机配置",
+            isDisabled: state.busy || Boolean(state.pending),
+            onClick: () => void state.refresh(true),
+          },
+        ]),
   ];
   return (
     <section className="flow model-settings mc-page">
@@ -142,12 +146,28 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
         </p>
       )}
       {state.message && <p role="status">{state.message}</p>}
+      {state.view?.load === "unavailable" && (
+        <section className="mc-warning flow compact" role="status">
+          <p>
+            <strong>主机尚未确认加载此版本</strong> · 已保存的设置仍在，重新加载无需再保存。
+          </p>
+          <div>
+            <Button
+              label="重新加载已保存设置"
+              isDisabled={state.busy || Boolean(state.pending)}
+              onClick={() => void state.refresh(true)}
+            />
+          </div>
+        </section>
+      )}
       {state.pending && (
         <section className="mc-warning flow compact" role="status">
           <p>
             {state.pending === "unreadable"
               ? "原请求记录不可读，请保留本地记录。"
-              : `原保存 ${state.pending.requestId} 结果尚未确认。`}
+              : state.recovery === "checking"
+                ? "正在确认这次保存…"
+                : "暂时无法确认这次保存。"}
             写入已锁定，防止重复提交。
           </p>
           <Button
@@ -685,8 +705,9 @@ function ConnectionEditor({
               </code>
             </h2>
             <span className="mc-badge">
-              {({ override: "目录覆盖", definition: "本地定义" } as Record<string, string>)[layer] ??
-                "新增模型"}
+              {({ override: "目录覆盖", definition: "本地定义" } as Record<string, string>)[
+                layer
+              ] ?? "新增模型"}
             </span>
             <div className="mc-inheritance">
               <span>Pi 默认</span>

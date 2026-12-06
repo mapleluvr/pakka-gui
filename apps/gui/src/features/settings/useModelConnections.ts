@@ -15,6 +15,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 import { readPending, claimPending, clearPending } from "../../integrations/pakka/pending.js";
 
+import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
 import { setModelStatus } from "./modelStatusStore.js";
 export function useModelConnections(ui: UiContext, connection: PakkaConnection) {
   const key = JSON.stringify([
@@ -72,8 +73,8 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       if (alive())
         setMessage(
           result.reload === "ready"
-            ? `已保存 ${target} 并重载。`
-            : `已保存 ${target}，尚未重载。可单独重载已保存配置。`,
+            ? `已保存 ${target}；保存时主机已加载该版本。`
+            : `已保存 ${target}；保存时尚未确认主机加载该版本。`,
         );
       try {
         await read();
@@ -144,7 +145,7 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       if (alive()) setBusy(false);
     }
   }
-  async function lookup() {
+  async function lookup(readSignal = signal()) {
     if (admission.current || !alive()) return;
     setPageFeedback(true);
     const original = restore();
@@ -156,10 +157,11 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
     try {
       const result = await connection.services.request(
         { op: "model-connections.lookup", original },
-        { signal: signal() },
+        { signal: readSignal },
       );
+      readSignal.throwIfAborted();
       if (result.receipt) await accept(result.receipt, original);
-      else if (alive()) setMessage("尚未找到原请求的回执，结果仍未知；未重新提交。");
+      else if (alive()) setMessage(null);
     } catch (reason) {
       if (alive()) setError(describeFailure(reason));
     } finally {
@@ -183,7 +185,9 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
         );
         if (alive())
           setMessage(
-            result.load === "ready" ? "原生配置已重载。" : "重载尚未成功，已保存的配置仍保留。",
+            result.load === "ready"
+              ? "主机已完成重新加载。"
+              : "主机尚未加载成功，已保存的设置仍保留。",
           );
       }
       loading = false;
@@ -199,7 +203,15 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       if (alive()) setBusy(false);
     }
   }
+  const recovery = useOutcomeRecovery({
+    ui,
+    connection,
+    identity: pending && pending !== "unreadable" ? JSON.stringify([key, pending.requestId]) : null,
+    blocked: () => admission.current,
+    lookup,
+  });
   return {
+    recovery,
     pageFeedback,
     clearFeedback,
     epoch,

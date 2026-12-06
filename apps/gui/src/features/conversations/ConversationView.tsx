@@ -1,7 +1,7 @@
 import { ConversationUsage, UsageIcon } from "./ConversationUsage.js";
 import { NotebookTool } from "./notebook/NotebookTool.js";
 import type { EntryRef, SourceAction } from "./notebook/source-actions.js";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConversationInputHistory } from "@pakka/protocol/webui";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import { Button } from "@astryxdesign/core/Button";
@@ -252,9 +252,11 @@ export function ConversationView({
           </details>
         </div>
       </ShellConversationSlots>
-      {resolution?.status === "loaded" &&
-        menuTarget &&
-        contributions?.(resolution.target, menuTarget)}
+      <Suspense fallback={null}>
+        {resolution?.status === "loaded" &&
+          menuTarget &&
+          contributions?.(resolution.target, menuTarget)}
+      </Suspense>
       <section
         ref={scroll}
         className="conversation-reading"

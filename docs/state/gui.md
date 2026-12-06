@@ -4,7 +4,7 @@
 
 Pakka GUI native 应用和前端应用共用 [apps/gui/package.json](../../apps/gui/package.json) 中的产品版本。Windows 原生包通过 `npm run tauri:windows` 生成，预发布命名与 PR 编译要求见 [仓库规范](../../AGENTS.md#2-native-版本与-pr-编译)。
 
-Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvider` 和 `useFleet()`。节点名册使用 `pakka.gui.fleet.v1` 保存显示信息、端点和 TOFU 指纹。工作区草稿与待核对回执分开管理。节点连接使用公开客户端的 `externalAuth` 和宿主管道传输 RPC、SSE、模组资源与原文下载。浏览器同源模式继续通过 Cookie 连接。
+Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvider` 和 `useFleet()`。节点名册使用 `pakka.gui.fleet.v1` 保存显示信息、端点和 TOFU 指纹。工作区草稿与待核对回执分开管理。消息、Profile、模型连接、通知和 Session 预算的未确认写入，可在绑定有效时按原请求有界自动查询。查询不重发写操作；未获确认时保留原请求及写入锁，提供手动查询。历史回执只说明原操作结果，当前设置另行读取。节点连接使用公开客户端的 `externalAuth` 和宿主管道传输 RPC、SSE、模组资源与原文下载。浏览器同源模式继续通过 Cookie 连接。
 
 跨层资源预算分别为 JSON 8 MiB、原生资产 relay 64 MiB、Fleet 单资源缓存准入 32 MiB；进入 Fleet 缓存的资源须满足其准入条件。权威实现见 [原生传输](../../apps/tauri/crates/host-core/src/transport.rs) 与 [资源缓存](../../packages/fleet/src/bundle-store.ts)。模型批量写入上限见下文。
 

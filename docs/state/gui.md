@@ -10,6 +10,8 @@ Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvide
 
 浏览器宿主在加载插件前捕获配对 URI 解析、字符码检查、响应属性读取、流读取、字节复制、UTF-8 解码、JSON 解析和私有 Map 操作，避免插件替换这些原型方法后观察配对码或会话令牌。配对码通过 ASCII base64url 校验后直接组成 JSON 字符串，不向 `toJSON` 钩子传递含令牌的对象；会话响应必须具有自身字段，会话令牌仍遵循 43 字符协议约束。原型攻击回归在独立 JS realm 中运行桥与插件，以保留浏览器原生 Web API 的边界，避免把 Node/Undici 内部对 Node 原型的依赖当作浏览器行为。浏览器与 Rust 宿主的 ping 响应体读取失败保留已有凭据，允许 Fleet 尝试其他已批准端点；签名或节点身份校验失败仍撤销会话。
 
+原生异步请求绑定发起时的登录身份，网络等待后复核原 binding，再取凭据或改状态；晚到请求不能采用重新配对后的授权。插件资源先并发装载和解析、检环，再按依赖顺序创建 Blob；任一失败须等待并发分支收尾并释放资源。设置页与移动端辅助栏按需加载，已挂载视图继续保留编辑现场。实现边界见 [原生宿主](../architecture/NATIVE-HOST.md) 与 [Fleet](../../packages/fleet/README.md)。
+
 应用级扩展写命令在发送请求前保留应用锁和 Conversation 原请求。第二次存储写入失败时撤销尚未发送请求的应用锁；无 `composer` 的旧应用回执由首个接续 Conversation 同步登记所有权，迁移失败时保留原应用回执，不留下 Conversation 副本。
 
 Session 与对话目录提供直接创建 Session、创建对话与分状态空入口；首页和侧栏统一指向「管理 Session 与对话」。界面 Typography、Fleet 控件尺寸、菜单面板和配对/模组/插件空状态遵循 [GUI 交互与视觉契约](../design/GUI-EXPERIENCE.md)。验收范围与实际结果见 [交互整备验证](../verification/INTERACTION-POLISH.md)。

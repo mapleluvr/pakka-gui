@@ -147,6 +147,16 @@ const control = http.createServer((req, res) => {
   }
   reply(res, 404);
 });
+// Reserve the Session before either listener, as the launcher does on first boot.
+writeFileSync(
+  join(data, "launcher-state.json"),
+  JSON.stringify({
+    version: 1,
+    phase: "opening",
+    sessionId: "original",
+  }),
+);
+await new Promise((resolve) => setTimeout(resolve, 450));
 server.listen(0, "127.0.0.1", () => {
   origin = `http://127.0.0.1:${server.address().port}`;
   control.listen(0, "127.0.0.1", () => {

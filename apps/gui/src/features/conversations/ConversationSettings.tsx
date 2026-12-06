@@ -44,11 +44,22 @@ export function ConversationSettings({
     config.unconfirmed ||
     !current?.canConfigure ||
     !config.supportsRequests;
+  const hasProfile =
+    connection.serviceFeatures.includes("conversation-profile") &&
+    !!current?.canConfigure &&
+    !config.unconfirmed;
+  const label = hasProfile ? "Conversation Profile" : "目录与 Agent preset";
   const open = () => {
+    if (hasProfile && ui.resource) {
+      void ui
+        .open({ plugin: "conversation-profile", view: "edit", resource: ui.resource })
+        .catch(() => {
+          ui.notice({ tone: "error", message: "无法打开当前对话的 Profile。" });
+        });
+      return;
+    }
     const pending =
-      config.pending && config.pending !== "unreadable"
-        ? config.pending.selection
-        : undefined;
+      config.pending && config.pending !== "unreadable" ? config.pending.selection : undefined;
     setEditor({
       kind: pending?.kind === "profile" ? "profile" : "cwd",
       cwd:
@@ -74,19 +85,14 @@ export function ConversationSettings({
     <>
       {compact ? (
         <IconButton
-          label="目录与 Agent preset"
+          label={label}
           icon={<SettingsIcon />}
           variant="ghost"
           isDisabled={!current}
           onClick={open}
         />
       ) : (
-        <Button
-          label="目录与 Agent preset"
-          variant="ghost"
-          isDisabled={!current}
-          onClick={open}
-        />
+        <Button label={label} variant="ghost" isDisabled={!current} onClick={open} />
       )}
       <Dialog
         isOpen={!!editor}

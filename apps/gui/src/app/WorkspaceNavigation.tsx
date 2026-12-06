@@ -27,6 +27,7 @@ import {
 } from "./rail/catalog.js";
 import { viewHref } from "../host/links.js";
 import { useModelStatus } from "../features/settings/modelStatusStore.js";
+import { usePresetStatus } from "../features/profiles/presetStatus.js";
 import "./rail/sidebar.css";
 type Ticket = NonNullable<ReturnType<UiRegistry["reopenTicket"]>>;
 type Props = {
@@ -117,6 +118,7 @@ export function WorkspaceNavigation({
       })
     : undefined;
   const modelStatus = useModelStatus(connection);
+  const presetStatus = usePresetStatus(connection);
   const shownUndo =
     undo &&
     (undo.ticket.available() || undo.ticket.rediscoverable) &&
@@ -183,6 +185,12 @@ export function WorkspaceNavigation({
     if (context === "search") hint = e.source ?? hint;
     else if (zone === "bench" && all.bench.filter((x) => x.plugin === e.plugin).length === 1)
       hint = e.source;
+    let settingsStatus;
+    if (e.address === viewHref({ plugin: "model-settings", view: "connections" }))
+      settingsStatus = modelStatus;
+    if (e.address === viewHref({ plugin: "agent-presets", view: "catalog" }))
+      settingsStatus = presetStatus;
+    const badge = settingsStatus?.hasPending ? "待核对" : settingsStatus?.hasDraft && "草稿";
     return (
       <RailRow
         key={e.key}
@@ -213,16 +221,7 @@ export function WorkspaceNavigation({
               : "当前主机设置"
             : undefined)
         }
-        badge={
-          e.plugin === "model-settings" &&
-          e.address === viewHref({ plugin: "model-settings", view: "connections" })
-            ? modelStatus.hasPending
-              ? "待核对"
-              : modelStatus.hasDraft
-                ? "草稿"
-                : undefined
-            : undefined
-        }
+        badge={badge || undefined}
         hold={hold}
         visit={visit}
         action={

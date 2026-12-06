@@ -14,6 +14,8 @@ import {
 import { createUiRegistry, type UiRegistry } from "../host/registry.js";
 import {
   modelSettings,
+  presetSettings,
+  conversationProfiles,
   sessionSettings,
   extensionSettings,
   notificationSettings,
@@ -258,10 +260,15 @@ function Root() {
     const plugins = [
       conversations,
       modelSettings(connection),
+      ...(connection.serviceFeatures.includes("conversation-profile")
+        ? [conversationProfiles]
+        : []),
+      ...(connection.person.role === "admin" && connection.person.resources === "*"
+        ? [presetSettings]
+        : []),
       notificationSettings,
       ...(connection.person.role === "admin" ? [sessionSettings] : []),
-      ...(connection.person.role === "admin" &&
-      connection.person.resources === "*"
+      ...(connection.person.role === "admin" && connection.person.resources === "*"
         ? [peopleSettings]
         : []),
     ];
@@ -286,7 +293,7 @@ function Root() {
         },
       });
     void attached.refresh().catch(() => {
-      if (!connection.signal.aborted)
+      if (!connection.signal.aborted && !connection.isStopping?.())
         registry.notice({
           tone: "warning",
           message: "插件发现未能完成，可手动刷新。",
@@ -350,7 +357,8 @@ function Root() {
           if (
             !attached ||
             extensions.current !== attached ||
-            identity.connection?.signal.aborted
+            identity.connection?.signal.aborted ||
+            identity.connection?.isStopping?.()
           )
             return;
           registry.notice({

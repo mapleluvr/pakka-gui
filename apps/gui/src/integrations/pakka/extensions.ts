@@ -121,7 +121,7 @@ export function attachPakkaExtensions(
   let refreshing: Promise<void> | null = null;
   function report(id: string, generation: string, reason: unknown) {
     const key = `${id}:${generation}`;
-    if (signal.aborted || failures.has(key)) return;
+    if (signal.aborted || connection.isStopping?.() || failures.has(key)) return;
     failures.set(
       key,
       registry.notice({
@@ -433,7 +433,9 @@ export function attachPakkaExtensions(
           try {
             await synchronize();
           } catch (error) {
-            for (const id of [...publications.keys()]) remove(id);
+            if (!connection.isStopping?.()) {
+              for (const id of [...publications.keys()]) remove(id);
+            }
             throw error;
           } finally {
             scope?.changed?.();
@@ -448,7 +450,7 @@ export function attachPakkaExtensions(
     return current;
   }
   const update = () => {
-    if (document.visibilityState === "visible")
+    if (document.visibilityState === "visible" && !connection.isStopping?.())
       void refresh().catch((reason) =>
         report("插件发现", connection.serverId, reason),
       );

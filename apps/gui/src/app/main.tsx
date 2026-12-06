@@ -293,7 +293,7 @@ function Root() {
         },
       });
     void attached.refresh().catch(() => {
-      if (!connection.signal.aborted)
+      if (!connection.signal.aborted && !connection.isStopping?.())
         registry.notice({
           tone: "warning",
           message: "插件发现未能完成，可手动刷新。",
@@ -357,7 +357,8 @@ function Root() {
           if (
             !attached ||
             extensions.current !== attached ||
-            identity.connection?.signal.aborted
+            identity.connection?.signal.aborted ||
+            identity.connection?.isStopping?.()
           )
             return;
           registry.notice({

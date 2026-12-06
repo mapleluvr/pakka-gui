@@ -92,6 +92,7 @@ export class FleetStore {
   private localEnv: LocalHostEnvStatus | null = null;
   private localProfiles: LocalProfileSnapshot[] = [];
   private localBusyProfileId: string | null = null;
+  private localStoppingNodeId: string | null = null;
   private localRefreshing = false;
   private localVersion = 0;
   private captureVersion = 0;
@@ -229,6 +230,7 @@ export class FleetStore {
               nodeName: row.alias || ping.displayName,
               activeEndpoint: ep,
               host: this.host,
+              isStopping: () => this.localStoppingNodeId === id,
               protocol: ping.protocol,
               bundles: this.bundles,
               onModpackUpdate: (report) => {
@@ -554,6 +556,7 @@ export class FleetStore {
     if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
     const before = this.localProfiles.find((p) => p.id === id) ?? null;
     this.localBusyProfileId = id;
+    this.localStoppingNodeId = before?.nodeId ?? null;
     this.emit();
     try {
       const snap = await local.stop(id);
@@ -573,6 +576,7 @@ export class FleetStore {
       }
       return snap;
     } finally {
+      this.localStoppingNodeId = null;
       this.localBusyProfileId = null;
       this.emit();
     }

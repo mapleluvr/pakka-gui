@@ -17,6 +17,7 @@ async function loadFleetModule() {
       contents: `
         export * from "./features/fleet/fleet-store.ts";
         export * from "./features/fleet/LocalHostModal.tsx";
+        export * from "./integrations/pakka/extensions.ts";
       `,
       resolveDir: srcDir,
       sourcefile: "local-host-test-entry.ts",
@@ -67,7 +68,7 @@ function makeMockPing(nodeId, fingerprint, displayName = "Local Pakka") {
 }
 
 test("FleetStore local supervision: start, auto-select, declined stop preserves live connection, graceful stop, and TOFU mismatch", async () => {
-  const { FleetStore, describeLocalError } = await loadFleetModule();
+  const { FleetStore, attachPakkaExtensions, describeLocalError } = await loadFleetModule();
   assert.equal(describeLocalError(new Error("LOCAL_ACTION_DECLINED")), null);
   assert.match(describeLocalError(new Error("LOCAL_STOP_UNSUPPORTED")) ?? "", /外部启动/);
 
@@ -75,6 +76,9 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
   const FP = "ed25519-sha256:" + "1".repeat(64);
   let profileState = "needs_init";
   let declineNextStop = true;
+  let finishStop;
+  let failDiscovery;
+  let discoveryCalls = 0;
   let mismatchNextStart = false;
   const startCalls = [];
   const liveLogins = new Set(["other-device"]);
@@ -152,6 +156,7 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
         };
       },
       stop: async () => {
+        await new Promise((resolve) => { finishStop = resolve; });
         if (declineNextStop) {
           throw new Error("LOCAL_ACTION_DECLINED");
         }
@@ -194,7 +199,7 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
 
   const storage = createMemoryStorage();
   let disposedCount = 0;
-  const mockConnect = async (_ep, signal, _onFail, { nodeId, nodeName }) => {
+  const mockConnect = async (_ep, signal, _onFail, { nodeId, nodeName, isStopping }) => {
     signal.addEventListener(
       "abort",
       () => {
@@ -210,6 +215,12 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
       nodeName,
       person: { id: "owner", name: "Owner", role: "owner" },
       signal,
+      isStopping,
+      extensions: { list: async () => {
+        discoveryCalls += 1;
+        if (discoveryCalls === 1) await new Promise((_, reject) => { failDiscovery = reject; });
+        throw new Error("WebUI operation outcome unconfirmed");
+      } },
       services: { request: async () => ({ kind: "ok" }) },
       workbench: { request: async ({ op }) => {
         if (op === "session.logout") {
@@ -243,12 +254,44 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
     assert.ok(!val.includes("Bearer") && !val.includes("secret"));
   }
 
-  await assert.rejects(() => store.stopLocalProfile("default"), /LOCAL_ACTION_DECLINED/);
-  assert.ok(store.snapshot().activeConnection, "live connection preserved when stop is declined");
-  assert.equal(disposedCount, 0);
+  const notices = [];
+  const window = new EventTarget();
+  window.setInterval = () => 1;
+  window.clearInterval = () => {};
+  Object.assign(globalThis, { window, document: { visibilityState: "visible" } });
+  const attached = attachPakkaExtensions(store.snapshot().activeConnection, {
+    notice: (notice) => { notices.push(notice); return String(notices.length); },
+    dismiss() {},
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    assert.equal(discoveryCalls, 1);
+    const declined = store.stopLocalProfile("default");
+    window.dispatchEvent(new Event("focus"));
+    failDiscovery(new Error("WebUI operation outcome unconfirmed"));
+    await settle();
+    assert.equal(discoveryCalls, 1, "focus while waiting to stop must not start another discovery");
+    assert.deepEqual(notices, [], "an in-flight discovery is not reported as a failure during stop");
+    finishStop();
+    await assert.rejects(declined, /LOCAL_ACTION_DECLINED/);
+    assert.ok(store.snapshot().activeConnection, "live connection preserved when stop is declined");
+    assert.equal(disposedCount, 0);
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    assert.equal(discoveryCalls, 2, "discovery resumes after a cancelled stop");
+    assert.match(notices.at(-1)?.message ?? "", /插件发现/);
+  } finally {
+    attached.dispose();
+    delete globalThis.window;
+    delete globalThis.document;
+  }
 
   declineNextStop = false;
-  const stoppedSnap = await store.stopLocalProfile("default");
+  const stopping = store.stopLocalProfile("default");
+  finishStop();
+  const stoppedSnap = await stopping;
   assert.equal(stoppedSnap.state, "stopped");
   assert.equal(store.snapshot().activeConnection, null);
   assert.equal(disposedCount, 1);

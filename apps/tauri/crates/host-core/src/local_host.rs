@@ -204,6 +204,9 @@ impl LocalSupervisor {
                 .no_proxy()
                 .redirect(Policy::none())
                 .retry(reqwest::retry::never())
+                // An absent loopback listener can consume the full timeout on Windows.
+                // Leave time for localhost's IPv6-to-IPv4 fallback and bound only TCP connect.
+                .connect_timeout(Duration::from_millis(650))
                 .timeout(Duration::from_secs(2))
                 .build()
                 .map_err(|_| HostError::Transport)?,
@@ -730,6 +733,9 @@ impl LocalSupervisor {
                             }
                         }
                     }
+                    // A new launcher reserves its Session before publishing the control endpoint.
+                    // The wait owns the child; an opening record here can be ordinary bootstrap.
+                    Ok(d) if d.snapshot.state == "blocked_unconfirmed_startup" => {}
                     Ok(d) if d.snapshot.state.starts_with("blocked_") => {
                         return Err(HostError::MaintenanceBlocked);
                     }

@@ -28,6 +28,7 @@ export interface FleetConnectionOptions {
   host: GuiNativeHost;
   bundles?: ContentAddressedBundleStore;
   protocol?: Ping["protocol"];
+  isStopping?(): boolean;
   onModpackUpdate?(snap: NodeModpackReport): void;
 }
 
@@ -52,6 +53,7 @@ export interface PakkaConnection {
   readonly extensions: ExtensionClient;
   readonly peopleSettings: PeopleSettings;
   readonly serviceFeatures: readonly string[];
+  isStopping?(): boolean;
   refreshPeopleSettings(): Promise<PeopleSettings>;
   subscribePeopleSettings(listener: () => void): () => void;
 }
@@ -216,7 +218,7 @@ export async function connectPakka(
     },
     serviceFeatures: capabilities.capabilities.features,
     identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
-    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, providerAccountFetch:hostFetch, bundles:node.bundles, protocol:node.protocol,
+    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, providerAccountFetch:hostFetch, bundles:node.bundles, protocol:node.protocol, isStopping:node.isStopping,
       onModpackUpdate(snap: NodeModpackReport) { if (!signal.aborted) { modpack = snap; node.onModpackUpdate?.(snap); } }
     }),
     get modpack() { return modpack; },

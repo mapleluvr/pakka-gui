@@ -12,7 +12,7 @@ use std::{
     fs::{self, File},
     path::PathBuf,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -108,11 +108,25 @@ use pakka_gui_host_core::vault::EncryptedFileVault as DeviceVault;
 #[cfg(not(windows))]
 use pakka_gui_host_core::vault::MemoryVault as DeviceVault;
 
+struct PingSnapshot {
+    ep: String,
+    node_id: Option<String>,
+    started_gen: u64,
+    ep_gen: u64,
+    node_gen: Option<u64>,
+    pinned_before: Option<(String, u64)>,
+    binding_watch: Option<watch::Receiver<()>>,
+}
+
 pub struct Sessions {
     path: PathBuf,
     pins: PinRegistry,
     vault: DeviceVault,
     bindings: BTreeMap<String, (String, watch::Sender<()>)>,
+    next_gen: u64,
+    floor_gen: u64,
+    node_gen: BTreeMap<String, u64>,
+    endpoint_gen: BTreeMap<String, u64>,
     http: NativeTransport,
 }
 impl Sessions {
@@ -132,8 +146,94 @@ impl Sessions {
             #[cfg(not(windows))]
             vault: DeviceVault::default(),
             bindings: BTreeMap::new(),
+            next_gen: 0,
+            floor_gen: 0,
+            node_gen: BTreeMap::new(),
+            endpoint_gen: BTreeMap::new(),
             http: NativeTransport::new()?,
         })
+    }
+    fn node_generation(&self, id: &str) -> u64 {
+        self.node_gen.get(id).copied().unwrap_or(self.floor_gen)
+    }
+    fn endpoint_generation(&self, ep: &str) -> u64 {
+        self.endpoint_gen.get(ep).copied().unwrap_or(self.floor_gen)
+    }
+    fn record_mutation<'a>(
+        &mut self,
+        id: &str,
+        extra_endpoints: impl IntoIterator<Item = &'a str>,
+    ) {
+        self.next_gen = self.next_gen.saturating_add(1);
+        let gen = self.next_gen;
+        if self.node_gen.len() >= 1024 || self.endpoint_gen.len() >= 1024 {
+            self.floor_gen = gen;
+            self.node_gen.clear();
+            self.endpoint_gen.clear();
+        }
+        self.node_gen.insert(id.to_owned(), gen);
+        if let Some((active_ep, _)) = self.bindings.get(id) {
+            self.endpoint_gen.insert(active_ep.clone(), gen);
+        }
+        for ep in self.pins.known_endpoints(id) {
+            self.endpoint_gen.insert(ep, gen);
+        }
+        for ep in extra_endpoints {
+            self.endpoint_gen.insert(ep.to_owned(), gen);
+        }
+    }
+    fn capture_ping_snapshot(&self, ep: &str, node_id: Option<&str>) -> PingSnapshot {
+        let pinned_before = self
+            .pins
+            .at_endpoint(ep)
+            .map(|p| (p.node_id.clone(), self.node_generation(&p.node_id)));
+        let watch_target = node_id.or(pinned_before.as_ref().map(|(id, _)| id.as_str()));
+        let binding_watch = watch_target
+            .and_then(|id| self.bindings.get(id).map(|(_, tx)| tx.subscribe()));
+        PingSnapshot {
+            ep: ep.to_owned(),
+            node_id: node_id.map(str::to_owned),
+            started_gen: self.next_gen,
+            ep_gen: self.endpoint_generation(ep),
+            node_gen: node_id.map(|id| self.node_generation(id)),
+            pinned_before,
+            binding_watch,
+        }
+    }
+    fn is_ping_stale(
+        &self,
+        snap: &PingSnapshot,
+        observed: Option<&GuiNodePingResponse>,
+    ) -> bool {
+        if self.endpoint_generation(&snap.ep) != snap.ep_gen {
+            return true;
+        }
+        if let (Some(id), Some(expected)) = (snap.node_id.as_deref(), snap.node_gen) {
+            if self.node_generation(id) != expected {
+                return true;
+            }
+        }
+        if let Some((old_id, old_gen)) = &snap.pinned_before {
+            if self.node_generation(old_id) != *old_gen {
+                return true;
+            }
+        }
+        if let Some(watch) = &snap.binding_watch {
+            if watch.has_changed().is_err() {
+                return true;
+            }
+        }
+        if let Some(p) = observed {
+            if self.node_generation(&p.node_id) > snap.started_gen {
+                return true;
+            }
+        }
+        if let Some(current_pin) = self.pins.at_endpoint(&snap.ep) {
+            if self.node_generation(&current_pin.node_id) > snap.started_gen {
+                return true;
+            }
+        }
+        false
     }
     fn save(&mut self, pins: PinRegistry) -> Result<()> {
         let f = tempfile::NamedTempFile::new_in(self.path.parent().ok_or(HostError::Vault)?)
@@ -145,36 +245,38 @@ impl Sessions {
         Ok(())
     }
     pub fn revoke(&mut self, id: &str) -> Result<()> {
+        self.record_mutation(id, []);
         self.bindings.remove(id);
         self.vault.revoke_token(id)
     }
     pub fn forget(&mut self, id: &str, expected: &str) -> Result<()> {
         let mut pins = self.pins.clone();
         pins.forget(id, expected)?;
+        self.record_mutation(id, []);
         self.revoke(id)?;
         self.save(pins)
     }
-    pub async fn ping(
+    fn apply_ping_result(
         &mut self,
-        endpoint: &str,
+        ep: &str,
         node_id: Option<&str>,
+        ping_result: Result<GuiNodePingResponse>,
+        update_active_binding: bool,
     ) -> Result<(GuiNodePingResponse, PinStatus)> {
-        let ep = origin(endpoint)?;
-        let check = async {
-            let p = self.http.ping(&ep).await?;
+        let check = (|| -> Result<(GuiNodePingResponse, PinStatus)> {
+            let p = ping_result?;
             let mut pins = self.pins.clone();
-            let status = pins.observe(&p, None, &ep, now_ms())?;
-            if status != PinStatus::VerifiedMatch || self.pins.at_endpoint(&ep).is_none() {
+            let status = pins.observe(&p, None, ep, now_ms())?;
+            if status != PinStatus::VerifiedMatch || self.pins.at_endpoint(ep).is_none() {
                 self.save(pins)?
             }
             Ok((p, status))
-        }
-        .await;
+        })();
         if matches!(
             check,
             Err(HostError::InvalidPing | HostError::FingerprintMismatch)
         ) {
-            if let Some(pin) = self.pins.at_endpoint(&ep) {
+            if let Some(pin) = self.pins.at_endpoint(ep) {
                 let id = pin.node_id.clone();
                 self.revoke(&id)?
             }
@@ -189,7 +291,7 @@ impl Sessions {
         let approved = self
             .pins
             .get(&p.node_id)
-            .is_some_and(|pin| pin.approved_endpoints.contains(&ep));
+            .is_some_and(|pin| pin.approved_endpoints.contains(&ep.to_owned()));
         if node_id.is_some() {
             if self.vault.get_valid_token(&p.node_id, now_ms())?.is_none() {
                 return Err(HostError::Unauthenticated);
@@ -199,14 +301,80 @@ impl Sessions {
             }
             self.bindings
                 .entry(p.node_id.clone())
-                .or_insert_with(|| (ep.clone(), watch::channel(()).0));
+                .or_insert_with(|| (ep.to_owned(), watch::channel(()).0));
         }
-        if approved {
+        if update_active_binding && approved {
             if let Some((active, _)) = self.bindings.get_mut(&p.node_id) {
-                active.clone_from(&ep);
+                active.clone_from(&ep.to_owned());
             }
         }
         Ok((p, status))
+    }
+    pub async fn ping(
+        &mut self,
+        endpoint: &str,
+        node_id: Option<&str>,
+    ) -> Result<(GuiNodePingResponse, PinStatus)> {
+        let ep = origin(endpoint)?;
+        let ping_result = self.http.ping(&ep).await;
+        self.apply_ping_result(&ep, node_id, ping_result, true)
+    }
+    pub async fn ping_shared(
+        sessions: &AsyncMutex<Self>,
+        endpoint: &str,
+        node_id: Option<&str>,
+    ) -> Result<(GuiNodePingResponse, PinStatus)> {
+        let ep = origin(endpoint)?;
+        let (http, snap) = {
+            let guard = sessions.lock().await;
+            (
+                guard.http.clone(),
+                guard.capture_ping_snapshot(&ep, node_id),
+            )
+        };
+        let ping_result = http.ping(&ep).await;
+        let mut guard = sessions.lock().await;
+        if guard.is_ping_stale(&snap, ping_result.as_ref().ok()) {
+            return Err(if node_id.is_some() {
+                HostError::Unauthenticated
+            } else {
+                HostError::LocalStateChanged
+            });
+        }
+        guard.apply_ping_result(&ep, node_id, ping_result, true)
+    }
+    /// Perform ONE signed ping without holding the sessions mutex across network I/O,
+    /// then observe the pin and check whether the node/endpoint already holds a valid login.
+    pub async fn observe_and_check_auth(
+        sessions: &AsyncMutex<Self>,
+        endpoint: &str,
+    ) -> Result<(GuiNodePingResponse, bool)> {
+        let ep = origin(endpoint)?;
+        let (http, snap) = {
+            let guard = sessions.lock().await;
+            (guard.http.clone(), guard.capture_ping_snapshot(&ep, None))
+        };
+        let ping_result = http.ping(&ep).await;
+        let mut guard = sessions.lock().await;
+        if guard.is_ping_stale(&snap, ping_result.as_ref().ok()) {
+            return Err(HostError::LocalStateChanged);
+        }
+        let (p, _) = guard.apply_ping_result(&ep, None, ping_result, true)?;
+        let approved = guard
+            .pins
+            .get(&p.node_id)
+            .is_some_and(|pin| pin.approved_endpoints.contains(&ep));
+        let has_token = guard.vault.get_valid_token(&p.node_id, now_ms())?.is_some();
+        let authorized = approved && has_token;
+        if authorized {
+            guard
+                .bindings
+                .entry(p.node_id.clone())
+                .or_insert_with(|| (ep.clone(), watch::channel(()).0))
+                .0
+                .clone_from(&ep);
+        }
+        Ok((p, authorized))
     }
     pub async fn approve_endpoint(&mut self, id: &str, endpoint: &str) -> Result<()> {
         let ep = origin(endpoint)?;
@@ -254,9 +422,11 @@ impl Sessions {
         self.vault
             .store_token(&p.node_id, issued.secret, issued.expires_at_ms)?;
         self.bindings
-            .insert(pair.node_id, (ep, watch::channel(()).0));
+            .insert(pair.node_id, (ep.clone(), watch::channel(()).0));
+        self.record_mutation(&p.node_id, std::iter::once(ep.as_str()));
         Ok(())
     }
+    #[cfg(test)]
     pub async fn relay(
         &mut self,
         id: &str,
@@ -272,6 +442,40 @@ impl Sessions {
         let relay = self
             .http
             .authorized(&ep, id, &self.vault)?
+            .with_identity(identity.unwrap_or_default())?;
+        Ok((relay, watch))
+    }
+    /// Concurrent-safe relay preparation: performs the mandatory signed GET /pakka-webui/ping
+    /// without holding the global Sessions mutex across network I/O, then verifies the
+    /// originating login binding is still active before mutating state or reading credentials.
+    pub async fn relay_shared(
+        sessions: &AsyncMutex<Self>,
+        id: &str,
+        identity: Option<IdentityBinding>,
+    ) -> Result<(AuthorizedRelay, watch::Receiver<()>)> {
+        let (ep, watch, snap, http) = {
+            let guard = sessions.lock().await;
+            let (ep, tx) = guard.bindings.get(id).ok_or(HostError::Unauthenticated)?;
+            let ep = ep.clone();
+            let watch = tx.subscribe();
+            let snap = guard.capture_ping_snapshot(&ep, Some(id));
+            (ep, watch, snap, guard.http.clone())
+        };
+        let ping_result = http.ping(&ep).await;
+        let mut guard = sessions.lock().await;
+        if watch.has_changed().is_err() || guard.is_ping_stale(&snap, ping_result.as_ref().ok()) {
+            return Err(HostError::Unauthenticated);
+        }
+        let (p, _) = guard.apply_ping_result(&ep, None, ping_result, false)?;
+        if p.node_id != id {
+            return Err(HostError::FingerprintMismatch);
+        }
+        if watch.has_changed().is_err() {
+            return Err(HostError::Unauthenticated);
+        }
+        let relay = guard
+            .http
+            .authorized(&ep, id, &guard.vault)?
             .with_identity(identity.unwrap_or_default())?;
         Ok((relay, watch))
     }

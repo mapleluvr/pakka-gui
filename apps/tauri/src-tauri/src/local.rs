@@ -83,12 +83,10 @@ impl LocalState {
                 snap.node_id.as_deref(),
                 detail.boot_id.as_deref(),
             ) {
-                let already_authorized = sessions
-                    .lock()
-                    .await
-                    .ping(origin, Some(node_id))
-                    .await
-                    .is_ok();
+                let already_authorized =
+                    Sessions::ping_shared(sessions, origin, Some(node_id))
+                        .await
+                        .is_ok();
                 if already_authorized {
                     return Ok(StartPlan::AuthorizedAttach {
                         pakka_home: p.pakka_home,
@@ -260,8 +258,7 @@ impl LocalState {
             .origin
             .clone()
             .ok_or(HostError::InvalidInput)?;
-        let mut sessions = sessions.lock().await;
-        let (ping, _) = sessions.ping(&origin, None).await?;
+        let (ping, already_authorized) = Sessions::observe_and_check_auth(sessions, &origin).await?;
         if started.profile.node_id.as_deref() != Some(&ping.node_id)
             || started.profile.fingerprint.as_deref() != Some(&ping.fingerprint)
         {
@@ -277,20 +274,18 @@ impl LocalState {
                 return Err(HostError::LocalStateChanged);
             }
         }
-        let paired = match sessions.ping(&origin, Some(&ping.node_id)).await {
-            Ok(_) => false,
-            Err(HostError::Unauthenticated | HostError::EndpointNotApproved) => {
-                if matches!(plan, StartPlan::AuthorizedAttach { .. }) {
-                    return Err(HostError::LocalStateChanged);
-                }
-                let pairing = self.supervisor.pairing(&p, &origin, &ping.boot_id).await?;
-                if pairing.node_id != ping.node_id || pairing.fingerprint != ping.fingerprint {
-                    return Err(HostError::FingerprintMismatch);
-                }
-                sessions.exchange(pairing, &origin).await?;
-                true
+        let paired = if already_authorized {
+            false
+        } else {
+            if matches!(plan, StartPlan::AuthorizedAttach { .. }) {
+                return Err(HostError::LocalStateChanged);
             }
-            Err(e) => return Err(e),
+            let pairing = self.supervisor.pairing(&p, &origin, &ping.boot_id).await?;
+            if pairing.node_id != ping.node_id || pairing.fingerprint != ping.fingerprint {
+                return Err(HostError::FingerprintMismatch);
+            }
+            sessions.lock().await.exchange(pairing, &origin).await?;
+            true
         };
         Ok(LocalStartResult {
             profile: started.profile,

@@ -1,6 +1,6 @@
 import {
   ContentAddressedBundleStore,
-  MemoryBundleStorage,
+  IndexedDBBundleStorage,
   WorkspaceStore,
   GlobalAttentionInbox,
   endpointOrigin,
@@ -77,7 +77,7 @@ function failureStatus(error: string): Status {
 
 export class FleetStore {
   readonly hostKind: Runtime["kind"];
-  readonly bundles = new ContentAddressedBundleStore(new MemoryBundleStorage());
+  readonly bundles = new ContentAddressedBundleStore(new IndexedDBBundleStorage());
   readonly workspaces = new WorkspaceStore();
   readonly inbox = new GlobalAttentionInbox();
   private readonly rows = new Map<string, FleetNodeView>();
@@ -123,7 +123,10 @@ export class FleetStore {
       nodes,
       activeNodeId: this.active,
       activeConnection: (this.active && this.connections.get(this.active)) || null,
-      connecting: (this.active !== null && this.active === this.loggingOut) || node?.status === "connecting" || node?.status === "reconnecting",
+      connecting:
+        (this.active !== null && this.active === this.loggingOut) ||
+        node?.status === "connecting" ||
+        node?.status === "reconnecting",
       connectionError: node?.lastError ?? null,
       tofuAlert: this.alert,
       pendingPair: this.pair,
@@ -292,7 +295,13 @@ export class FleetStore {
   confirmPair = async (id: string, endpoint: string) => {
     const preview = this.pair,
       ep = endpointOrigin(endpoint);
-    if (this.loggingOut || this.pairing || !preview || preview.id !== id || !preview.endpoints.includes(ep))
+    if (
+      this.loggingOut ||
+      this.pairing ||
+      !preview ||
+      preview.id !== id ||
+      !preview.endpoints.includes(ep)
+    )
       throw Error("配对预览已失效。");
     const selection = this.selectionVersion,
       capture = this.captureVersion;
@@ -435,15 +444,22 @@ export class FleetStore {
     this.inbox.dismiss(target, id);
     this.emit();
   };
-  refreshLocalHost = async () => {
+  refreshLocalHost = async (options?: { reuseEnv?: boolean }) => {
     const local = this.host.local;
     if (!local) return;
     const ver = ++this.localVersion;
     this.localRefreshing = true;
     this.emit();
     try {
-      const env = await local.envInspect();
-      const profiles = env.supported ? await local.profilesList() : [];
+      const canReuseEnv =
+        options?.reuseEnv === true &&
+        this.localEnv?.supported === true &&
+        Boolean(this.localEnv.resolvedNodePath) &&
+        Boolean(this.localEnv.resolvedGlobalCliPath);
+      const [env, rawProfiles] = canReuseEnv
+        ? [this.localEnv!, await local.profilesList()]
+        : await Promise.all([local.envInspect(), local.profilesList().catch(() => [])]);
+      const profiles = env.supported ? rawProfiles : [];
       if (ver === this.localVersion) {
         this.localEnv = env;
         this.localProfiles = profiles;

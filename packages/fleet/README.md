@@ -23,4 +23,6 @@ const result = new ModpackNegotiator().negotiate(manifest, route.ping.protocol);
 - `TokenVault.storeToken` 的第五个参数 `personId` 来自已核对身份的签发响应，须与凭据一起保存。`fetchAuthorized` 校验节点和指纹并从同一凭据记录注入 `Authorization` 和 `X-Pakka-Person`。Fleet 为请求设置当前路由的 `X-Pakka-Server` 和 `X-Pakka-Node`。原生宿主应在原生边界完成授权头注入。浏览器内存实现使用 `credentials: "omit"` 与 `redirect: "error"`。v1 的签名覆盖身份、启动 ID 和时间戳。Bearer 传输的机密性及对主动转发的防护依赖 HTTPS 或受保护的网络通道。
 - 同一个 `ContentAddressedBundleStore` 可以跨节点复用。`load(asset, fleet.assetSource(...))` 核验下载及存储命中字节。通过 `BundleStorage` 接入 IndexedDB 或原生存储。`materialize(facet, source, blobHost)` 生成入口及样式 URL，挂载结束调用返回值的 `dispose()`。JS 的相对字面量导入仅能指向清单内资源，裸包名与子路径交给 Import Map。循环 Blob 模块图和计算式动态导入会产生显式错误。CSS 的相对 `@import` 和 `url(...)` 按所在样式表的目录解析，递归核验清单内的样式和资源，再转换为 Blob URL。纯片段引用（如 `#local`）保持原样，清单内资源的片段随 Blob URL 保留；HTTP(S)、协议相对、data、blob URL 及根路径引用均以 `external-asset-reference` 拒绝。
 
+资源物化先并行下载并核验、解析依赖图，检测循环并形成拓扑顺序后，再自底向上创建 Blob。共享依赖复用同一图节点；下载/解析失败会等待已启动分支收尾，发布阶段失败会回收已经创建的 URL，成功后的资源由 `dispose()` 释放。
+
 在仓库根目录运行 `tsc -p packages/fleet/tsconfig.json` 后执行 `node --test packages/fleet/test/*.test.ts`。用例通过公开包入口加载编译产物，并以临时回环端口模拟独立 Pakka 节点及同一节点的多个网络路径。

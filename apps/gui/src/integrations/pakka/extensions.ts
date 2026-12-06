@@ -6,10 +6,7 @@ import {
   type UiViewProps,
   type ViewTarget,
 } from "@pakka/webui-sdk";
-import {
-  bindExtensionService,
-  type ExtensionServiceBinding,
-} from "@pakka/client/extensions";
+import { bindExtensionService, type ExtensionServiceBinding } from "@pakka/client/extensions";
 import {
   decodeValue,
   type ExtensionAction,
@@ -22,17 +19,18 @@ import type { EntryItem, UiRegistry } from "../../host/registry.js";
 import { requestSignal, type PakkaConnection } from "./connection.js";
 import { conversationReference, conversationResource } from "./resources.js";
 
-import {ModpackReports, materializeExtension, readModpack, type NodeModpackReport} from "./modpack.js";
-import type {GuiModpackEntry} from "@pakka/gui-fleet";
+import {
+  ModpackReports,
+  materializeExtension,
+  readModpack,
+  type NodeModpackReport,
+} from "./modpack.js";
+import type { GuiModpackEntry } from "@pakka/gui-fleet";
 
 /** Integration namespace avoids collisions with bundled and GUI-only contributions. */
 export const extensionUiId = (id: string) => `extension:${id}`;
 
-function stylesheet(
-  url: string,
-  signal: AbortSignal,
-  links: HTMLLinkElement[],
-): Promise<void> {
+function stylesheet(url: string, signal: AbortSignal, links: HTMLLinkElement[]): Promise<void> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const link = document.createElement("link");
@@ -53,10 +51,7 @@ function stylesheet(
     document.head.append(link);
   });
 }
-async function moduleAt(
-  url: string,
-  signal: AbortSignal,
-): Promise<Record<string, unknown>> {
+async function moduleAt(url: string, signal: AbortSignal): Promise<Record<string, unknown>> {
   signal.throwIfAborted();
   let abort = () => {};
   try {
@@ -84,12 +79,7 @@ export interface PakkaExtensions {
   refresh(): Promise<void>;
   prepare(target: ViewTarget): Promise<void>;
   pageTarget(target: AgentRef, extension: string, view: string): ViewTarget;
-  runEntry(
-    target: AgentRef,
-    extension: string,
-    entry: string,
-    signal: AbortSignal,
-  ): Promise<void>;
+  runEntry(target: AgentRef, extension: string, entry: string, signal: AbortSignal): Promise<void>;
   entries(): readonly EntryItem[];
   forConversation(scope: ConversationExtensionScope): PakkaExtensions;
   dispose(): void;
@@ -100,7 +90,7 @@ export function attachPakkaExtensions(
   connection: PakkaConnection,
   registry: UiRegistry,
   scope?: ConversationExtensionScope,
-  reports = new ModpackReports(report => connection.onModpackUpdate?.(report)),
+  reports = new ModpackReports((report) => connection.onModpackUpdate?.(report)),
 ): PakkaExtensions {
   const reportScope = Symbol();
   const lifetime = new AbortController();
@@ -112,10 +102,7 @@ export function attachPakkaExtensions(
     scope ? `conversation:${scope.instanceId}:${id}` : extensionUiId(id);
   const publications = new Map<string, string>();
   const children = new Set<PakkaExtensions>();
-  const restored = new Map<
-    string,
-    { resource: string; loading: Promise<void>; release(): void }
-  >();
+  const restored = new Map<string, { resource: string; loading: Promise<void>; release(): void }>();
   const failures = new Map<string, string>();
   let backend = new Map<string, ExtensionRegistration>();
   let refreshing: Promise<void> | null = null;
@@ -135,7 +122,10 @@ export function attachPakkaExtensions(
     publications.delete(id);
     registry.remove(pluginId(id));
   }
-  async function publish(row: ExtensionRegistration, pack?: {report: NodeModpackReport; entry: GuiModpackEntry}) {
+  async function publish(
+    row: ExtensionRegistration,
+    pack?: { report: NodeModpackReport; entry: GuiModpackEntry },
+  ) {
     const requirement = row.manifest.facets.webui;
     assertUiRuntime(requirement);
     if (!requirement) throw new Error("UI 声明缺失。");
@@ -170,7 +160,8 @@ export function attachPakkaExtensions(
           path,
           scope?.target,
         );
-      if (pack) bundle = await materializeExtension(connection, pack.report, pack.entry, scope?.target);
+      if (pack)
+        bundle = await materializeExtension(connection, pack.report, pack.entry, scope?.target);
       loading.throwIfAborted();
       const [module] = await Promise.all([
         moduleAt(bundle?.entryUrl ?? url(requirement.entry), loading),
@@ -184,16 +175,10 @@ export function attachPakkaExtensions(
       const id = pluginId(row.manifest.id);
       const renderExport = (name: string) => {
         const component = module[name];
-        if (
-          !component ||
-          (typeof component !== "function" && typeof component !== "object")
-        )
+        if (!component || (typeof component !== "function" && typeof component !== "object"))
           throw new Error(`缺少 React 界面出口：${name}`);
         return (props: UiViewProps<ExtensionServiceBinding>) => {
-          if (
-            scope &&
-            props.ui.resource?.id !== conversationResource(scope.target).id
-          )
+          if (scope && props.ui.resource?.id !== conversationResource(scope.target).id)
             throw new Error("插件资源与服务绑定不符。");
           return createElement(
             component as ComponentType<UiViewProps<ExtensionServiceBinding>>,
@@ -209,11 +194,7 @@ export function attachPakkaExtensions(
         if (view.slot === "page" || view.slot === "settings") {
           location.hash = viewHref(
             scope
-              ? (scope.pageTarget ?? pageTarget)(
-                  scope.target,
-                  row.manifest.id,
-                  view.id,
-                )
+              ? (scope.pageTarget ?? pageTarget)(scope.target, row.manifest.id, view.id)
               : { plugin: id, view: view.id },
           );
         } else
@@ -242,14 +223,11 @@ export function attachPakkaExtensions(
                   location: entry.location,
                   async run(props: UiViewProps<ExtensionServiceBinding>) {
                     active.throwIfAborted();
-                    if (entry.interface)
-                      await openInterface(props.ui, entry.interface);
+                    if (entry.interface) await openInterface(props.ui, entry.interface);
                     else
-                      await (
-                        handler as (
-                          props: UiViewProps<ExtensionServiceBinding>,
-                        ) => unknown
-                      )(props);
+                      await (handler as (props: UiViewProps<ExtensionServiceBinding>) => unknown)(
+                        props,
+                      );
                     active.throwIfAborted();
                     props.ui.signal.throwIfAborted();
                   },
@@ -264,10 +242,7 @@ export function attachPakkaExtensions(
           : {}),
         views: views.map((view) => {
           const component = module[view.export];
-          if (
-            !component ||
-            (typeof component !== "function" && typeof component !== "object")
-          )
+          if (!component || (typeof component !== "function" && typeof component !== "object"))
             throw new Error(`缺少 React 界面出口：${view.export}`);
           // The approved module declares the shared React contract. React also accepts memo/forwardRef objects;
           // invalid render values are contained by the instance error boundary, not treated as an authority check.
@@ -278,8 +253,7 @@ export function attachPakkaExtensions(
             navigation: scope ? false : view.navigation,
             render: (props: UiViewProps<ExtensionServiceBinding>) => {
               if (scope) {
-                const reference =
-                  props.ui.resource && conversationReference(props.ui.resource);
+                const reference = props.ui.resource && conversationReference(props.ui.resource);
                 if (
                   !reference ||
                   reference.sessionId !== scope.target.sessionId ||
@@ -288,9 +262,7 @@ export function attachPakkaExtensions(
                   throw new Error("插件地址与服务绑定的 Conversation 不符。");
               }
               return createElement(
-                component as ComponentType<
-                  UiViewProps<ExtensionServiceBinding>
-                >,
+                component as ComponentType<UiViewProps<ExtensionServiceBinding>>,
                 props,
               );
             },
@@ -303,30 +275,19 @@ export function attachPakkaExtensions(
             {
               id: command.id,
               title: command.title,
-              async run(
-                { ui }: UiViewProps<ExtensionServiceBinding>,
-                text: string,
-              ) {
+              async run({ ui }: UiViewProps<ExtensionServiceBinding>, text: string) {
                 if (text.trim()) throw new Error("此界面命令不接受参数。");
                 if (view.slot === "page" || view.slot === "settings") {
-                  const target = scope?.pageTarget?.(
-                    scope.target,
-                    row.manifest.id,
-                    view.id,
-                  );
+                  const target = scope?.pageTarget?.(scope.target, row.manifest.id, view.id);
                   if (target || !scope) {
-                    location.hash = viewHref(
-                      target ?? { plugin: id, view: view.id },
-                    );
+                    location.hash = viewHref(target ?? { plugin: id, view: view.id });
                     return;
                   }
                 }
                 await ui.open({
                   plugin: id,
                   view: view.id,
-                  ...(scope
-                    ? { resource: conversationResource(scope.target) }
-                    : {}),
+                  ...(scope ? { resource: conversationResource(scope.target) } : {}),
                 });
               },
             },
@@ -357,8 +318,14 @@ export function attachPakkaExtensions(
     }
   }
   async function synchronize() {
-    const pack = connection.hostBridge && connection.nodeId ? await readModpack(connection) : undefined;
-    const compatible = new Map<string,GuiModpackEntry>();
+    const [pack, rows] = await Promise.all([
+      connection.hostBridge && connection.nodeId
+        ? readModpack(connection)
+        : Promise.resolve(undefined),
+      connection.extensions.list(scope?.target, { signal }),
+    ]);
+    signal.throwIfAborted();
+    const compatible = new Map<string, GuiModpackEntry>();
     if (pack) {
       for (const error of pack.errors)
         report(error.id, pack.manifest.bootId, new Error(error.message));
@@ -367,33 +334,29 @@ export function attachPakkaExtensions(
         if (item.verdict === "compatible") compatible.set(item.id, entry);
         if (item.verdict === "degraded-ui-unsupported") {
           const reason = new Error(`${item.reason.code}: ${item.reason.required}`);
-          report(item.id,entry.generation,reason);
-          pack.errors.push({id:item.id,message:reason.message});
+          report(item.id, entry.generation, reason);
+          pack.errors.push({ id: item.id, message: reason.message });
         }
       }
       if (!signal.aborted) {
         reports.update(reportScope, pack);
       }
     }
-    const rows = await connection.extensions.list(scope?.target, { signal });
-    signal.throwIfAborted();
     backend = new Map(
-      rows
-        .filter((row) => row.facet === "backend")
-        .map((row) => [row.manifest.id, row]),
+      rows.filter((row) => row.facet === "backend").map((row) => [row.manifest.id, row]),
     );
     const webui = new Map(
       rows
-        .filter((row) => row.facet === "webui" && (!pack || compatible.get(row.manifest.id)?.generation === row.generation))
+        .filter(
+          (row) =>
+            row.facet === "webui" &&
+            (!pack || compatible.get(row.manifest.id)?.generation === row.generation),
+        )
         .map((row) => [row.manifest.id, row]),
     );
     for (const [id, generation] of publications) {
       const current = webui.get(id);
-      if (
-        !current ||
-        current.phase !== "ready" ||
-        current.generation !== generation
-      ) {
+      if (!current || current.phase !== "ready" || current.generation !== generation) {
         try {
           remove(id);
         } catch (reason) {
@@ -401,23 +364,31 @@ export function attachPakkaExtensions(
         }
       }
     }
-    for (const row of webui.values()) {
-      if (signal.aborted) return;
-      if (
-        row.phase !== "ready" ||
-        publications.get(row.manifest.id) === row.generation
-      )
-        continue;
-      try {
-        await publish(row, pack ? {report:pack,entry:compatible.get(row.manifest.id)!} : undefined);
-      } catch (reason) {
-        report(row.manifest.id, row.generation, reason);
-        pack?.errors.push({id:row.manifest.id,message:reason instanceof Error ? reason.message : "插件加载失败"});
-      }
+    const toPublish = [...webui.values()].filter(
+      (row) => row.phase === "ready" && publications.get(row.manifest.id) !== row.generation,
+    );
+    if (toPublish.length && !signal.aborted) {
+      await Promise.all(
+        toPublish.map(async (row) => {
+          if (signal.aborted) return;
+          try {
+            await publish(
+              row,
+              pack ? { report: pack, entry: compatible.get(row.manifest.id)! } : undefined,
+            );
+          } catch (reason) {
+            report(row.manifest.id, row.generation, reason);
+            pack?.errors.push({
+              id: row.manifest.id,
+              message: reason instanceof Error ? reason.message : "插件加载失败",
+            });
+          }
+        }),
+      );
     }
     if (pack && !signal.aborted) {
       pack.loadedIds = [...publications.keys()];
-      reports.update(reportScope,pack);
+      reports.update(reportScope, pack);
     }
   }
   function refresh() {
@@ -451,22 +422,15 @@ export function attachPakkaExtensions(
   }
   const update = () => {
     if (document.visibilityState === "visible" && !connection.isStopping?.())
-      void refresh().catch((reason) =>
-        report("插件发现", connection.serverId, reason),
-      );
+      void refresh().catch((reason) => report("插件发现", connection.serverId, reason));
   };
   const timer = window.setInterval(update, 10000);
   window.addEventListener("focus", update);
-  function pageTarget(
-    target: AgentRef,
-    extension: string,
-    view: string,
-  ): ViewTarget {
+  function pageTarget(target: AgentRef, extension: string, view: string): ViewTarget {
     // An addressable page owns an independently resolved scope. Closing the conversation tab leaves the page alive.
     const resource = conversationResource(target);
     const owner =
-      [...restored].find(([, r]) => r.resource === resource.id)?.[0] ??
-      crypto.randomUUID();
+      [...restored].find(([, r]) => r.resource === resource.id)?.[0] ?? crypto.randomUUID();
     return { plugin: `conversation:${owner}:${extension}`, view, resource };
   }
   const api: PakkaExtensions = {
@@ -481,38 +445,29 @@ export function attachPakkaExtensions(
         signal.throwIfAborted();
         const action = registry
           .getSnapshot()
-          .entries.find(
-            (item) => item.plugin === destination.plugin && item.id === entry,
-          );
+          .entries.find((item) => item.plugin === destination.plugin && item.id === entry);
         if (!action) throw new Error("插件入口当前不可用。");
         await action.run();
       } finally {
         if (
           !registry
             .getSnapshot()
-            .instances.some((item) =>
-              item.plugin.startsWith(`conversation:${owner}:`),
-            )
+            .instances.some((item) => item.plugin.startsWith(`conversation:${owner}:`))
         )
           restored.get(owner)?.release();
       }
     },
     async prepare(destination) {
       if (registry.hasView(destination) || scope) return;
-      const match =
-        /^conversation:([a-f0-9-]{36}):([a-zA-Z0-9][a-zA-Z0-9._-]*)$/.exec(
-          destination.plugin,
-        );
+      const match = /^conversation:([a-f0-9-]{36}):([a-zA-Z0-9][a-zA-Z0-9._-]*)$/.exec(
+        destination.plugin,
+      );
       if (!match || !destination.resource) return;
       const reference = conversationReference(destination.resource);
-      const resource = JSON.stringify([
-        reference.sessionId,
-        reference.conversationId,
-      ]);
+      const resource = JSON.stringify([reference.sessionId, reference.conversationId]);
       const previous = restored.get(match[1]!);
       if (previous) {
-        if (previous.resource !== resource)
-          throw new Error("插件地址的 Conversation 身份不符。");
+        if (previous.resource !== resource) throw new Error("插件地址的 Conversation 身份不符。");
         await previous.loading;
         return;
       }
@@ -523,16 +478,20 @@ export function attachPakkaExtensions(
           { signal },
         );
         signal.throwIfAborted();
-        if (resolution.status !== "loaded")
-          throw new Error("原 Conversation 当前不可用于此插件。");
+        if (resolution.status !== "loaded") throw new Error("原 Conversation 当前不可用于此插件。");
         const owner = match[1]!;
-        const child = attachPakkaExtensions(connection, registry, {
-          target: resolution.target,
-          signal,
-          instanceId: owner,
-          independentPage: true,
-          pageTarget,
-        },reports);
+        const child = attachPakkaExtensions(
+          connection,
+          registry,
+          {
+            target: resolution.target,
+            signal,
+            instanceId: owner,
+            independentPage: true,
+            pageTarget,
+          },
+          reports,
+        );
         let unsubscribe = () => {};
         const owned: PakkaExtensions = {
           ...child,
@@ -548,9 +507,7 @@ export function attachPakkaExtensions(
         unsubscribe = registry.onClose((view) => {
           if (
             view.plugin.startsWith(prefix) &&
-            !registry
-              .getSnapshot()
-              .instances.some((item) => item.plugin.startsWith(prefix))
+            !registry.getSnapshot().instances.some((item) => item.plugin.startsWith(prefix))
           )
             owned.dispose();
         });
@@ -571,10 +528,15 @@ export function attachPakkaExtensions(
       }
     },
     forConversation(input) {
-      const child = attachPakkaExtensions(connection, registry, {
-        ...input,
-        pageTarget,
-      },reports);
+      const child = attachPakkaExtensions(
+        connection,
+        registry,
+        {
+          ...input,
+          pageTarget,
+        },
+        reports,
+      );
       const owned = {
         ...child,
         dispose() {
@@ -613,8 +575,7 @@ export function attachPakkaExtensions(
         } catch (reason) {
           errors.push(reason);
         }
-      if (errors.length)
-        throw new AggregateError(errors, "插件界面清理未确认。");
+      if (errors.length) throw new AggregateError(errors, "插件界面清理未确认。");
     },
   };
   return api;
@@ -632,10 +593,7 @@ export async function dispatchExtensionCommand(
     effect: ExtensionAction["effect"],
   ) => Promise<void>,
 ): Promise<boolean> {
-  const match =
-    /^\/((?:[a-z][a-z0-9-]{0,63}:)?[a-z][a-z0-9-]{0,63})(?:\s+([\s\S]*))?$/.exec(
-      text,
-    );
+  const match = /^\/((?:[a-z][a-z0-9-]{0,63}:)?[a-z][a-z0-9-]{0,63})(?:\s+([\s\S]*))?$/.exec(text);
   // Paths and other literal slash text do not depend on command discovery.
   if (!match) return false;
   const rows = await connection.extensions.list(target, {
@@ -647,22 +605,17 @@ export async function dispatchExtensionCommand(
     row.manifest.commands
       .filter(
         (command) =>
-          match[1] === command.slash ||
-          match[1] === `${row.manifest.id}:${command.slash}`,
+          match[1] === command.slash || match[1] === `${row.manifest.id}:${command.slash}`,
       )
       .map((command) => ({ row, command })),
   );
   if (!matches.length) return false;
-  if (matches.length !== 1)
-    throw new Error("命令存在多个来源，请使用 /扩展ID:命令 的完整名称。");
+  if (matches.length !== 1) throw new Error("命令存在多个来源，请使用 /扩展ID:命令 的完整名称。");
   const { row, command } = matches[0]!;
   if (row.phase !== "ready") throw new Error("此命令所属 facet 尚未启用。");
   if (command.action) {
-    const action = row.manifest.actions.find(
-      (action) => action.id === command.action,
-    );
-    if (row.facet !== "backend" || !action)
-      throw new Error("命令的 Backend action 声明不可用。");
+    const action = row.manifest.actions.find((action) => action.id === command.action);
+    if (row.facet !== "backend" || !action) throw new Error("命令的 Backend action 声明不可用。");
     let input: ReturnType<typeof decodeValue>;
     try {
       input = decodeValue(action.input, JSON.parse(match[2]?.trim() || "{}"));
@@ -684,9 +637,7 @@ export async function dispatchExtensionCommand(
   }
   if (!command.interface) throw new Error("命令入口声明不可用。");
   assertUiRuntime(row.manifest.facets.webui);
-  const view = row.manifest.interfaces.find(
-    (view) => view.id === command.interface,
-  );
+  const view = row.manifest.interfaces.find((view) => view.id === command.interface);
   if (!view) throw new Error("命令界面声明不可用。");
   await ui.dispatch(
     {

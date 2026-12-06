@@ -284,3 +284,93 @@ async fn cli_entry_resolves_package_manager_links_without_verbatim_prefix() {
     assert!(!resolved_auto.path.to_string_lossy().starts_with(r"\\?\"));
     assert!(resolved_auto.path.is_file());
 }
+
+#[tokio::test]
+async fn same_length_restored_mtime_entry_tamper_rejected_at_execution_without_fallback() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let work = dir.path().join("work");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&work).unwrap();
+
+    let entry = home.join("main.js");
+    let fallback_cli = dir.path().join("fallback-cli.mjs");
+    let marker = dir.path().join("must-not-execute.txt");
+    let original = "console.log('original-ok');\n";
+    let tampered = "console.log('tampered-xx');\n";
+    assert_eq!(original.len(), tampered.len());
+
+    fs::write(&entry, original).unwrap();
+    fs::write(
+        &fallback_cli,
+        format!(
+            "require('fs').writeFileSync({}, 'fallback-ran');",
+            serde_json::to_string(&marker.to_string_lossy()).unwrap()
+        ),
+    )
+    .unwrap();
+    let orig_mtime = fs::metadata(&entry).unwrap().modified().unwrap();
+    put(
+        &home.join("active-release.json"),
+        json!({
+            "schema": 2,
+            "id": "release-fixed-v1",
+            "entry": entry,
+            "sha256": format!("{:x}", Sha256::digest(original.as_bytes())),
+        }),
+    );
+
+    let p = profile(&home);
+    let supervisor = LocalSupervisor::new().unwrap();
+    let (node, _) = resolve_node(&Default::default()).await.unwrap();
+    let config_with_fallback = LocalHostEnvConfig {
+        node_path: Some(node.to_string_lossy().into()),
+        cli_entry_path: Some(fallback_cli.to_string_lossy().into()),
+    };
+
+    // First probe verifies SHA-256 and marks display observation as "verified".
+    let first = supervisor.probe(&p).await.unwrap();
+    assert_eq!(first.release_id.as_deref(), Some("release-fixed-v1"));
+    assert_eq!(first.release_valid, Some(true));
+    assert_eq!(first.release_verification.as_deref(), Some("verified"));
+    let first_obs = first.release_observed_at_ms.expect("observed timestamp");
+
+    // Immediate second display probe reuses the short-TTL display observation labeled "cached".
+    let second = supervisor.probe(&p).await.unwrap();
+    assert_eq!(second.release_valid, Some(true));
+    assert_eq!(second.release_verification.as_deref(), Some("cached"));
+    assert_eq!(second.release_observed_at_ms, Some(first_obs));
+
+    // Overwrite entry with exact same byte length and restore its exact mtime.
+    fs::write(&entry, tampered).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&entry)
+        .unwrap()
+        .set_modified(orig_mtime)
+        .unwrap();
+    assert_eq!(fs::metadata(&entry).unwrap().len(), original.len() as u64);
+    assert_eq!(fs::metadata(&entry).unwrap().modified().unwrap(), orig_mtime);
+
+    // Execution path MUST always verify actual entry bytes, fail closed with ReleaseInvalid,
+    // and NEVER fall back to config_with_fallback.cli_entry_path.
+    assert_eq!(
+        resolve_entry(&home, &config_with_fallback, Some(&node)).err(),
+        Some(HostError::ReleaseInvalid)
+    );
+    assert_eq!(
+        supervisor
+            .start(&p, &config_with_fallback, Some(work.to_str().unwrap()))
+            .await
+            .err(),
+        Some(HostError::ReleaseInvalid)
+    );
+    assert!(!marker.exists(), "invalid fixed release must never fall back to global CLI");
+
+    // Display cache was invalidated by the failed verification, so probe immediately reflects invalid.
+    let after = supervisor.probe(&p).await.unwrap();
+    assert_eq!(after.release_valid, Some(false));
+    assert_eq!(after.release_verification.as_deref(), Some("verified"));
+}

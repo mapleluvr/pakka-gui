@@ -1,5 +1,33 @@
-import { defineUiPlugin } from "@pakka/webui-sdk";
-import { AppearanceView } from "./AppearanceView.js";
+import { createElement, lazy, type ComponentType } from "react";
+import { defineUiPlugin, type UiViewProps } from "@pakka/webui-sdk";
+import type { PakkaConnection } from "../../integrations/pakka/connection.js";
+import type { ExtensionSettingsBindings } from "./ExtensionSettingsView.js";
+
+function lazyView<T>(loader: () => Promise<{ default: ComponentType<UiViewProps<T>> }>) {
+  const Component = lazy(loader);
+  return function LazySettingsView(props: UiViewProps<T>) {
+    return createElement(Component, props);
+  };
+}
+
+const AppearanceView = lazyView<unknown>(() =>
+  import("./AppearanceView.js").then((m) => ({ default: m.AppearanceView })),
+);
+const ModelConnectionsView = lazyView<PakkaConnection>(() =>
+  import("./ModelConnectionsView.js").then((m) => ({ default: m.ModelConnectionsView })),
+);
+const ModelDefaultsView = lazyView<PakkaConnection>(() =>
+  import("./ModelDefaultsView.js").then((m) => ({ default: m.ModelDefaultsView })),
+);
+const SessionBudgetView = lazyView<PakkaConnection>(() =>
+  import("./SessionBudgetView.js").then((m) => ({ default: m.SessionBudgetView })),
+);
+const NotificationSettingsView = lazyView<PakkaConnection>(() =>
+  import("./NotificationSettingsView.js").then((m) => ({ default: m.NotificationSettingsView })),
+);
+const ExtensionSettingsView = lazyView<ExtensionSettingsBindings>(() =>
+  import("./ExtensionSettingsView.js").then((m) => ({ default: m.ExtensionSettingsView })),
+);
 
 export const appearanceSettings = defineUiPlugin({
   api: 1,
@@ -17,17 +45,14 @@ export const appearanceSettings = defineUiPlugin({
     },
   ],
 });
-import type { PakkaConnection } from "../../integrations/pakka/connection.js";
-import { ModelConnectionsView } from "./ModelConnectionsView.js";
-import { ModelDefaultsView } from "./ModelDefaultsView.js";
-import { SessionBudgetView } from "./SessionBudgetView.js";
-import { NotificationSettingsView } from "./NotificationSettingsView.js";
-import { AgentPresetsView } from "../profiles/AgentPresetsView.js";
-import { ConversationProfileView } from "../profiles/ConversationProfileView.js";
-import {
-  ExtensionSettingsView,
-  type ExtensionSettingsBindings,
-} from "./ExtensionSettingsView.js";
+const AgentPresetsView = lazyView<PakkaConnection>(() =>
+  import("../profiles/AgentPresetsView.js").then((m) => ({ default: m.AgentPresetsView })),
+);
+const ConversationProfileView = lazyView<PakkaConnection>(() =>
+  import("../profiles/ConversationProfileView.js").then((m) => ({
+    default: m.ConversationProfileView,
+  })),
+);
 
 export const presetSettings = defineUiPlugin<PakkaConnection>({
   api: 1,

@@ -41,7 +41,8 @@ impl LocalRegistry {
     pub fn open(dir: PathBuf, seeds: Vec<LocalProfile>) -> Result<Self> {
         private_dir(&dir)?;
         let path = dir.join("local-host-v1.json");
-        let data = if exists(&path) {
+        let existed = exists(&path);
+        let data = if existed {
             let d: RegistryData = serde_json::from_slice(&bytes(&path, 1024 * 1024)?)
                 .map_err(|_| HostError::InvalidInput)?;
             if d.version != 1 {
@@ -66,7 +67,9 @@ impl LocalRegistry {
             }
         };
         let mut registry = Self { path, data };
-        registry.persist(registry.data.clone())?;
+        if !existed {
+            registry.persist(registry.data.clone())?;
+        }
         Ok(registry)
     }
     fn persist(&mut self, data: RegistryData) -> Result<()> {

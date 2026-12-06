@@ -77,6 +77,8 @@ export interface LocalProfileSnapshot {
   readonly configuredTarget: string | null;
   readonly releaseId: string | null;
   readonly releaseValid: boolean | null;
+  readonly releaseVerification?: "verified" | "cached";
+  readonly releaseObservedAtMs?: number;
   readonly pid: number | null;
   readonly origin: string | null;
   readonly nodeId: string | null;

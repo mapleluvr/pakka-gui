@@ -187,20 +187,139 @@ fn encrypted_vault_reopens_and_rejects_tampering() {
 fn windows_user_vault_reopens_and_rejects_tampering() {
     check_file_vault(EncryptedFileVault::for_windows_user);
 }
-fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault) {
+fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Send + Sync + 'static) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault");
     let v = open(path.clone());
     exercise(&v);
-    v.store_token("node", Secret::new("A".repeat(43)), 3000)
+    let tok1 = "A".repeat(43);
+    let tok2 = "B".repeat(43);
+    let tok3 = "C".repeat(43);
+    v.store_token("node", Secret::new(tok1.clone()), 3000)
         .unwrap();
     let v2 = open(path.clone());
-    assert!(v2.get_valid_token("node", 1).unwrap().is_some());
+    // Warm the cache on v2 and verify expiry is still evaluated against current now_ms on hits.
+    assert_eq!(
+        v2.get_valid_token("node", 2999)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        tok1
+    );
+    assert!(v2.get_valid_token("node", 3000).unwrap().is_none());
+
+    // 1. Valid external replacement with same length and restored mtime is immediately visible.
+    let orig_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let orig_len = std::fs::metadata(&path).unwrap().len();
+    let ext = open(path.clone());
+    ext.store_token("node", Secret::new(tok2.clone()), 4000)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(orig_mtime)
+        .unwrap();
+    assert_eq!(
+        v2.get_valid_token("node", 3500)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        tok2
+    );
+
+    // 2. External deletion and recreation are immediately visible.
+    std::fs::remove_file(&path).unwrap();
+    assert!(v2.get_valid_token("node", 1).unwrap().is_none());
+    assert!(v2.list_authenticated_nodes(1).unwrap().is_empty());
+    ext.store_token("node", Secret::new(tok3.clone()), 5000)
+        .unwrap();
+    assert_eq!(
+        v2.get_valid_token("node", 1).unwrap().unwrap().expose(),
+        tok3
+    );
+
+    // 3. Same-length + restored-mtime 1-bit ciphertext corruption is immediately rejected by warm cache.
+    let before_tamper_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
     let mut bytes = std::fs::read(&path).unwrap();
-    assert!(!bytes.windows(43).any(|s| s == [b'A'; 43]));
+    let before_tamper_len = bytes.len() as u64;
+    assert!(!bytes.windows(43).any(|s| s == [b'C'; 43]));
     *bytes.last_mut().unwrap() ^= 1;
-    std::fs::write(path, bytes).unwrap();
-    assert!(v2.list_authenticated_nodes(1).is_err());
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(before_tamper_mtime)
+        .unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), before_tamper_len);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before_tamper_mtime
+    );
+    assert!(matches!(
+        v2.get_valid_token("node", 1),
+        Err(HostError::Vault)
+    ));
+    assert!(matches!(
+        v2.list_authenticated_nodes(1),
+        Err(HostError::Vault)
+    ));
+    let _ = orig_len;
+
+    // 4. Concurrent multi-thread reads + writes/revokes stay error-free and consistent.
+    let cpath = dir.path().join("concurrent.vault");
+    let shared = std::sync::Arc::new(open(cpath));
+    shared
+        .store_token("steady", Secret::new("S".repeat(43)), u64::MAX)
+        .unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let s = shared.clone();
+        let d = done.clone();
+        readers.push(std::thread::spawn(move || {
+            let mut reads = 0usize;
+            while reads < 150 || !d.load(std::sync::atomic::Ordering::Relaxed) {
+                let tok = s
+                    .get_valid_token("steady", 1)
+                    .expect("concurrent vault read must succeed")
+                    .expect("steady token must remain present");
+                assert_eq!(tok.expose(), "S".repeat(43));
+                let _ = s
+                    .list_authenticated_nodes(1)
+                    .expect("concurrent list must succeed");
+                reads += 1;
+                if reads >= 600 {
+                    break;
+                }
+            }
+        }));
+    }
+    let mut writers = Vec::new();
+    for w in 0..2u8 {
+        let s = shared.clone();
+        writers.push(std::thread::spawn(move || {
+            let key = format!("worker-{w}");
+            let tok = if w == 0 { "X".repeat(43) } else { "Y".repeat(43) };
+            for i in 0..40u64 {
+                s.store_token(&key, Secret::new(tok.clone()), 10_000 + i)
+                    .expect("concurrent store_token must succeed");
+                if i % 2 == 0 {
+                    s.revoke_token(&key)
+                        .expect("concurrent revoke_token must succeed");
+                }
+            }
+        }));
+    }
+    for wh in writers {
+        wh.join().unwrap();
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    for rh in readers {
+        rh.join().unwrap();
+    }
+    assert!(shared.get_valid_token("steady", 1).unwrap().is_some());
 }
 #[test]
 fn file_only_share_retains_ordered_content_references() {

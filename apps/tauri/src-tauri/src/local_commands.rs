@@ -86,9 +86,20 @@ pub async fn gui_local_profiles_list(app: AppHandle) -> Ipc<Vec<LocalProfileSnap
     {
         let local = app.state::<LocalState>();
         let profiles = local.registry.lock().profiles();
-        let mut out = vec![];
-        for p in profiles {
-            out.push(local.supervisor.probe(&p).await.map_err(safe)?);
+        let tasks: Vec<_> = profiles
+            .into_iter()
+            .map(|p| {
+                let supervisor = local.supervisor.clone();
+                tauri::async_runtime::spawn(async move { supervisor.probe(&p).await })
+            })
+            .collect();
+        let mut out = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let snap = task
+                .await
+                .map_err(|_| safe(HostError::Closed))?
+                .map_err(safe)?;
+            out.push(snap);
         }
         Ok(out)
     }

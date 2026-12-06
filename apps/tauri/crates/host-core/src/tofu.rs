@@ -159,6 +159,19 @@ impl PinRegistry {
     pub fn get(&self, id: &str) -> Option<&PinnedNode> {
         self.0.get(id)
     }
+    pub fn known_endpoints(&self, id: &str) -> Vec<String> {
+        self.0
+            .get(id)
+            .map(|p| {
+                p.endpoints
+                    .iter()
+                    .chain(&p.observed_endpoints)
+                    .chain(&p.approved_endpoints)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     pub fn set_approved(&mut self, id: &str, endpoints: Vec<String>) -> Result<()> {
         if endpoints.len() > 64
             || endpoints

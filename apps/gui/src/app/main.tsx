@@ -1,16 +1,6 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  defineUiPlugin,
-  type UiViewProps,
-  type ViewTarget,
-} from "@pakka/webui-sdk";
+import { defineUiPlugin, type UiViewProps, type ViewTarget } from "@pakka/webui-sdk";
 import { createUiRegistry, type UiRegistry } from "../host/registry.js";
 import {
   modelSettings,
@@ -21,9 +11,6 @@ import {
   notificationSettings,
   appearanceSettings,
 } from "../features/settings/plugin.js";
-import { WorkspaceView } from "../features/conversations/WorkspaceView.js";
-import { ConversationView } from "../features/conversations/ConversationView.js";
-import { PeopleView } from "../features/identity/PeopleView.js";
 import {
   takeLoginCredential,
   usePakkaConnection,
@@ -34,21 +21,61 @@ import {
   registerNotificationWorker,
   notificationWorkerCommand,
 } from "../integrations/pakka/notification-browser.js";
-import {
-  attachPakkaExtensions,
-  type PakkaExtensions,
-} from "../integrations/pakka/extensions.js";
-import { ConversationExtensions } from "../integrations/pakka/ConversationExtensions.js";
+import { attachPakkaExtensions, type PakkaExtensions } from "../integrations/pakka/extensions.js";
 import { FleetProvider, useFleet } from "../features/fleet/FleetContext.js";
 import { Application } from "./Application.js";
 import "./style.css";
+import "../features/conversations/collaboration.css";
+import "../features/conversations/conversation-panels.css";
+import "../features/conversations/conversation-usage.css";
+import "../features/conversations/conversation.css";
+import "../features/conversations/floating-composer.css";
+import "../features/conversations/workspace-directory.css";
+import "../features/conversations/notebook/notebook.css";
+import "../features/fleet/fleet-experience.css";
+import "../features/settings/appearance.css";
+import "../features/settings/model-connections.css";
+import "../features/settings/model-redesign.css";
+import "../features/settings/model-reference.css";
+import "../features/settings/notification-settings.css";
+import "../features/settings/plugins.css";
+import "../features/settings/provider-directory.css";
+import "../integrations/pakka/plugin-entries.css";
+import "../ui/directory-field.css";
+
+const loadWorkspaceView = () =>
+  import("../features/conversations/WorkspaceView.js").then((m) => ({
+    default: m.WorkspaceView,
+  }));
+const loadConversationView = () =>
+  import("../features/conversations/ConversationView.js").then((m) => ({
+    default: m.ConversationView,
+  }));
+const WorkspaceView = lazy(loadWorkspaceView);
+const ConversationView = lazy(loadConversationView);
+const ConversationExtensions = lazy(() =>
+  import("../integrations/pakka/ConversationExtensions.js").then((m) => ({
+    default: m.ConversationExtensions,
+  })),
+);
+const PeopleView = lazy(() =>
+  import("../features/identity/PeopleView.js").then((m) => ({
+    default: m.PeopleView,
+  })),
+);
+
+function WorkspaceRoute(props: UiViewProps<PakkaConnection>) {
+  return <WorkspaceView {...props} />;
+}
+function PeopleRoute(props: UiViewProps<PakkaConnection>) {
+  return <PeopleView {...props} />;
+}
 
 function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
   function History(props: UiViewProps<PakkaConnection>) {
     const title = useCallback(
       (name: string) => {
-        if (!props.ui.signal.aborted)
-          registry.setTitle(props.ui.instanceId, name);
+        if (!props.ui.signal.aborted) registry.setTitle(props.ui.instanceId, name);
       },
       [props.ui],
     );
@@ -84,7 +111,7 @@ function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
         title: "Session 与对话",
         placement: "page",
         navigation: true,
-        render: WorkspaceView,
+        render: WorkspaceRoute,
       },
       {
         id: "history",
@@ -108,7 +135,7 @@ const peopleSettings = defineUiPlugin<PakkaConnection>({
       title: "设备与访问",
       placement: "settings",
       navigation: true,
-      render: PeopleView,
+      render: PeopleRoute,
     },
   ],
 });
@@ -116,9 +143,7 @@ const initialCredential = takeLoginCredential();
 function Root() {
   const fleet = useFleet();
   const useCookie =
-    fleet.hostKind === "browser" &&
-    !fleet.nodes.length &&
-    /^https?:$/.test(location.protocol);
+    fleet.hostKind === "browser" && !fleet.nodes.length && /^https?:$/.test(location.protocol);
   const cookie = usePakkaConnection(useCookie);
   const identity = useCookie
     ? cookie
@@ -135,23 +160,15 @@ function Root() {
         },
       };
   const current = useRef<PakkaConnection | null>(null);
-  const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(
-    null,
-  );
+  const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(null);
   current.current = identity.connection;
   const notificationPerson = useRef<string | null | undefined>(undefined);
   const [registry] = useState(() => {
     const host = createUiRegistry({
       title: (target, fallback) => {
-        if (
-          target.resource?.source === "pakka" &&
-          target.resource.type === "session"
-        )
+        if (target.resource?.source === "pakka" && target.resource.type === "session")
           return `${fallback} · ${target.resource.id.slice(0, 8)}`;
-        if (
-          target.resource?.source !== "pakka" ||
-          target.resource.type !== "conversation"
-        )
+        if (target.resource?.source !== "pakka" || target.resource.type !== "conversation")
           return fallback;
         const ref = conversationReference(target.resource);
         return `${fallback} ${ref.conversationId} · ${ref.sessionId.slice(0, 8)}`;
@@ -177,8 +194,7 @@ function Root() {
         combined.throwIfAborted();
         if (current.current !== connection) throw new Error("连接身份已变化。");
         const view = { plugin: "conversations", view: "history", resource };
-        if (resolution.status === "loaded")
-          return { status: "ready", reference: resource, view };
+        if (resolution.status === "loaded") return { status: "ready", reference: resource, view };
         if (resolution.status === "unloaded")
           return { status: "unloaded", reference: resource, view };
         const messages = {
@@ -200,25 +216,16 @@ function Root() {
     });
     return host;
   });
-  useLayoutEffect(
-    () => () => registry.clearNotices(),
-    [identity.connection, registry],
-  );
+  useLayoutEffect(() => () => registry.clearNotices(), [identity.connection, registry]);
   useEffect(() => {
-    if (
-      fleet.hostKind === "tauri" ||
-      !isSecureContext ||
-      !("serviceWorker" in navigator)
-    )
-      return;
+    if (fleet.hostKind === "tauri" || !isSecureContext || !("serviceWorker" in navigator)) return;
     let active = true;
     let notice: string | undefined;
     void registerNotificationWorker().catch(() => {
       if (active)
         notice = registry.notice({
           tone: "warning",
-          message:
-            "通知 worker 未能加载，请在通知设置中核对；这不影响模型工作。",
+          message: "通知 worker 未能加载，请在通知设置中核对；这不影响模型工作。",
         });
     });
     return () => {
@@ -232,12 +239,7 @@ function Root() {
     if (previous === personId) return;
     notificationPerson.current = personId;
     if (previous === undefined && personId === null) return;
-    if (
-      fleet.hostKind === "tauri" ||
-      !isSecureContext ||
-      !("serviceWorker" in navigator)
-    )
-      return;
+    if (fleet.hostKind === "tauri" || !isSecureContext || !("serviceWorker" in navigator)) return;
     let active = true;
     let notice: string | undefined;
     void notificationWorkerCommand("clear").catch(() => {

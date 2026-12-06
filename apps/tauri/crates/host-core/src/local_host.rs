@@ -156,6 +156,10 @@ pub struct LocalProfileSnapshot {
     pub configured_target: Option<String>,
     pub release_id: Option<String>,
     pub release_valid: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_verification: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_observed_at_ms: Option<u64>,
     pub pid: Option<u32>,
     pub origin: Option<String>,
     pub node_id: Option<String>,
@@ -196,6 +200,7 @@ pub enum StopTarget {
 #[derive(Clone)]
 pub struct LocalSupervisor {
     client: Client,
+    probe_client: Client,
 }
 impl LocalSupervisor {
     pub fn new() -> Result<Self> {
@@ -204,24 +209,32 @@ impl LocalSupervisor {
                 .no_proxy()
                 .redirect(Policy::none())
                 .retry(reqwest::retry::never())
-                // An absent loopback listener can consume the full timeout on Windows.
-                // Leave time for localhost's IPv6-to-IPv4 fallback and bound only TCP connect.
+                // Leave headroom above hyper's 300ms Happy Eyeballs timer for http://localhost
+                // when only IPv4 127.0.0.1 is bound on Windows.
                 .connect_timeout(Duration::from_millis(650))
+                .timeout(Duration::from_secs(2))
+                .build()
+                .map_err(|_| HostError::Transport)?,
+            probe_client: Client::builder()
+                .no_proxy()
+                .redirect(Policy::none())
+                .retry(reqwest::retry::never())
+                // Direct IP-literal loopback probes (127.0.0.1 / [::1]) need no DNS or Happy Eyeballs;
+                // a tight connect_timeout avoids Windows' ~2s SYN-retry stall on closed ports.
+                .connect_timeout(Duration::from_millis(120))
                 .timeout(Duration::from_secs(2))
                 .build()
                 .map_err(|_| HostError::Transport)?,
         })
     }
-    async fn request(
-        &self,
+    async fn request_with(
+        client: &Client,
         endpoint: &str,
         route: &str,
         method: Method,
         control: Option<&LocalControl>,
     ) -> Result<(u16, Zeroizing<Vec<u8>>)> {
-        let mut req = self
-            .client
-            .request(method.clone(), format!("{endpoint}/pakka-webui/{route}"));
+        let mut req = client.request(method.clone(), format!("{endpoint}/pakka-webui/{route}"));
         if let Some(c) = control {
             req = req.header("X-Pakka-Pair-Control", c.secret.as_str());
         }
@@ -239,6 +252,15 @@ impl LocalSupervisor {
         }
         Ok((status, out))
     }
+    async fn request(
+        &self,
+        endpoint: &str,
+        route: &str,
+        method: Method,
+        control: Option<&LocalControl>,
+    ) -> Result<(u16, Zeroizing<Vec<u8>>)> {
+        Self::request_with(&self.client, endpoint, route, method, control).await
+    }
     async fn control_request(
         &self,
         c: &LocalControl,
@@ -253,8 +275,8 @@ impl LocalSupervisor {
         )
         .await
     }
-    pub async fn ping(&self, endpoint: &str) -> Result<GuiNodePingResponse> {
-        let (status, body) = self.request(endpoint, "ping", Method::GET, None).await?;
+    async fn ping_with(&self, client: &Client, endpoint: &str) -> Result<GuiNodePingResponse> {
+        let (status, body) = Self::request_with(client, endpoint, "ping", Method::GET, None).await?;
         if status != 200 {
             return Err(HostError::Http(status));
         }
@@ -262,7 +284,10 @@ impl LocalSupervisor {
         verify_ping_signature(&p, None, now_ms())?;
         Ok(p)
     }
-    async fn live(&self, root: &Path) -> Result<Option<LiveProbe>> {
+    pub async fn ping(&self, endpoint: &str) -> Result<GuiNodePingResponse> {
+        self.ping_with(&self.client, endpoint).await
+    }
+    async fn live_control(&self, root: &Path) -> Result<Option<LiveProbe>> {
         let active = root.join("pair-control/active.json");
         if exists(&active) {
             let c = read_control(&active)?;
@@ -302,13 +327,24 @@ impl LocalSupervisor {
                 }
             }
         }
+        Ok(None)
+    }
+    async fn live(&self, root: &Path) -> Result<Option<LiveProbe>> {
+        if let Some(found) = self.live_control(root).await? {
+            return Ok(Some(found));
+        }
         let state = root.join("launcher-state.json");
         if exists(&state) {
             let v = json(&state)?;
             if let Ok(port_num) = port(&v) {
-                for host in ["127.0.0.1", "[::1]", "localhost"] {
-                    let ep = format!("http://{host}:{port_num}");
-                    match self.ping(&ep).await {
+                let ep1 = format!("http://127.0.0.1:{port_num}");
+                let ep2 = format!("http://[::1]:{port_num}");
+                let (r1, r2) = tokio::join!(
+                    self.ping_with(&self.probe_client, &ep1),
+                    self.ping_with(&self.probe_client, &ep2),
+                );
+                for (ep, res) in [(ep1, r1), (ep2, r2)] {
+                    match res {
                         Ok(p) => {
                             return Ok(Some(LiveProbe::Running(v, Box::new(p), ep, false, None)))
                         }
@@ -334,6 +370,8 @@ impl LocalSupervisor {
             configured_target: None,
             release_id: None,
             release_valid: None,
+            release_verification: None,
+            release_observed_at_ms: None,
             pid: None,
             origin: None,
             node_id: None,
@@ -353,12 +391,18 @@ impl LocalSupervisor {
             });
         }
         if exists(&home.join("active-release.json")) {
-            match active_release(home) {
-                Ok(e) => {
-                    s.release_id = e.release_id;
+            match observe_active_release_display(home) {
+                Ok(obs) => {
+                    s.release_id = Some(obs.release_id);
                     s.release_valid = Some(true);
+                    s.release_verification = Some(obs.verification.into());
+                    s.release_observed_at_ms = Some(obs.observed_at_ms);
                 }
-                Err(_) => s.release_valid = Some(false),
+                Err(_) => {
+                    s.release_valid = Some(false);
+                    s.release_verification = Some("verified".into());
+                    s.release_observed_at_ms = Some(now_ms());
+                }
             }
         }
         let roots = match data_roots(home) {
@@ -522,6 +566,7 @@ impl LocalSupervisor {
         expected_control_digest: &[u8; 32],
     ) -> Result<StartedLocal> {
         let wait_opening = async {
+            let mut poll_ms = 20u64;
             loop {
                 match self.probe_detail(p).await {
                     Ok(d) if d.snapshot.state == "running" => {
@@ -531,7 +576,9 @@ impl LocalSupervisor {
                         if let (Some(origin), Some(boot_id)) =
                             (d.snapshot.origin.as_deref(), d.boot_id.clone())
                         {
-                            if self.control_for(p, origin, &boot_id).await.is_ok() {
+                            if d.snapshot.can_graceful_stop
+                                || self.control_for(p, origin, &boot_id).await.is_ok()
+                            {
                                 return Ok(StartedLocal {
                                     profile: d.snapshot,
                                     boot_id,
@@ -552,7 +599,8 @@ impl LocalSupervisor {
                     Err(e @ HostError::FingerprintMismatch) => return Err(e),
                     Err(_) => {}
                 }
-                tokio::time::sleep(Duration::from_millis(150)).await;
+                tokio::time::sleep(Duration::from_millis(poll_ms)).await;
+                poll_ms = (poll_ms + 15).min(100);
             }
         };
         tokio::time::timeout(Duration::from_secs(25), wait_opening)
@@ -702,7 +750,10 @@ impl LocalSupervisor {
             });
         }
         let mut child = cmd.spawn().map_err(|_| HostError::LocalSpawnFailed)?;
+        let expected_pid = child.id();
+        let started_at = tokio::time::Instant::now();
         let wait = async {
+            let mut poll_ms = 15u64;
             loop {
                 if child
                     .try_wait()
@@ -712,37 +763,78 @@ impl LocalSupervisor {
                     return Err(HostError::LocalSpawnFailed);
                 }
                 // During child bootstrap on Windows, writeExclusive creates 0-byte files before
-                // applying private ACLs and flushing JSON; keep polling while child is alive,
-                // but fail closed immediately on any cryptographic identity mismatch.
-                match self.probe_detail(p).await {
-                    Ok(d) if d.snapshot.state == "running" => {
-                        if let (Some(expected_pid), Some(live_pid)) = (child.id(), d.snapshot.pid) {
-                            if live_pid != expected_pid {
-                                return Err(HostError::LocalStateChanged);
-                            }
-                        }
-                        if let (Some(origin), Some(boot_id)) =
-                            (d.snapshot.origin.as_deref(), d.boot_id.clone())
-                        {
-                            if self.control_for(p, origin, &boot_id).await.is_ok() {
-                                return Ok(StartedLocal {
-                                    profile: d.snapshot,
-                                    boot_id,
-                                    action: "spawned",
-                                });
+                // applying private ACLs and flushing JSON; poll pair-control/active.json directly
+                // first so stale launcher-state.json ports never stall startup with dead TCP probes.
+                if started_at.elapsed() < Duration::from_secs(2) {
+                    if let Ok(roots) = data_roots(home) {
+                        for root in &roots {
+                            match self.live_control(root).await {
+                                Ok(Some(LiveProbe::Running(v, ping, ep, true, _))) => {
+                                    let live_pid =
+                                        v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
+                                    if let (Some(exp), Some(live)) = (expected_pid, live_pid) {
+                                        if live != exp {
+                                            return Err(HostError::LocalStateChanged);
+                                        }
+                                    }
+                                    let mut snap = s.clone();
+                                    snap.state = "running".into();
+                                    snap.origin = Some(ep);
+                                    snap.node_id = Some(ping.node_id);
+                                    snap.fingerprint = Some(ping.fingerprint);
+                                    snap.pid = live_pid;
+                                    snap.session_id = string(&v, "sessionId");
+                                    snap.can_graceful_stop = true;
+                                    if exists(&home.join("launch.json")) {
+                                        if let Ok(lv) = json(&home.join("launch.json")) {
+                                            snap.configured_target = string(&lv["config"], "cwd")
+                                                .or_else(|| string(&lv["config"], "path"));
+                                        }
+                                    }
+                                    return Ok(StartedLocal {
+                                        profile: snap,
+                                        boot_id: ping.boot_id,
+                                        action: "spawned",
+                                    });
+                                }
+                                Err(e @ HostError::FingerprintMismatch) => return Err(e),
+                                Ok(_) | Err(_) => {}
                             }
                         }
                     }
-                    // A new launcher reserves its Session before publishing the control endpoint.
-                    // The wait owns the child; an opening record here can be ordinary bootstrap.
-                    Ok(d) if d.snapshot.state == "blocked_unconfirmed_startup" => {}
-                    Ok(d) if d.snapshot.state.starts_with("blocked_") => {
-                        return Err(HostError::MaintenanceBlocked);
+                } else {
+                    match self.probe_detail(p).await {
+                        Ok(d) if d.snapshot.state == "running" => {
+                            if let (Some(exp), Some(live_pid)) = (expected_pid, d.snapshot.pid) {
+                                if live_pid != exp {
+                                    return Err(HostError::LocalStateChanged);
+                                }
+                            }
+                            if let (Some(origin), Some(boot_id)) =
+                                (d.snapshot.origin.as_deref(), d.boot_id.clone())
+                            {
+                                if d.snapshot.can_graceful_stop
+                                    || self.control_for(p, origin, &boot_id).await.is_ok()
+                                {
+                                    return Ok(StartedLocal {
+                                        profile: d.snapshot,
+                                        boot_id,
+                                        action: "spawned",
+                                    });
+                                }
+                            }
+                        }
+                        // The owned child may reserve its Session before publishing control.
+                        Ok(d) if d.snapshot.state == "blocked_unconfirmed_startup" => {}
+                        Ok(d) if d.snapshot.state.starts_with("blocked_") => {
+                            return Err(HostError::MaintenanceBlocked);
+                        }
+                        Err(e @ HostError::FingerprintMismatch) => return Err(e),
+                        Ok(_) | Err(_) => {}
                     }
-                    Err(e @ HostError::FingerprintMismatch) => return Err(e),
-                    Ok(_) | Err(_) => {}
                 }
-                tokio::time::sleep(Duration::from_millis(150)).await;
+                tokio::time::sleep(Duration::from_millis(poll_ms)).await;
+                poll_ms = (poll_ms + 10).min(80);
             }
         };
         // Dropping Child never kills the daemon. An expired deadline means unknown outcome.

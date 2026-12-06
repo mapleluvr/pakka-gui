@@ -35,10 +35,7 @@ async fn gui_ping_node(
     endpoint: String,
     node_id: Option<String>,
 ) -> Ipc<(GuiNodePingResponse, PinStatus)> {
-    host.sessions
-        .lock()
-        .await
-        .ping(&endpoint, node_id.as_deref())
+    Sessions::ping_shared(&host.sessions, &endpoint, node_id.as_deref())
         .await
         .map_err(safe)
 }
@@ -130,14 +127,14 @@ async fn gui_native_request(
     identity: Option<IdentityBinding>,
 ) -> Ipc<Reply> {
     check_relay_args(&ipc, &["nodeId", "method", "path", "body", "identity"])?;
-    let (relay, binding) = host
-        .sessions
-        .lock()
-        .await
-        .relay(&node_id, identity)
+    let (relay, mut binding) = Sessions::relay_shared(&host.sessions, &node_id, identity)
         .await
         .map_err(safe)?;
-    let reply = relay.request(&method, &path, body).await.map_err(safe)?;
+    let reply = tokio::select! {
+        biased;
+        _ = binding.changed() => return Err(safe(HostError::Unauthenticated)),
+        reply = relay.request(&method, &path, body) => reply.map_err(safe)?,
+    };
     if reply.status == 401 && method == "POST" && path == "/pakka-webui/rpc" {
         let mut sessions = host.sessions.lock().await;
         // A new pairing drops the original sender while this request is in flight.
@@ -156,14 +153,14 @@ async fn gui_native_fetch_asset(
     identity: Option<IdentityBinding>,
 ) -> Ipc<Reply> {
     check_relay_args(&ipc, &["nodeId", "path", "identity"])?;
-    let (relay, _) = host
-        .sessions
-        .lock()
-        .await
-        .relay(&node_id, identity)
+    let (relay, mut binding) = Sessions::relay_shared(&host.sessions, &node_id, identity)
         .await
         .map_err(safe)?;
-    relay.asset(&path).await.map_err(safe)
+    tokio::select! {
+        biased;
+        _ = binding.changed() => Err(safe(HostError::Unauthenticated)),
+        reply = relay.asset(&path) => reply.map_err(safe),
+    }
 }
 #[tauri::command]
 async fn gui_native_stream(
@@ -185,8 +182,10 @@ async fn gui_native_stream(
         streams.insert(stream_id.clone(), tx);
     }
     let forward = async {
-        let (relay, mut revoked) = host.sessions.lock().await.relay(&node_id, identity).await?;
+        let (relay, mut revoked) =
+            Sessions::relay_shared(&host.sessions, &node_id, identity).await?;
         tokio::select! {
+            biased;
             _ = revoked.changed() => Err(HostError::Unauthenticated),
             result = relay.stream(&path, |bytes| {
                 channel.send(bytes.to_vec()).map_err(|_| HostError::Closed)

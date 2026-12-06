@@ -99,6 +99,47 @@ export async function buildApplication() {
   }
   const styles = [...manifest.styles, url(main[1].cssBundle)];
   const imports = JSON.stringify({ imports: manifest.imports }).replaceAll("<", "\\u003c");
+  // Preload only the exact transitive static graph of runtime-boot (never unused runtime-extras chunks).
+  const bootRuntimeUrls = [];
+  const bootEntry = (manifest.files ?? []).find(
+    (file) => typeof file?.path === "string" && file.path.startsWith("modules/runtime-boot-"),
+  );
+  if (bootEntry?.path) {
+    const runtimeModulesDir = join(outdir, "assets/runtime/modules");
+    const visitedRuntime = new Set();
+    const queue = [bootEntry.path.slice("modules/".length)];
+    while (queue.length) {
+      const name = queue.shift();
+      if (!name || visitedRuntime.has(name)) continue;
+      visitedRuntime.add(name);
+      bootRuntimeUrls.push(`./assets/runtime/modules/${name}`);
+      const code = await readFile(join(runtimeModulesDir, name), "utf8");
+      for (const match of code.matchAll(/from\s*["']\.\/([^"']+)["']/g)) {
+        queue.push(match[1]);
+      }
+    }
+  }
+  const visitedAppOutputs = new Set();
+  const staticAppChunks = [];
+  const staticBareImports = new Set();
+  const collectStaticImports = (outputKey) => {
+    if (visitedAppOutputs.has(outputKey)) return;
+    visitedAppOutputs.add(outputKey);
+    const meta = result.metafile.outputs[outputKey];
+    if (!meta) return;
+    for (const imp of meta.imports) {
+      if (imp.kind !== "import-statement") continue;
+      if (imp.external) {
+        const mapped = manifest.imports[imp.path];
+        if (typeof mapped === "string") staticBareImports.add(mapped);
+      } else if (imp.path.endsWith(".js")) {
+        staticAppChunks.push(url(imp.path));
+        collectStaticImports(imp.path);
+      }
+    }
+  };
+  collectStaticImports(main[0]);
+  const preloads = [...new Set([...bootRuntimeUrls, ...staticAppChunks, ...staticBareImports])];
   const icons = ["pakka-logo.svg", "pakka-logo-dark.svg"]
     .map((name, index) => {
       const file = outputs.find(
@@ -112,7 +153,9 @@ export async function buildApplication() {
   const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f8f9fb"><title>Pakka</title>${icons}
 ${styles.map((url) => `<link rel="stylesheet" href="${url}">`).join("\n")}
-<script type="importmap">${imports}</script><script type="module" src="${url(main[0])}"></script></head>
+<script type="importmap">${imports}</script>
+${preloads.map((href) => `<link rel="modulepreload" href="${href}">`).join("\n")}
+<script type="module" src="${url(main[0])}"></script></head>
 <body><div id="app"></div><noscript>Pakka 需要启用 JavaScript 才能使用。</noscript></body></html>\n`;
   await writeFile(join(outdir, "index.html"), html);
   console.log(`Application built: ${outdir}`);

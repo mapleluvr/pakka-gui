@@ -1,4 +1,4 @@
-import { Component, type ReactNode } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { Button } from "@astryxdesign/core/Button";
@@ -22,10 +22,7 @@ export function CloseIcon() {
     </svg>
   );
 }
-class ViewBoundary extends Component<
-  { children: ReactNode; close(): void },
-  { failed: boolean }
-> {
+class ViewBoundary extends Component<{ children: ReactNode; close(): void }, { failed: boolean }> {
   override state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
@@ -54,7 +51,9 @@ export function InstanceView({
   const close = () => registry.close(view.id);
   const content = (
     <UiContextProvider value={view.ui}>
-      <ViewBoundary close={close}>{view.render()}</ViewBoundary>
+      <ViewBoundary close={close}>
+        <Suspense fallback={null}>{view.render()}</Suspense>
+      </ViewBoundary>
     </UiContextProvider>
   );
   if (view.placement === "custom") {

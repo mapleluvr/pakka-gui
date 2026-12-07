@@ -8,6 +8,7 @@ use chacha20poly1305::{
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fmt,
@@ -49,7 +50,7 @@ pub trait CredentialVault: Send + Sync {
     fn revoke_token(&self, node_id: &str) -> Result<()>;
     fn list_authenticated_nodes(&self, now_ms: u64) -> Result<Vec<String>>;
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     token: String,
     expires_at: u64,
@@ -119,11 +120,17 @@ impl Storage for MemoryVault {
 #[cfg(windows)]
 mod dpapi;
 
+struct VaultCache {
+    ciphertext_sha256: [u8; 32],
+    entries: Entries,
+}
+
 /// Atomic, encrypted snapshots in a private application directory.
 /// Keyed snapshots retain their original nonce-prefixed file format.
 pub struct EncryptedFileVault {
     path: PathBuf,
     protection: Protection,
+    cache: Mutex<Option<VaultCache>>,
 }
 
 enum Protection {
@@ -181,6 +188,7 @@ impl EncryptedFileVault {
         Self {
             path,
             protection: Protection::Key(Zeroizing::new(key)),
+            cache: Mutex::new(None),
         }
     }
 
@@ -189,6 +197,7 @@ impl EncryptedFileVault {
         Self {
             path,
             protection: Protection::WindowsUser,
+            cache: Mutex::new(None),
         }
     }
 }
@@ -204,28 +213,99 @@ impl Storage for EncryptedFileVault {
             .write(true)
             .open(lock_name)
             .map_err(error)?;
-        fs2::FileExt::lock_exclusive(&lock).map_err(error)?;
+        // Shared lock on reads allows concurrent readers while coordinating with Windows
+        // atomic NamedTempFile::persist (which fails with ERROR_ACCESS_DENIED against unlocked
+        // open read handles); writes always take an exclusive lock.
+        if write {
+            fs2::FileExt::lock_exclusive(&lock).map_err(error)?;
+        } else {
+            fs2::FileExt::lock_shared(&lock).map_err(error)?;
+        }
         const MAX: u64 = 4 * 1024 * 1024;
-        let mut entries: Entries = match File::open(&self.path) {
+        let raw_bytes: Option<Vec<u8>> = match File::open(&self.path) {
             Ok(file) => {
                 let mut data = Vec::new();
-                file.take(MAX + 1).read_to_end(&mut data).map_err(error)?;
-                if data.len() < 40 || data.len() as u64 > MAX {
+                if file.take(MAX + 1).read_to_end(&mut data).is_err()
+                    || data.len() < 40
+                    || data.len() as u64 > MAX
+                {
+                    *self.cache.lock() = None;
                     return Err(HostError::Vault);
                 }
-                let plain = self.protection.open(&data)?;
-                serde_json::from_slice(&plain).map_err(|_| HostError::Vault)?
+                Some(data)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Entries::new(),
-            Err(_) => return Err(HostError::Vault),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                *self.cache.lock() = None;
+                return Err(HostError::Vault);
+            }
+        };
+
+        if !write {
+            let Some(data) = raw_bytes else {
+                *self.cache.lock() = None;
+                let mut empty = Entries::new();
+                return Ok(f(&mut empty));
+            };
+            let digest: [u8; 32] = Sha256::digest(&data).into();
+            {
+                let mut cached = self.cache.lock();
+                if let Some(entry) = cached.as_mut() {
+                    if entry.ciphertext_sha256 == digest {
+                        return Ok(f(&mut entry.entries));
+                    }
+                }
+            }
+            // Cache miss: decrypt the exact same bounded ciphertext buffer we just hashed.
+            let plain = match self.protection.open(&data) {
+                Ok(p) => p,
+                Err(e) => {
+                    *self.cache.lock() = None;
+                    return Err(e);
+                }
+            };
+            let entries: Entries = match serde_json::from_slice(&plain) {
+                Ok(v) => v,
+                Err(_) => {
+                    *self.cache.lock() = None;
+                    return Err(HostError::Vault);
+                }
+            };
+            let mut cached = self.cache.lock();
+            let slot = cached.insert(VaultCache {
+                ciphertext_sha256: digest,
+                entries,
+            });
+            return Ok(f(&mut slot.entries));
+        }
+
+        let mut entries: Entries = match raw_bytes {
+            Some(data) => {
+                let plain = match self.protection.open(&data) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        *self.cache.lock() = None;
+                        return Err(e);
+                    }
+                };
+                match serde_json::from_slice(&plain) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        *self.cache.lock() = None;
+                        return Err(HostError::Vault);
+                    }
+                }
+            }
+            None => Entries::new(),
         };
         let result = f(&mut entries);
-        if write {
+        let write_result = (|| -> Result<[u8; 32]> {
             let plain = Zeroizing::new(serde_json::to_vec(&entries).map_err(|_| HostError::Vault)?);
             let ciphertext = self.protection.seal(&plain)?;
             if ciphertext.len() > MAX as usize {
                 return Err(HostError::TooLarge);
             }
+            let digest: [u8; 32] = Sha256::digest(&ciphertext).into();
             let mut tmp =
                 tempfile::NamedTempFile::new_in(self.path.parent().ok_or(HostError::Vault)?)
                     .map_err(error)?;
@@ -233,7 +313,20 @@ impl Storage for EncryptedFileVault {
                 .and_then(|_| tmp.as_file().sync_all())
                 .map_err(error)?;
             tmp.persist(&self.path).map_err(|_| HostError::Vault)?;
+            Ok(digest)
+        })();
+        match write_result {
+            Ok(digest) => {
+                *self.cache.lock() = Some(VaultCache {
+                    ciphertext_sha256: digest,
+                    entries,
+                });
+                Ok(result)
+            }
+            Err(e) => {
+                *self.cache.lock() = None;
+                Err(e)
+            }
         }
-        Ok(result)
     }
 }

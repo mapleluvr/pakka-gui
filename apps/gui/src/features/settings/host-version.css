@@ -1,0 +1,257 @@
+.host-version-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: min(100%, 920px);
+  min-width: 0;
+  margin: 0 auto;
+  padding: 28px 32px 48px;
+  box-sizing: border-box;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  line-height: 1.6;
+  color: var(--app-text);
+}
+.host-release-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.host-release-choice select {
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--app-line);
+  border-radius: 8px;
+  color: var(--app-text);
+  background: var(--app-surface);
+  font: inherit;
+}
+.host-management-page .host-version-details p {
+  overflow-wrap: anywhere;
+}
+.host-version-page h1 {
+  margin: 4px 0 8px;
+  font-size: 26px;
+  line-height: 1.35;
+}
+.host-version-page h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  line-height: 1.35;
+}
+.host-version-page p {
+  margin: 0;
+}
+.host-version-page .eyebrow {
+  color: var(--app-muted);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.host-version-heading,
+.host-version-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.host-version-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.host-version-target {
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
+.host-version-verdict {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 20px 0;
+  border-top: 1px solid var(--app-line);
+  border-bottom: 1px solid var(--app-line);
+}
+.host-version-verdict p,
+.host-version-verdict small {
+  color: var(--app-muted);
+}
+.host-version-status {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--app-muted);
+  flex: 0 0 auto;
+  margin-top: 7px;
+}
+.host-version-status[data-running="true"] {
+  background: var(--app-accent);
+}
+.host-version-task {
+  padding: 20px;
+  border-left: 3px solid var(--app-accent);
+  background: var(--app-surface);
+  display: grid;
+  gap: 10px;
+}
+.host-version-task > button {
+  justify-self: start;
+}
+.host-version-releases {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.host-version-releases > div {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.host-version-releases > div + div {
+  border-left: 1px solid var(--app-line);
+  padding-left: 24px;
+}
+.host-version-releases strong {
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.host-version-releases p:last-child {
+  font-size: 13px;
+  color: var(--app-muted);
+}
+.host-version-actions {
+  justify-content: flex-start;
+}
+.host-version-page button,
+.host-upgrade button {
+  min-height: 44px;
+}
+.host-version-page button:focus-visible,
+.host-version-details summary:focus-visible {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 3px;
+}
+.host-version-details {
+  border-top: 1px solid var(--app-line);
+  padding-top: 12px;
+  font-size: 14px;
+}
+.host-version-details summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: list-item;
+  align-content: center;
+  font-weight: 600;
+}
+.host-version-details p {
+  margin: 10px 0;
+  color: var(--app-muted);
+}
+.host-version-details dl {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) 3fr;
+  gap: 8px 16px;
+}
+.host-version-details dt {
+  color: var(--app-muted);
+}
+.host-version-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+.host-version-details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.host-version-details code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.host-version-error {
+  padding: 12px 16px;
+  border: 1px solid var(--app-line);
+  border-left: 3px solid var(--app-accent);
+}
+.host-upgrade {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--app-line);
+  border-radius: 12px;
+  background: var(--app-surface);
+  display: grid;
+  gap: 12px;
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+.host-upgrade h3 {
+  font-size: 18px;
+  margin: 0;
+}
+.host-upgrade p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.host-upgrade > button {
+  justify-self: start;
+}
+.host-upgrade-preview {
+  border-top: 1px solid var(--app-line);
+  padding-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+.host-upgrade-preview strong {
+  font-size: 22px;
+}
+.host-upgrade-progress {
+  color: var(--app-muted);
+  font-size: 13px;
+}
+.host-upgrade details {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.host-upgrade details summary {
+  min-height: 44px;
+  cursor: pointer;
+  align-content: center;
+}
+@media (max-width: 620px) {
+  .host-version-page {
+    padding: 20px 16px 32px;
+    gap: 20px;
+  }
+  .host-version-page h1 {
+    font-size: 22px;
+  }
+  .host-version-releases {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .host-version-releases > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--app-line);
+    padding: 16px 0 0;
+  }
+  .host-version-details dl {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .host-version-details dd {
+    margin-bottom: 8px;
+  }
+  .host-version-task,
+  .host-upgrade {
+    padding: 16px;
+  }
+}

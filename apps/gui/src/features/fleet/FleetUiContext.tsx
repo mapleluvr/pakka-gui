@@ -1,16 +1,17 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { viewHref } from "../../host/links.js";
 import { conversationResource } from "../../integrations/pakka/resources.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 
-export type FleetOverlayKind = "roster" | "pair" | "modpack" | "inbox" | "share" | "local" | null;
+export type FleetOverlayKind =
+  | "roster"
+  | "pair"
+  | "modpack"
+  | "inbox"
+  | "share"
+  | "local"
+  | "management"
+  | null;
 
 export interface FleetJumpTarget {
   readonly nodeId: string;
@@ -104,7 +105,9 @@ export function createNodeJumpCoordinator(authority: GuardedJumpAuthority) {
 
 interface FleetUiValue {
   readonly overlay: FleetOverlayKind;
-  openOverlay(kind: Exclude<FleetOverlayKind, null>): void;
+  readonly localProfileId: string | null;
+  readonly managementNodeId: string | null;
+  openOverlay(kind: Exclude<FleetOverlayKind, null>, profileId?: string): void;
   closeOverlay(): void;
   jumpToNodeConversation(target: FleetJumpTarget, options?: FleetJumpOptions): Promise<boolean>;
 }
@@ -142,8 +145,12 @@ export function shortNodeBadge(name: string): string {
 export function FleetUiProvider({ children }: { children: ReactNode }) {
   const fleet = useFleet();
   const [overlay, setOverlay] = useState<FleetOverlayKind>(null);
+  const [localProfileId, setLocalProfileId] = useState<string | null>(null);
+  const [managementNodeId, setManagementNodeId] = useState<string | null>(null);
 
-  const openOverlay = useCallback((kind: Exclude<FleetOverlayKind, null>) => {
+  const openOverlay = useCallback((kind: Exclude<FleetOverlayKind, null>, profileId?: string) => {
+    setLocalProfileId(kind === "local" ? (profileId ?? null) : null);
+    setManagementNodeId(kind === "management" ? (profileId ?? null) : null);
     setOverlay(kind);
   }, []);
 
@@ -178,6 +185,8 @@ export function FleetUiProvider({ children }: { children: ReactNode }) {
     <FleetUiContext.Provider
       value={{
         overlay,
+        localProfileId,
+        managementNodeId,
         openOverlay,
         closeOverlay,
         jumpToNodeConversation,

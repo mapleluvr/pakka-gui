@@ -95,9 +95,9 @@
 }
 .mc-shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   align-items: start;
-  gap: 20px;
+  gap: 32px;
   min-width: 0;
 }
 .mc-shell[data-inspecting-model="true"] {
@@ -107,7 +107,70 @@
   top: 72px;
   max-height: calc(100dvh - 88px);
   overflow-y: auto;
-  padding: 14px;
+  padding: 0 20px 0 0;
+  border-inline-end: 1px solid var(--app-line);
+}
+.mc-shell .connection-nav > .directory-heading {
+  min-height: 52px;
+}
+.mc-page .mc-new-provider {
+  background: transparent;
+  border-color: transparent;
+  color: var(--app-muted);
+  padding-inline: 10px;
+}
+.mc-shell .provider-navigation {
+  max-height: none;
+  margin-top: 8px;
+  scrollbar-width: thin;
+}
+.mc-page .provider-navigation h3 {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 10px 6px;
+  font-weight: 500;
+}
+.mc-provider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  min-height: 52px;
+}
+.mc-provider-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.mc-provider-title h2 {
+  font-size: 1.25rem;
+}
+.mc-provider-title code {
+  width: 100%;
+  color: var(--app-muted);
+}
+.mc-page .mc-provider-tabs {
+  gap: 4px;
+  padding: 3px;
+  background: var(--color-background-muted);
+  border-radius: 10px;
+}
+.mc-page .mc-provider-tabs button {
+  min-height: 38px;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 7px;
+  color: var(--app-muted);
+  padding: 6px 12px;
+}
+.mc-page .mc-provider-tabs button[aria-selected="true"] {
+  color: var(--app-text);
+  background: var(--app-surface);
+  border-color: transparent;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--app-text) 8%, transparent);
 }
 .mc-shell .connection-detail {
   min-width: 0;
@@ -120,13 +183,6 @@
 .mc-provider-label strong {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.mc-provider-dot {
-  background: var(--app-muted);
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 .mc-page .provider-navigation h3 {
   font-size: 0.75rem;
@@ -147,8 +203,9 @@
   border-color: transparent;
 }
 .mc-page .provider-navigation button[aria-pressed="true"] {
-  background: var(--color-background-muted);
+  background: color-mix(in srgb, var(--app-text) 7%, transparent);
   border-color: transparent;
+  box-shadow: inset 2px 0 var(--app-accent);
 }
 .mc-page .provider-navigation button > * {
   width: 100%;
@@ -601,6 +658,11 @@
   .mc-shell .connection-nav {
     position: static;
     max-height: none;
+    padding: 0;
+    border-inline-end: 0;
+  }
+  .mc-page .mc-provider-tabs button {
+    min-height: 44px;
   }
   .mc-shell .back-list {
     display: inline-flex;

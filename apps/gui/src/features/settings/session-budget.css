@@ -1,0 +1,22 @@
+.budget-limit {
+  min-inline-size: 0;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--color-border-secondary);
+  border-radius: 8px;
+}
+.budget-limit > legend {
+  padding-inline: 4px;
+  font-weight: 600;
+}
+.budget-unlimited {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+.budget-unlimited input {
+  inline-size: 18px;
+  block-size: 18px;
+  accent-color: var(--color-primary);
+}

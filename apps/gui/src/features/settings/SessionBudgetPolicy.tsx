@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
 import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { PocketRemoteError } from "@pakka/client/pocket";
@@ -17,29 +18,28 @@ import {
   requestSignal,
   type PakkaConnection,
 } from "../../integrations/pakka/connection.js";
-import {
-  claimPending,
-  clearPending,
-  readPending,
-} from "../../integrations/pakka/pending.js";
+import { claimPending, clearPending, readPending } from "../../integrations/pakka/pending.js";
+import "./session-budget.css";
 
 const fields = [
-  { key: "maxConversations", label: "Conversation 数量上限" },
-  { key: "maxPrimaryAttempts", label: "主要推理尝试上限" },
-  { key: "maxAuxiliaryAttempts", label: "辅助推理尝试上限" },
+  { key: "maxConversations", label: "对话数量" },
+  { key: "maxPrimaryAttempts", label: "主要推理次数" },
+  { key: "maxAuxiliaryAttempts", label: "辅助推理次数" },
 ] as const;
 type Draft = {
   version: number;
-  limits: Record<keyof SessionBudgetLimits, string>;
+  limits: Record<keyof SessionBudgetLimits, { text: string; unlimited: boolean }>;
   reason: string;
 };
+function limitDraft(value: number) {
+  return { text: value === 0 ? "" : String(value), unlimited: value === 0 };
+}
 const values = (limits: SessionBudgetLimits): Draft["limits"] => ({
-  maxConversations: String(limits.maxConversations),
-  maxPrimaryAttempts: String(limits.maxPrimaryAttempts),
-  maxAuxiliaryAttempts: String(limits.maxAuxiliaryAttempts),
+  maxConversations: limitDraft(limits.maxConversations),
+  maxPrimaryAttempts: limitDraft(limits.maxPrimaryAttempts),
+  maxAuxiliaryAttempts: limitDraft(limits.maxAuxiliaryAttempts),
 });
-const displayLimit = (limit: number) =>
-  limit === 0 ? "不限制" : String(limit);
+const displayLimit = (limit: number) => (limit === 0 ? "不限制" : String(limit));
 export function SessionBudgetPolicy({
   ui,
   connection,
@@ -57,12 +57,8 @@ export function SessionBudgetPolicy({
   ]);
   const restore = () => readPending(key, decodeSessionBudgetChange);
   const [lifetime] = useState(() => new AbortController());
-  const signal = () =>
-    AbortSignal.any([requestSignal(ui.signal, connection), lifetime.signal]);
-  const alive = () =>
-    !lifetime.signal.aborted &&
-    !ui.signal.aborted &&
-    !connection.signal.aborted;
+  const signal = () => AbortSignal.any([requestSignal(ui.signal, connection), lifetime.signal]);
+  const alive = () => !lifetime.signal.aborted && !ui.signal.aborted && !connection.signal.aborted;
   const [policy, setPolicy] = useState<SessionBudgetSnapshot | null>(null);
   const [page, setPage] = useState<SessionBudgetPage | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -74,10 +70,7 @@ export function SessionBudgetPolicy({
   const admission = useRef(false);
   async function read() {
     const [current, history] = await Promise.all([
-      connection.services.request(
-        { op: "session-budget.read", sessionId },
-        { signal: signal() },
-      ),
+      connection.services.request({ op: "session-budget.read", sessionId }, { signal: signal() }),
       connection.services.request(
         { op: "session-budget.history", sessionId, limit: 16 },
         { signal: signal() },
@@ -112,10 +105,7 @@ export function SessionBudgetPolicy({
     const remaining = clearPending(key, requestId, decodeSessionBudgetChange);
     if (alive()) setPending(remaining);
   }
-  async function accept(
-    value: SessionBudgetReceipt,
-    original: SessionBudgetChange,
-  ) {
+  async function accept(value: SessionBudgetReceipt, original: SessionBudgetChange) {
     if (!matchesSessionBudgetReceipt(value, original, connection.person.id))
       throw new Error("预算原请求与回执不匹配，继续保留待核对状态。");
     release(original.requestId);
@@ -125,8 +115,7 @@ export function SessionBudgetPolicy({
     try {
       await read();
     } catch (reason) {
-      if (alive())
-        setError(`保存已确认，读取当前预算失败。${describeFailure(reason)}`);
+      if (alive()) setError(`保存已确认，读取当前预算失败。${describeFailure(reason)}`);
     }
   }
   async function save() {
@@ -139,10 +128,14 @@ export function SessionBudgetPolicy({
     try {
       const parsed = Object.fromEntries(
         fields.map(({ key }) => {
-          const text = draft.limits[key].trim();
-          if (!/^(0|[1-9][0-9]*)$/.test(text))
-            throw new Error("各项上限须填写非负整数；0 表示不限制。");
-          return [key, Number(text)];
+          const limit = draft.limits[key];
+          const text = limit.text.trim();
+          if (
+            !limit.unlimited &&
+            (!/^[1-9][0-9]*$/.test(text) || !Number.isSafeInteger(Number(text)))
+          )
+            throw new Error("启用上限时请填写正整数。");
+          return [key, limit.unlimited ? 0 : Number(text)];
         }),
       );
       const change = decodeSessionBudgetChange({
@@ -153,10 +146,7 @@ export function SessionBudgetPolicy({
       });
       const reserved = claimPending(key, change, decodeSessionBudgetChange);
       setPending(reserved);
-      if (
-        reserved === "unreadable" ||
-        reserved.requestId !== change.requestId
-      ) {
+      if (reserved === "unreadable" || reserved.requestId !== change.requestId) {
         setError("此 Session 有原请求尚未确认，请先核对；本次修改未提交。");
         return;
       }
@@ -167,11 +157,7 @@ export function SessionBudgetPolicy({
       );
       await accept(result.receipt, change);
     } catch (reason) {
-      if (
-        sent &&
-        reason instanceof PocketRemoteError &&
-        reason.outcome === "denied"
-      ) {
+      if (sent && reason instanceof PocketRemoteError && reason.outcome === "denied") {
         try {
           release(sent.requestId);
         } catch {
@@ -189,7 +175,7 @@ export function SessionBudgetPolicy({
       if (alive()) setBusy(false);
     }
   }
-  async function lookup() {
+  async function lookup(readSignal = signal()) {
     if (admission.current || !alive()) return;
     const original = restore();
     setPending(original);
@@ -201,11 +187,10 @@ export function SessionBudgetPolicy({
     try {
       const result = await connection.services.request(
         { op: "session-budget.lookup", sessionId, original },
-        { signal: signal() },
+        { signal: readSignal },
       );
+      readSignal.throwIfAborted();
       if (result.receipt) await accept(result.receipt, original);
-      else if (alive())
-        setMessage("尚未找到原请求的回执，结果仍未知；未重新提交。");
     } catch (reason) {
       if (alive()) setError(describeFailure(reason));
     } finally {
@@ -234,7 +219,14 @@ export function SessionBudgetPolicy({
       if (alive()) setBusy(false);
     }
   }
-  const blocked = busy || !!pending;
+  const recovery = useOutcomeRecovery({
+    ui,
+    connection,
+    identity: pending && pending !== "unreadable" ? JSON.stringify([key, pending.requestId]) : null,
+    blocked: () => admission.current,
+    lookup: (lookupSignal) => lookup(AbortSignal.any([signal(), lookupSignal])),
+  });
+  const blocked = busy || Boolean(pending);
   return (
     <div className="flow">
       {error && (
@@ -248,16 +240,17 @@ export function SessionBudgetPolicy({
           <p>
             {pending === "unreadable"
               ? "本地原请求无法读取，已阻止继续写入。请由管理员核对原操作。"
-              : "原请求已保留。先核对结果，当前不能重复保存。"}
+              : recovery === "checking"
+                ? "正在确认预算是否保存…"
+                : "暂时无法确认保存结果，修改已保留。"}
           </p>
           {pending !== "unreadable" && (
             <>
-              <code className="resource-id">{pending.requestId}</code>
-              <Button
-                label="核对预算原请求"
-                isDisabled={busy}
-                onClick={() => void lookup()}
-              />
+              <details>
+                <summary>查询详情</summary>
+                <code className="resource-id">{pending.requestId}</code>
+              </details>
+              <Button label="检查预算保存结果" isDisabled={busy} onClick={() => void lookup()} />
             </>
           )}
         </section>
@@ -277,8 +270,7 @@ export function SessionBudgetPolicy({
             <div>
               <dt>Conversation 数量</dt>
               <dd>
-                {policy.conversationCount} /{" "}
-                {displayLimit(policy.limits.maxConversations)}
+                {policy.conversationCount} / {displayLimit(policy.limits.maxConversations)}
               </dd>
             </div>
             <div>
@@ -310,27 +302,46 @@ export function SessionBudgetPolicy({
         >
           <h2>调整上限</h2>
           <p className="muted">
-            按版本 {draft.version}
-            {
-              " 提交。0 表示不限制该项。降低正数上限不会取消已接纳工作，超出额度时后续接纳会被拒绝。"
-            }
+            基于当前预算第 {draft.version} 版。降低上限会影响后续工作，已接纳的工作会继续。
           </p>
           {fields.map(({ key, label }) => (
-            <TextInput
-              key={key}
-              label={label}
-              value={draft.limits[key]}
-              onChange={(value) =>
-                setDraft({
-                  ...draft,
-                  limits: { ...draft.limits, [key]: value },
-                })
-              }
-              inputMode="numeric"
-              autoComplete="off"
-              isDisabled={blocked}
-              controlClassName="touch-control"
-            />
+            <fieldset className="budget-limit flow compact" key={key}>
+              <legend>{label}</legend>
+              <label className="budget-unlimited">
+                <input
+                  type="checkbox"
+                  checked={draft.limits[key].unlimited}
+                  disabled={blocked}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      limits: {
+                        ...draft.limits,
+                        [key]: { ...draft.limits[key], unlimited: event.target.checked },
+                      },
+                    })
+                  }
+                />
+                不设上限
+              </label>
+              {!draft.limits[key].unlimited && (
+                <TextInput
+                  label={`${label}上限`}
+                  isLabelHidden
+                  value={draft.limits[key].text}
+                  onChange={(text) =>
+                    setDraft({
+                      ...draft,
+                      limits: { ...draft.limits, [key]: { ...draft.limits[key], text } },
+                    })
+                  }
+                  inputMode="numeric"
+                  autoComplete="off"
+                  isDisabled={blocked}
+                  controlClassName="touch-control"
+                />
+              )}
+            </fieldset>
           ))}
           <TextInput
             label="备注（可选）"
@@ -364,19 +375,15 @@ export function SessionBudgetPolicy({
                   <p>
                     Conversation：{displayLimit(row.before.maxConversations)} →{" "}
                     {displayLimit(row.after.maxConversations)}
-                    ；主要推理：{displayLimit(
-                      row.before.maxPrimaryAttempts,
-                    )} → {displayLimit(row.after.maxPrimaryAttempts)}
-                    ；辅助推理：{displayLimit(
-                      row.before.maxAuxiliaryAttempts,
-                    )}{" "}
-                    → {displayLimit(row.after.maxAuxiliaryAttempts)}。
+                    ；主要推理：{displayLimit(row.before.maxPrimaryAttempts)} →{" "}
+                    {displayLimit(row.after.maxPrimaryAttempts)}
+                    ；辅助推理：{displayLimit(row.before.maxAuxiliaryAttempts)} →{" "}
+                    {displayLimit(row.after.maxAuxiliaryAttempts)}。
                   </p>
                   <details>
                     <summary>记录详情</summary>
                     <p className="muted">
-                      版本 {row.version} ·{" "}
-                      {row.source === "bootstrap" ? "启动配置" : "管理修改"} ·
+                      版本 {row.version} · {row.source === "bootstrap" ? "启动配置" : "管理修改"} ·
                       操作者 {row.actorId}
                     </p>
                     <p className="identifier">请求 {row.requestId}</p>

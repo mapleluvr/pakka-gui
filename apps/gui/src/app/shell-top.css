@@ -21,7 +21,7 @@
   background: var(--app-background);
   border-bottom: 0;
 }
-.shell-top-bar > button {
+.shell-top-bar > button:not(.shell-host-pill) {
   flex: 0 0 44px;
   min-width: 44px;
   min-height: 44px;
@@ -131,6 +131,10 @@
   height: 36px;
 }
 .shell-mods {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
   position: relative;
   font-size: 0.75rem;
 }
@@ -142,8 +146,20 @@
   background: var(--color-text-warning);
   border-radius: 50%;
 }
+.shell-reading-tools {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .shell-top-actions {
   min-width: 0;
+}
+.shell-top-bar[data-reading="true"] > .shell-host-pill {
+  flex-shrink: 0;
+  max-width: 180px;
+}
+.shell-top-bar[data-reading="true"] .shell-host-name {
+  max-width: 80px;
 }
 .shell-top-bar .conversation-top-actions {
   display: flex;
@@ -184,10 +200,10 @@
 }
 .shell-top-bar .conversation-top-actions > button[aria-label="刷新对话记录"],
 .shell-top-bar .usage-desktop-entry {
-  display: inline-flex;
+  display: inline-flex !important;
 }
 .shell-top-bar .usage-mobile-entry {
-  display: none;
+  display: none !important;
 }
 .workspace-stage .conversation-view {
   grid-template-rows: minmax(0, 1fr) auto auto;
@@ -214,22 +230,35 @@
   }
   .shell-top-bar[data-reading="true"] {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px auto minmax(0, 1fr);
     grid-template-rows: 44px 44px;
     height: 104px;
     gap: 4px;
     padding: 4px 8px 8px;
   }
-  .shell-top-bar[data-reading="true"] .shell-top-actions {
+  .shell-top-bar[data-reading="true"] .shell-reading-tools {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .shell-top-bar[data-reading="true"] .shell-host-controls {
-    grid-column: 3;
-    grid-row: 1;
+  .shell-reading-tools {
+    justify-content: flex-end;
+  }
+  .shell-reading-tools > .shell-top-actions {
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .shell-top-bar .conversation-top-actions {
-    justify-content: flex-end;
+    justify-content: flex-start;
+    width: max-content;
+  }
+  .shell-top-bar .conversation-reference[open] .reference-content,
+  .shell-top-bar .reading-width-panel {
+    position: fixed;
+    top: 104px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 120px);
+    overflow-y: auto;
   }
   .shell-host-name,
   .shell-host-latency {
@@ -268,11 +297,19 @@
     padding-inline: 6px;
   }
 }
+@media (max-width: 760px) {
+  .shell-top-bar svg,
+  .shell-top-bar .conversation-top-actions .reading-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .shell-top-title h1 {
+    font-size: 0.875rem;
+  }
+}
 @media (max-width: 420px) {
   .shell-top-bar .conversation-top-actions {
     justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: none;
     scroll-behavior: smooth;
   }
   .shell-top-bar .conversation-top-actions > * {

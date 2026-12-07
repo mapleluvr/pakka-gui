@@ -1,19 +1,13 @@
 import type { PeopleSettings } from "@pakka/protocol/webui";
-import { POCKET_VERSION } from "@pakka/protocol/pocket";
+import { POCKET_VERSION, type PocketErrorCode } from "@pakka/protocol/pocket";
 import {
   createPocketClient,
   PocketRemoteError,
   type PocketClient,
   type PocketPerson,
 } from "@pakka/client/pocket";
-import {
-  createWebUiServiceClient,
-  type WebUiServiceClient,
-} from "@pakka/client/webui";
-import {
-  createExtensionClient,
-  type ExtensionClient,
-} from "@pakka/client/extensions";
+import { createWebUiServiceClient, type WebUiServiceClient } from "@pakka/client/webui";
+import { createExtensionClient, type ExtensionClient } from "@pakka/client/extensions";
 
 import type { GuiNativeHost } from "@pakka/gui-tauri-bridge";
 
@@ -75,7 +69,9 @@ export async function connectPakka(
   expired: (message?: string) => void,
   node?: FleetConnectionOptions,
 ): Promise<PakkaConnection> {
-  let identity: {nodeId: string; personId?: string; serverId?: string} | undefined = node && {nodeId:node.nodeId};
+  let identity: { nodeId: string; personId?: string; serverId?: string } | undefined = node && {
+    nodeId: node.nodeId,
+  };
   let modpack: NodeModpackReport | undefined;
   const origin = node ? new URL(node.activeEndpoint).origin : sameOrigin;
   const hostFetch: typeof fetch = async (input, init) => {
@@ -89,29 +85,40 @@ export async function connectPakka(
     let abort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
       abort = () => reject(active.reason);
-      active.addEventListener("abort", abort, {once:true});
+      active.addEventListener("abort", abort, { once: true });
     });
     try {
-      const reply = await Promise.race([cancelled, node.host.request(node.nodeId, request.method, url.pathname + url.search, body, identity)]);
-      return new Response([204,205,304].includes(reply.status) ? null : reply.bytes.slice(), {status:reply.status, headers:{"content-type":"application/json; charset=utf-8"}});
+      const reply = await Promise.race([
+        cancelled,
+        node.host.request(node.nodeId, request.method, url.pathname + url.search, body, identity),
+      ]);
+      return new Response([204, 205, 304].includes(reply.status) ? null : reply.bytes.slice(), {
+        status: reply.status,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
-      if (!active.aborted && ["UNAUTHENTICATED","FINGERPRINT_MISMATCH","INVALID_PING"].includes(code)) expired(code);
+      if (
+        !active.aborted &&
+        ["UNAUTHENTICATED", "FINGERPRINT_MISMATCH", "INVALID_PING"].includes(code)
+      )
+        expired(code);
       throw error;
-    } finally { active.removeEventListener("abort",abort); }
+    } finally {
+      active.removeEventListener("abort", abort);
+    }
   };
-  const transport = node ? {externalAuth:true, fetch:hostFetch} : {csrf};
+  const transport = node ? { externalAuth: true, fetch: hostFetch } : { csrf };
   const workbench = createPocketClient({
     endpoint: `${origin}/pakka-webui/rpc`,
     ...transport,
   });
-  const probe = () =>
-    createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, ...transport });
+  const probe = () => createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, ...transport });
   const hello = await workbench.request({ op: "hello" }, { signal });
   if (hello.kind !== "hello") throw new Error("Pakka 身份握手未得到确认。");
   if (node) {
     if (hello.nodeId && hello.nodeId !== node.nodeId) throw Error("FINGERPRINT_MISMATCH");
-    identity = {nodeId:node.nodeId, personId:hello.person.id, serverId:hello.serverId};
+    identity = { nodeId: node.nodeId, personId: hello.person.id, serverId: hello.serverId };
   }
   const binding = {
     ...transport,
@@ -122,10 +129,10 @@ export async function connectPakka(
     ...binding,
     endpoint: `${origin}/pakka-webui/services`,
   });
-  const capabilities = await services.request(
-    { op: "capabilities" },
-    { signal },
-  );
+  const [capabilities, initialPeopleSettings] = await Promise.all([
+    services.request({ op: "capabilities" }, { signal }),
+    services.request({ op: "people.settings" }, { signal }),
+  ]);
   if (
     capabilities.capabilities.workbench !== POCKET_VERSION ||
     capabilities.capabilities.extensions !== 3
@@ -136,11 +143,7 @@ export async function connectPakka(
     try {
       return await operation();
     } catch (reason) {
-      if (
-        !signal.aborted &&
-        reason instanceof PocketRemoteError &&
-        reason.code === "UNAUTHORIZED"
-      )
+      if (!signal.aborted && reason instanceof PocketRemoteError && reason.code === "UNAUTHORIZED")
         expired();
       throw reason;
     }
@@ -171,18 +174,31 @@ export async function connectPakka(
     endpoint: `${origin}/pakka-webui/extensions/rpc`,
   });
   const protectedServices: WebUiServiceClient = {
-    request: (command, options) =>
-      guarded(() => services.request(command, options)),
+    request: (command, options) => guarded(() => services.request(command, options)),
   };
-  let peopleSettings = (
-    await services.request({ op: "people.settings" }, { signal })
-  ).settings;
-  signal.throwIfAborted();
+  let peopleSettings = initialPeopleSettings.settings;
+  let inflightList: Promise<Awaited<ReturnType<PocketClient["request"]>>> | null = null;
+  function awaitWithSignal<T>(promise: Promise<T>, callerSignal?: AbortSignal): Promise<T> {
+    if (!callerSignal) return promise;
+    if (callerSignal.aborted) return Promise.reject(callerSignal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(callerSignal.reason);
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
   const settingsListeners = new Set<() => void>();
   async function refreshPeopleSettings() {
-    const result = await guarded(() =>
-      services.request({ op: "people.settings" }, { signal }),
-    );
+    const result = await guarded(() => services.request({ op: "people.settings" }, { signal }));
     signal.throwIfAborted();
     if (result.settings.version >= peopleSettings.version) {
       peopleSettings = result.settings;
@@ -218,10 +234,25 @@ export async function connectPakka(
     },
     serviceFeatures: capabilities.capabilities.features,
     identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
-    ...(node && {nodeId:node.nodeId, nodeName:node.nodeName, activeEndpoint:origin, hostBridge:node.host, providerAccountFetch:hostFetch, bundles:node.bundles, protocol:node.protocol, isStopping:node.isStopping,
-      onModpackUpdate(snap: NodeModpackReport) { if (!signal.aborted) { modpack = snap; node.onModpackUpdate?.(snap); } }
+    ...(node && {
+      nodeId: node.nodeId,
+      nodeName: node.nodeName,
+      activeEndpoint: origin,
+      hostBridge: node.host,
+      providerAccountFetch: hostFetch,
+      bundles: node.bundles,
+      protocol: node.protocol,
+      isStopping: node.isStopping,
+      onModpackUpdate(snap: NodeModpackReport) {
+        if (!signal.aborted) {
+          modpack = snap;
+          node.onModpackUpdate?.(snap);
+        }
+      },
     }),
-    get modpack() { return modpack; },
+    get modpack() {
+      return modpack;
+    },
     origin,
     person: hello.person,
     serverId: hello.serverId,
@@ -231,6 +262,19 @@ export async function connectPakka(
       request: (command, options) =>
         guarded(async () => {
           if (command.op === "hello") return verifyProbe(probe(), options);
+          if (command.op === "list") {
+            let pending = inflightList;
+            if (!pending) {
+              pending = workbench
+                .request(command, { signal })
+                .then((res) => checkServer(res))
+                .finally(() => {
+                  if (inflightList === pending) inflightList = null;
+                });
+              inflightList = pending;
+            }
+            return awaitWithSignal(pending, options?.signal);
+          }
           const result = checkServer(await workbench.request(command, options));
           if (
             !signal.aborted &&
@@ -255,16 +299,11 @@ export async function connectPakka(
         guarded(async () => {
           const client = probe();
           await verifyProbe(client, options);
-          const list = checkServer(
-            await client.request({ op: "list" }, options),
-          );
+          const list = checkServer(await client.request({ op: "list" }, options));
           if (
             list.kind !== "list" ||
-            new Set(
-              list.conversations.map((r) =>
-                JSON.stringify([r.sessionId, r.conversationId]),
-              ),
-            ).size !== list.conversations.length
+            new Set(list.conversations.map((r) => JSON.stringify([r.sessionId, r.conversationId])))
+              .size !== list.conversations.length
           )
             throw new Error("对话列表未得到确认。");
           return list;
@@ -273,15 +312,12 @@ export async function connectPakka(
     services: protectedServices,
     extensions: {
       assetUrl: extensions.assetUrl,
-      list: (target, options) =>
-        guarded(() => extensions.list(target, options)),
+      list: (target, options) => guarded(() => extensions.list(target, options)),
       call: (call, options) => guarded(() => extensions.call(call, options)),
-      operation: (id, options) =>
-        guarded(() => extensions.operation(id, options)),
+      operation: (id, options) => guarded(() => extensions.operation(id, options)),
       operationByRequest: (request, options) =>
         guarded(() => extensions.operationByRequest(request, options)),
-      control: (change, options) =>
-        guarded(() => extensions.control(change, options)),
+      control: (change, options) => guarded(() => extensions.control(change, options)),
       controlByRequest: (original, options) =>
         guarded(() => extensions.controlByRequest(original, options)),
     },
@@ -317,7 +353,7 @@ export function requestSignal(ui: AbortSignal, connection: PakkaConnection) {
 }
 export function describeFailure(error: unknown): string {
   if (error instanceof PocketRemoteError) {
-    const messages: Record<string, string> = {
+    const messages: Record<PocketErrorCode, string> = {
       UNAUTHORIZED: "尚未登录或登录已过期。",
       FORBIDDEN: "当前身份没有此操作的权限。",
       VERSION_MISMATCH: "前端与服务版本不兼容。",
@@ -326,12 +362,10 @@ export function describeFailure(error: unknown): string {
       CAPACITY: "服务正忙，请稍后读取状态。",
       UNSUPPORTED: "当前服务不支持此能力。",
       INVALID_REQUEST: "请求未通过校验，请检查输入。",
-      UNKNOWN:
-        "暂时无法确认服务状态。请检查连接；如果刚刚提交了更改，请勿重复提交。",
+      UNKNOWN: "暂时无法确认服务状态。请检查连接；如果刚刚提交了更改，请勿重复提交。",
     };
     return messages[error.code] ?? "操作未能完成。";
   }
-  if (error instanceof Error && error.name === "AbortError")
-    return "界面读取已结束。";
+  if (error instanceof Error && error.name === "AbortError") return "界面读取已结束。";
   return error instanceof Error ? error.message : "操作未能完成。";
 }

@@ -1,5 +1,5 @@
 .page:has(.conversation-view) {
-  height: calc(100dvh - var(--workspace-header-height, 60px));
+  height: calc(100dvh - var(--workspace-header-height, 60px) - var(--workspace-bottom-height, 0px));
   max-width: none;
   padding: 0;
 }
@@ -255,8 +255,7 @@
 .conversation-follow-controls {
   flex-shrink: 0;
 }
-.conversation-follow-controls:has(.original-back-control)
-  .transcript-tail-controls {
+.conversation-follow-controls:has(.original-back-control) .transcript-tail-controls {
   display: none;
 }
 .conversation-reading-controls .transcript-tail-controls {

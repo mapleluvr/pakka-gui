@@ -37,6 +37,7 @@ import {
 } from "./profileState.js";
 import { setPresetStatus } from "./presetStatus.js";
 import "./profiles.css";
+import { CapabilityNotice } from "../../ui/CapabilityNotice.js";
 
 type Draft = Readonly<{
   id: string;
@@ -114,6 +115,23 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
     async (original, signal) =>
       (await connection.services.request({ op: "agent-presets.lookup", original }, { signal }))
         .committed,
+    (original) => {
+      if (
+        draft &&
+        original.edits.some(
+          (edit) =>
+            (edit.kind === "create" || edit.kind === "update") &&
+            edit.id === draft.id &&
+            edit.name === draft.name.trim() &&
+            edit.description === draft.description &&
+            presetIntent(edit.values) === presetIntent(draft.values),
+        )
+      )
+        store(null);
+      setDialog(null);
+      setNotice("Preset 目录修改已确认。");
+      void refresh();
+    },
   );
   const rows = catalog?.presets ?? [];
   const row = rows.find((item) => item.id === selection);
@@ -269,11 +287,7 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
           </div>
         )}
       </header>
-      {!supported && (
-        <p className="profile-feedback" role="status">
-          当前节点版本尚未提供 Agent Presets 管理。可继续在对话中使用节点已有的基础配置。
-        </p>
-      )}
+      {!supported && <CapabilityNotice ui={ui} connection={connection} capability="Agent Presets 管理" feature="agent-presets" returnTo={{ plugin: "agent-presets", view: "catalog" }} />}
       {supported && (
         <>
           {narrow && detail && (
@@ -471,21 +485,17 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
               {mutation.pending ? (
                 <>
                   <span>
-                    {mutation.pending === "unreadable" ? "本地原请求不可读" : "保存结果待核对"}
+                    {mutation.pending === "unreadable"
+                      ? "保存记录暂不可读"
+                      : mutation.recovery === "checking"
+                        ? "正在确认保存结果…"
+                        : "暂时无法确认保存结果"}
                   </span>
                   <Button
-                    label="核对原请求"
+                    label="检查保存结果"
                     className="profile-control"
                     isDisabled={mutation.busy || mutation.pending === "unreadable"}
-                    onClick={() => {
-                      void mutation.run().then((ok) => {
-                        if (ok) {
-                          store(null);
-                          setDialog(null);
-                          void refresh();
-                        }
-                      });
-                    }}
+                    onClick={() => void mutation.run()}
                   />
                 </>
               ) : (

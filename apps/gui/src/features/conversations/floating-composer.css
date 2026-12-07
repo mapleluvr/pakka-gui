@@ -63,7 +63,7 @@
 .conversation-compose {
   border: 0;
   background: transparent;
-  padding: 8px 24px max(24px, env(safe-area-inset-bottom));
+  padding: 16px 24px max(16px, env(safe-area-inset-bottom));
   max-height: 52dvh;
   overflow: auto;
   container-type: inline-size;
@@ -85,7 +85,7 @@
   border-radius: 34px;
   padding: 10px 12px;
   background: var(--app-surface);
-  box-shadow: var(--shadow-high, 0 12px 36px #0002);
+  box-shadow: 0 1px 10px -2px rgb(0 0 0 / 16%);
 }
 .composer-mode {
   grid-column: 1;
@@ -119,8 +119,10 @@
   line-height: 1.5;
   outline-offset: 2px;
 }
-.composer-draft textarea::placeholder {
-  color: var(--app-muted);
+.composer-draft textarea::placeholder,
+.composer-editor textarea::placeholder {
+  color: color-mix(in srgb, var(--app-muted) 60%, transparent);
+  opacity: 1;
 }
 .composer-draft textarea:focus-visible {
   outline: none;
@@ -415,8 +417,21 @@
     margin-left: 6%;
   }
   .conversation-compose {
-    padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+    padding: 14px 12px max(14px, env(safe-area-inset-bottom));
     max-height: 48dvh;
+  }
+  .conversation-compose .floating-composer {
+    padding: 6px 8px;
+    border-radius: 22px;
+    gap: 0 4px;
+  }
+  .composer-draft textarea {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+  .conversation-compose .floating-composer svg {
+    width: 18px;
+    height: 18px;
   }
   .conversation-reading-controls {
     padding-inline: 12px;

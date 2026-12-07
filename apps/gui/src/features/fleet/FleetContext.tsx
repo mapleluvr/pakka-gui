@@ -26,15 +26,15 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     const drain = () => {
       void store.drain().catch(() => {});
     };
-    const syncLocal = () => {
-      void store.refreshLocalHost().catch(() => {});
+    const syncLocal = (reuseEnv = false) => {
+      void store.refreshLocalHost(reuseEnv ? { reuseEnv: true } : undefined).catch(() => {});
     };
     const onFocus = () => {
       drain();
-      syncLocal();
+      syncLocal(true);
     };
     drain();
-    syncLocal();
+    syncLocal(false);
     window.addEventListener("focus", onFocus);
     const timer = store.hostKind === "tauri" ? window.setInterval(drain, 3000) : undefined;
     const first = store.snapshot().nodes[0];
@@ -77,9 +77,15 @@ export function useFleet() {
     stopLocalProfile,
     readLocalLogs,
     pickLocalDirectory,
+    previewLocalUpgrade,
+    applyLocalUpgrade,
+    completeLocalUpgrade,
+    queryLocalUpgrade,
+    localUpgradeReference,
   } = store;
   return {
     ...state,
+    management: store.management,
     logoutNode,
     getSnapshot,
     selectionEpoch,
@@ -105,5 +111,10 @@ export function useFleet() {
     stopLocalProfile,
     readLocalLogs,
     pickLocalDirectory,
+    previewLocalUpgrade,
+    applyLocalUpgrade,
+    completeLocalUpgrade,
+    queryLocalUpgrade,
+    localUpgradeReference,
   };
 }

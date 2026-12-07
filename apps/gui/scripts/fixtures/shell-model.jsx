@@ -14,12 +14,19 @@ import "../../src/app/palettes.css";
 
 // Only transport and node inventory are fixtures. The editor, receipts, sidebar and shell run real code.
 const signal = new AbortController().signal;
-const ui = { signal };
+const ui = {
+  signal,
+  instanceId: "models",
+  getLocation: () => ({ instanceId: "models" }),
+  subscribeLocation: () => () => {},
+};
 const readingUi = { signal, resource: { source: "pakka", type: "conversation", id: "fixture" } };
 const backgroundUi = { signal };
 const calls = [];
 let version = 1;
 let failWrite = false;
+let load = "ready";
+let nextLoad = "ready";
 let pendingReceipt;
 const documentValue = {
   providers: {
@@ -67,6 +74,7 @@ const connection = {
               version: `v${version}`,
               document: structuredClone(documentValue),
               protectedPaths: [],
+              load,
             },
           };
         case "model-catalog.read":
@@ -105,11 +113,13 @@ const connection = {
             else parent[edit.path.at(-1)] = structuredClone(edit.value);
           }
           version++;
+          load = nextLoad;
+          nextLoad = "ready";
           pendingReceipt = {
             requestId: request.change.requestId,
             actorId: "fixture-person",
             state: "saved",
-            reload: "ready",
+            reload: load,
           };
           if (failWrite) {
             failWrite = false;
@@ -119,6 +129,9 @@ const connection = {
         }
         case "model-connections.lookup":
           return { receipt: pendingReceipt };
+        case "model-connections.reload":
+          load = "ready";
+          return { load };
         default:
           throw Error(`Unexpected fixture request ${request.op}`);
       }
@@ -178,6 +191,7 @@ function Fixture() {
     documentValue,
     failNextWrite: () => {
       failWrite = true;
+      nextLoad = "unavailable";
     },
   };
   return (
@@ -185,65 +199,65 @@ function Fixture() {
       <FleetUiProvider>
         <div className="workspace" data-sidebar-collapsed={collapsed}>
           <div className="desk-divider divider-sidebar" />
-        <WorkspaceNavigation
-          state={state}
-          registry={registry}
-          active={active}
-          connection={connection}
-          account={() => null}
-          mobile={mobile}
-          drawer={false}
-          dismiss={() => {}}
-          expand={() => setCollapsed(false)}
-          select={setActive}
-          linkClick={(e) => e.preventDefault()}
-          restore={async () => null}
-        />
-        <ShellStage
-          active={active === "models" ? modelView : readingView}
-          lastResource={readingView}
-          mobile={mobile}
-          collapsed={collapsed}
-          toggle={() => setCollapsed((v) => !v)}
-          select={setActive}
-        >
-          <main className="main">
-            <div className="page" hidden={active !== "models"}>
-              <ModelConnectionsView ui={ui} bindings={connection} />
-            </div>
-            <div hidden={active !== "reading"}>
-              <ShellConversationSlots
-                ui={readingUi}
-                title={<h1 title={readingView.title}>{readingView.title}</h1>}
-              >
-                <div className="conversation-top-actions">
-                  <RetainedTool />
-                  {[
-                    "阅读宽度",
-                    "搜索对话",
-                    "刷新对话记录",
-                    "我的输入",
-                    "笔记与置顶",
-                    "目录与 preset",
-                    "更多操作",
-                  ].map((label) => (
-                    <IconButton
-                      key={label}
-                      label={label}
-                      variant="ghost"
-                      icon={<UiIcon name="menu" />}
-                    />
-                  ))}
-                </div>
+          <WorkspaceNavigation
+            state={state}
+            registry={registry}
+            active={active}
+            connection={connection}
+            account={() => null}
+            mobile={mobile}
+            drawer={false}
+            dismiss={() => {}}
+            expand={() => setCollapsed(false)}
+            select={setActive}
+            linkClick={(e) => e.preventDefault()}
+            restore={async () => null}
+          />
+          <ShellStage
+            active={active === "models" ? modelView : readingView}
+            lastResource={readingView}
+            mobile={mobile}
+            collapsed={collapsed}
+            toggle={() => setCollapsed((v) => !v)}
+            select={setActive}
+          >
+            <main className="main">
+              <div className="page" hidden={active !== "models"}>
+                <ModelConnectionsView ui={ui} bindings={connection} />
+              </div>
+              <div hidden={active !== "reading"}>
+                <ShellConversationSlots
+                  ui={readingUi}
+                  title={<h1 title={readingView.title}>{readingView.title}</h1>}
+                >
+                  <div className="conversation-top-actions">
+                    <RetainedTool />
+                    {[
+                      "阅读宽度",
+                      "搜索对话",
+                      "刷新对话记录",
+                      "我的输入",
+                      "笔记与置顶",
+                      "目录与 preset",
+                      "更多操作",
+                    ].map((label) => (
+                      <IconButton
+                        key={label}
+                        label={label}
+                        variant="ghost"
+                        icon={<UiIcon name="menu" />}
+                      />
+                    ))}
+                  </div>
+                </ShellConversationSlots>
+                <p>阅读正文</p>
+              </div>
+              <ShellConversationSlots ui={backgroundUi} title={<h1>后台不能抢占</h1>}>
+                <button type="button">后台按钮</button>
               </ShellConversationSlots>
-              <p>阅读正文</p>
-            </div>
-            <ShellConversationSlots ui={backgroundUi} title={<h1>后台不能抢占</h1>}>
-              <button type="button">后台按钮</button>
-            </ShellConversationSlots>
-          </main>
-        </ShellStage>
-      </div>
+            </main>
+          </ShellStage>
+        </div>
       </FleetUiProvider>
     </Theme>
   );

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { prioritizeWindowIcon } from "./windows-icon.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../../..");
@@ -244,6 +245,7 @@ try {
     ),
   );
   runTauriIcon(manifestPath, iconsDir);
+  prioritizeWindowIcon(path.join(iconsDir, "icon.ico"));
 
   // Pass 2: Generate full-bleed iOS AppIcons & Android legacy square icon
   const iosWorkOut = path.join(workDir, "ios-out");

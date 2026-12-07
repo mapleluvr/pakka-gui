@@ -15,24 +15,19 @@ export interface NativeNotificationState {
   readonly subscriptionKey: string | null;
 }
 let registration: Promise<ServiceWorkerRegistration> | null = null;
-export function notificationPermission():
-  | NotificationPermission
-  | "unsupported" {
+export function notificationPermission(): NotificationPermission | "unsupported" {
   return "Notification" in window ? Notification.permission : "unsupported";
 }
 /** The permission prompt is called before any await, directly from a human gesture. */
 export function requestNotificationPermission() {
-  if (!("Notification" in window))
-    return Promise.reject(new Error("本浏览器不支持系统通知。"));
+  if (!("Notification" in window)) return Promise.reject(new Error("本浏览器不支持系统通知。"));
   return Notification.permission === "default"
     ? Notification.requestPermission()
     : Promise.resolve(Notification.permission);
 }
 export function registerNotificationWorker(): Promise<ServiceWorkerRegistration> {
   if (!isSecureContext || !("serviceWorker" in navigator))
-    return Promise.reject(
-      new Error("此浏览器或地址不支持受信任的通知 worker。"),
-    );
+    return Promise.reject(new Error("此浏览器或地址不支持受信任的通知 worker。"));
   if (!registration) {
     registration = navigator.serviceWorker
       .register("./notification-worker.js", {
@@ -47,8 +42,7 @@ export function registerNotificationWorker(): Promise<ServiceWorkerRegistration>
           const finish = (error?: Error) => {
             clearTimeout(timeout);
             value.removeEventListener("updatefound", inspect);
-            for (const worker of workers)
-              worker.removeEventListener("statechange", inspect);
+            for (const worker of workers) worker.removeEventListener("statechange", inspect);
             error ? reject(error) : resolve();
           };
           const inspect = () => {
@@ -56,19 +50,12 @@ export function registerNotificationWorker(): Promise<ServiceWorkerRegistration>
               finish();
               return;
             }
-            for (const worker of [
-              value.installing,
-              value.waiting,
-              value.active,
-            ])
+            for (const worker of [value.installing, value.waiting, value.active])
               if (worker && !workers.has(worker)) {
                 workers.add(worker);
                 worker.addEventListener("statechange", inspect);
               }
-            if (
-              workers.size &&
-              [...workers].every((worker) => worker.state === "redundant")
-            )
+            if (workers.size && [...workers].every((worker) => worker.state === "redundant"))
               finish(new Error("通知 worker 未能激活。"));
           };
           const timeout = setTimeout(
@@ -118,8 +105,7 @@ async function subscriptionKey(value: SubscriptionInput) {
     .join("");
 }
 export async function nativeNotificationState(): Promise<NativeNotificationState> {
-  const supported =
-    isSecureContext && "Notification" in window && "serviceWorker" in navigator;
+  const supported = isSecureContext && "Notification" in window && "serviceWorker" in navigator;
   const pushSupported = supported && "PushManager" in window;
   if (!supported)
     return {
@@ -130,17 +116,13 @@ export async function nativeNotificationState(): Promise<NativeNotificationState
       subscriptionKey: null,
     };
   const worker = await registerNotificationWorker();
-  const subscription = pushSupported
-    ? await worker.pushManager.getSubscription()
-    : null;
+  const subscription = pushSupported ? await worker.pushManager.getSubscription() : null;
   return {
     supported,
     pushSupported,
     permission: notificationPermission(),
     subscribed: !!subscription,
-    subscriptionKey: subscription
-      ? await subscriptionKey(subscriptionInput(subscription))
-      : null,
+    subscriptionKey: subscription ? await subscriptionKey(subscriptionInput(subscription)) : null,
   };
 }
 export async function subscribeBrowser(
@@ -150,10 +132,8 @@ export async function subscribeBrowser(
   signal.throwIfAborted();
   const worker = await registerNotificationWorker();
   signal.throwIfAborted();
-  if (!("PushManager" in window))
-    throw new Error("本浏览器不支持远端推送订阅。");
-  if (Notification.permission !== "granted")
-    throw new Error("系统通知权限尚未允许。");
+  if (!("PushManager" in window)) throw new Error("本浏览器不支持远端推送订阅。");
+  if (Notification.permission !== "granted") throw new Error("系统通知权限尚未允许。");
   let subscription = await worker.pushManager.getSubscription();
   signal.throwIfAborted();
   if (
@@ -161,7 +141,7 @@ export async function subscribeBrowser(
     base64url(subscription.options.applicationServerKey) !== publicKey
   )
     throw new Error(
-      "浏览器订阅使用另一服务公钥；请显式移除本浏览器订阅后再登记。",
+      "此浏览器的推送订阅已用于另一主机。现有通知保持原样；可使用独立浏览器配置为此主机开启通知。",
     );
   subscription ??= await worker.pushManager.subscribe({
     userVisibleOnly: true,
@@ -186,36 +166,26 @@ export async function notificationWorkerCommand(
         signal?.removeEventListener("abort", aborted);
         error ? reject(error) : resolve();
       };
-      const aborted = () =>
-        finish(new DOMException("界面读取已结束。", "AbortError"));
-      const timeout = setTimeout(
-        () => finish(new Error("浏览器通知动作尚未确认。")),
-        10000,
-      );
+      const aborted = () => finish(new DOMException("界面读取已结束。", "AbortError"));
+      const timeout = setTimeout(() => finish(new Error("浏览器通知动作尚未确认。")), 10000);
       signal?.addEventListener("abort", aborted, { once: true });
       channel.port1.onmessage = (event) => {
         try {
           const reply = decodeNotificationWorkerReply(event.data);
-          if (reply.requestId !== requestId)
-            throw new Error("通知 worker 回应不属于原请求。");
+          if (reply.requestId !== requestId) throw new Error("通知 worker 回应不属于原请求。");
           finish(
             reply.status === "accepted"
               ? undefined
               : new Error("浏览器未确认通知动作，请检查系统权限。"),
           );
         } catch (reason) {
-          finish(
-            reason instanceof Error
-              ? reason
-              : new Error("通知 worker 回应未通过校验。"),
-          );
+          finish(reason instanceof Error ? reason : new Error("通知 worker 回应未通过校验。"));
         }
       };
       channel.port1.start();
-      worker.active!.postMessage(
-        { kind, requestId } satisfies NotificationWorkerCommand,
-        [channel.port2],
-      );
+      worker.active!.postMessage({ kind, requestId } satisfies NotificationWorkerCommand, [
+        channel.port2,
+      ]);
     });
   } finally {
     channel.port1.close();

@@ -244,6 +244,30 @@
 .profile-banner > span {
   min-width: 0;
 }
+.profile-check {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.profile-check p,
+.profile-check ul {
+  margin: 4px 0 0;
+}
+.profile-check ul {
+  padding-inline-start: 20px;
+}
+.profile-save-preview {
+  padding: 8px 12px;
+  border: 1px solid var(--profile-hairline);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.profile-save-preview > summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+.profile-save-preview[open] > summary {
+  margin-bottom: 6px;
+}
 .profile-feedback {
   font-size: 13px;
 }

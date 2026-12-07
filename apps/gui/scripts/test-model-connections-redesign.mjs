@@ -93,10 +93,7 @@ test("thinking conflict uses effective reasoning and a non-empty map; null disab
     override: true,
   });
   assert.deepEqual(inherited, { high: "high" });
-  assert.equal(
-    api.hasThinkingConflict({ reasoning: false, thinkingLevelMap: inherited }),
-    true,
-  );
+  assert.equal(api.hasThinkingConflict({ reasoning: false, thinkingLevelMap: inherited }), true);
   // Clearing a previously saved local override key does not echo the stale catalog entry
   const clearedSaved = api.effectiveThinkingMap({
     data: { reasoning: false },
@@ -378,10 +375,12 @@ test(
         ),
         1,
       );
-      await click("查看这次保存结果");
       await wait(
         '!document.body.textContent.includes("写入已锁定") && !document.querySelector(".mc-save-dock")',
       );
+      await wait('document.body.textContent.includes("主机尚未确认加载此版本")');
+      await click("重新加载已保存设置");
+      await wait('!document.body.textContent.includes("主机尚未确认加载此版本")');
       assert.equal(
         await evaluate("window.shellProbe.documentValue.providers.custom.models[0].name"),
         "Edited",
@@ -406,6 +405,8 @@ test(
           "model-connections.validate",
           "model-connections.write",
           "model-connections.lookup",
+          "model-connections.read",
+          "model-connections.reload",
           "model-connections.read",
           "model-connections.validate",
           "model-connections.write",

@@ -76,7 +76,15 @@ export interface LocalProfileSnapshot {
   readonly state: LocalProfileState;
   readonly configuredTarget: string | null;
   readonly releaseId: string | null;
+  /** Startup entry observation from private local-status; absent on older hosts. */
+  readonly runningRelease?: {
+    readonly id: string;
+    readonly version: string;
+    readonly entrySha256: string;
+  } | null;
   readonly releaseValid: boolean | null;
+  readonly releaseVerification?: "verified" | "cached";
+  readonly releaseObservedAtMs?: number;
   readonly pid: number | null;
   readonly origin: string | null;
   readonly nodeId: string | null;
@@ -96,7 +104,23 @@ export interface LocalStartResult {
   readonly activeEndpoint: string;
   readonly endpoints: readonly string[];
 }
+export interface UpgradePreview {
+  readonly releaseId: string;
+  readonly version: string;
+  readonly sessionId: string;
+}
+export interface UpgradeOffer {
+  readonly token: string;
+  readonly preview: UpgradePreview;
+}
 export interface GuiLocalSupervisor {
+  upgradePreview?(id: string): Promise<UpgradeOffer | null>;
+  upgradeApply?(token: string): Promise<UpgradePreview>;
+  upgradeStatus?(
+    id: string,
+    releaseId: string,
+    sessionId: string,
+  ): Promise<{ releaseId: string; sessionId: string; phase: string }>;
   envInspect(): Promise<LocalHostEnvStatus>;
   envConfigure(config: LocalHostEnvConfig): Promise<LocalHostEnvStatus>;
   profilesList(): Promise<LocalProfileSnapshot[]>;
@@ -111,7 +135,32 @@ export interface GuiLocalSupervisor {
   readLogs(id: string, maxBytes?: number): Promise<string>;
   pickDirectory(title?: string): Promise<string | null>;
 }
+export interface ManagementBinding {
+  readonly targetId: string;
+  readonly endpoint: string;
+  readonly certificateSha256: string;
+  readonly loginId: string;
+  readonly expiresAt: number;
+}
+export interface ManagementStatus {
+  readonly targetId: string;
+  readonly state: "running" | "stopped";
+  readonly releases: readonly { id: string; version: string }[];
+  readonly selectedRelease: { id: string; version: string } | null;
+  readonly runtime?: { sessionId: string; runningRelease?: { id: string; version: string } };
+}
+export interface ManagementReceipt {
+  readonly id: string;
+  readonly phase: string;
+  readonly intent?: string;
+}
+export interface GuiHostManagement {
+  binding(nodeId: string): Promise<ManagementBinding | null>;
+  connect(nodeId: string, sessionId: string, identity: IdentityBinding): Promise<ManagementBinding>;
+  request(nodeId: string, sessionId: string, body: Record<string, unknown>): Promise<unknown>;
+}
 export interface GuiNativeHost {
+  readonly management?: GuiHostManagement;
   readonly local?: GuiLocalSupervisor;
   approveEndpoint(nodeId: string, endpoint: string): Promise<void>;
   /** With a nodeId, success also confirms the endpoint is its active, approved relay route. */
@@ -151,7 +200,22 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
     return { status, bytes: Uint8Array.from(bytes) };
   };
   return {
+    management: {
+      binding: (nodeId) => call("gui_management_binding", { nodeId }),
+      connect: (nodeId, sessionId, identity) =>
+        call("gui_management_connect", {
+          nodeId,
+          sessionId,
+          identity: checkedIdentity(identity, nodeId),
+        }),
+      request: (nodeId, sessionId, body) =>
+        call("gui_management_request", { nodeId, sessionId, body }),
+    },
     local: {
+      upgradePreview: (id) => call("gui_local_upgrade_preview", { id }),
+      upgradeApply: (token) => call("gui_local_upgrade_apply", { token }),
+      upgradeStatus: (id, releaseId, sessionId) =>
+        call("gui_local_upgrade_status", { id, releaseId, sessionId }),
       envInspect: () => call("gui_local_env_inspect", {}),
       envConfigure: (config) => call("gui_local_env_configure", { config }),
       profilesList: () => call("gui_local_profiles_list", {}),

@@ -15,9 +15,11 @@
 
 1. `pairing`：严格解析与校验 `pakka://pair?v=1&...` URI（校验 `nodeId` 格式、`ed25519-sha256` 指纹格式、候选 `http/https` URL 规范性、一次性 `token` 长度边界）。
 2. `tofu`：管理 `nodeId -> PinnedNode { nodeId, fingerprint, publicKeySpkiBase64, pinnedAt, alias, endpoints }`，并实现 `verify_ping_signature(ping_payload, expected_fingerprint)`（使用 `ed25519-dalek` + `sha2` + `base64` 完整校验 SPKI 公钥哈希与 `pakka-ping-v1\n...` 签名！）。
-3. `vault`：定义 `CredentialVault` trait（提供 `MemoryVault` 与基于文件锁/系统凭据的受保护实现），支持 `store_token(node_id, token, expires_at)`、`get_valid_token(node_id, now_ms)`、`revoke_token(node_id)`；令牌绝不序列化进普通日志或 Debug 输出（实现自定义 `Debug` 脱敏）。
+3. `vault`：定义 `CredentialVault` trait（提供 `MemoryVault` 与基于文件锁/系统凭据的受保护实现），支持 `store_token(node_id, token, expires_at)`、`get_valid_token(node_id, now_ms)`、`revoke_token(node_id)`；令牌绝不序列化进普通日志或 Debug 输出（实现自定义 `Debug` 脱敏，释放时自动零化）。文件持久化实现在共享读锁下读取有界密文并用 `SHA-256(ciphertext)` 匹配单条已验证解密缓存，未命中时直接解密同一份字节，保留磁盘改动/损坏的实时可见性、读取时的当前时间到期校验以及独占写锁协调。
 4. `transport`：基于 `reqwest`（`rustls-tls`）实现有界 HTTP JSON/Binary 请求与分块 SSE 转发，自动从 `vault` 注入 `Authorization: Bearer <token>`，限制最大响应体积（默认 JSON 8 MiB、插件资产 relay 64 MiB）与连接超时。
 5. `share_inbox`：有界 FIFO 队列，暂存来自系统 Share Sheet 或 Deep Link 的待投递项，支持幂等消费确认。容量与载荷形状由 [share_inbox.rs](../../apps/tauri/crates/host-core/src/share_inbox.rs) 和 [contracts.rs](../../apps/tauri/crates/host-core/tests/contracts.rs) 维护。
+
+原生请求在网络等待前绑定当前登录身份，等待期间释放共享状态锁；返回后在修改状态或取得凭据前复核原 binding。撤销、忘记及重新配对会使旧操作失效，迟到的 ping 或 401 不得更新、撤销新登录，也不得借用其 token。此边界覆盖 RPC、资产与流准备；已发送请求继续遵循现有未知结果和原请求核对语义。
 
 ## 3. TypeScript 桥接包（`apps/tauri/bridge` — `@pakka/gui-tauri-bridge`）
 
@@ -43,5 +45,5 @@
    - 显式停机仅通过本机私密控制通道 `POST /pakka-webui/local-stop` 请求优雅关闭，并将确认绑定到目标实例身份（`origin + nodeId + bootId + control_digest`）；遇到尚未支持该路由的旧版运行实例时返回 `LOCAL_STOP_UNSUPPORTED`，停机过程中服务或存储关闭失败时保留控制记录并返回 `TRANSPORT_OUTCOME_UNKNOWN`，禁止误报已停止或强制终止进程。
 4. **原生内存内零粘贴自动配对**：当目标本机实例尚未绑定有效 Vault 令牌或新端口尚未进入 `approved_endpoints` 时，Rust 原生层校验 `data/pair-control/active.json` 的普通路径与当前用户私有权限后，调用回环 `POST /pakka-webui/pair-codes` 获取一次性 `pakka://pair` 载荷，直接在 Rust `Sessions::exchange` 内完成 TOFU 指纹校验与 `/pakka-webui/token-exchange` 入库；控制密钥与一次性 `pairToken` 全程驻留原生内存，绝不跨 IPC 暴露给前端 JS。
 5. **可执行入口确定性解析**：使用本机已安装的 Node.js（支持显式覆盖 `nodePath`），按以下顺序解析目标 `PAKKA_HOME` 的启动入口：
-   - 若 `PAKKA_HOME/active-release.json` 存在，校验其 `entry` 文件及 `sha256` 一致后直接以 `node <entry>` 启动并注入 `PAKKA_RELEASE_ID`；
+   - 若 `PAKKA_HOME/active-release.json` 存在，启动执行路径（`resolve_entry`）每次都实时校验 `active-release.json`、入口普通路径及目标 `entry` 文件实际字节的 `sha256`，一致后直接以 `node <entry>` 启动并注入 `PAKKA_RELEASE_ID`；固定发行无效时失败关闭，不回退到全局 CLI。UI 列表展示路径（`LocalProfileSnapshot`）可短时复用带 `releaseVerification: "verified" | "cached"` 与 `releaseObservedAtMs` 标记的观察快照，且绝不作为执行凭据。入口校验范围限定于 `active-release.json` 与所选入口文件本身，不覆盖同级依赖文件或 OS open-to-exec TOCTOU。
    - 否则使用显式配置的 `cliEntryPath` 或自动探测的全局 `@pakka/cli/dist/main.js`。

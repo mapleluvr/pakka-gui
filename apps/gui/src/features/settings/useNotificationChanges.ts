@@ -1,28 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  PocketRemoteError,
-  type PocketClientResult,
-} from "@pakka/client/pocket";
-import {
-  decodeWebUiCommand,
-  type NotificationRequest,
-} from "@pakka/protocol/webui";
+import { PocketRemoteError, type PocketClientResult } from "@pakka/client/pocket";
+import { decodeWebUiCommand, type NotificationRequest } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
-import {
-  claimPending,
-  clearPending,
-  readPending,
-} from "../../integrations/pakka/pending.js";
+import { claimPending, clearPending, readPending } from "../../integrations/pakka/pending.js";
 import {
   describeFailure,
   requestSignal,
   type PakkaConnection,
 } from "../../integrations/pakka/connection.js";
 
-export type NotificationStatus = Extract<
-  PocketClientResult,
-  { kind: "notification" }
->["status"];
+import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
+
+export type NotificationStatus = Extract<PocketClientResult, { kind: "notification" }>["status"];
 interface Pending {
   readonly requestId: string;
   readonly original: NotificationRequest;
@@ -42,17 +31,14 @@ function decode(value: unknown): Pending {
     op: "notification.lookup",
     original: value.original,
   });
-  if (
-    command.op !== "notification.lookup" ||
-    command.original.input.requestId !== value.requestId
-  )
+  if (command.op !== "notification.lookup" || command.original.input.requestId !== value.requestId)
     throw new Error("通知原请求身份不匹配。");
   return { requestId: value.requestId, original: command.original };
 }
 export function useNotificationChanges(
   ui: UiContext,
   connection: PakkaConnection,
-  changed: () => void,
+  changed: (original: NotificationRequest) => void,
 ) {
   const prefix =
     "pakka-notifications:" +
@@ -61,14 +47,9 @@ export function useNotificationChanges(
   const key = (value: string) => prefix + value;
   function slot(original: NotificationRequest) {
     if (original.op === "notification.preferences") return key("preferences");
-    if (original.op === "notification.unsubscribe")
-      return key("device:" + original.input.deviceId);
+    if (original.op === "notification.unsubscribe") return key("device:" + original.input.deviceId);
     return key(
-      "register:" +
-        JSON.stringify([
-          original.target.sessionId,
-          original.target.conversationId,
-        ]),
+      "register:" + JSON.stringify([original.target.sessionId, original.target.conversationId]),
     );
   }
   function readRows() {
@@ -94,21 +75,19 @@ export function useNotificationChanges(
     setConfirmed([]);
     setError(null);
   }, [ui, connection]);
-  async function run(name: string, source?: NotificationRequest) {
+  async function run(name: string, source?: NotificationRequest, lookupSignal?: AbortSignal) {
     if (!alive() || admission.current.has(name)) return false;
     admission.current.add(name);
     setBusy(new Set(admission.current));
     setError(null);
     let original: Pending | undefined,
       writeAcknowledged = false;
-    const signal = requestSignal(ui.signal, connection);
+    const signal = lookupSignal ?? requestSignal(ui.signal, connection);
     try {
       const request = source
         ? decode({ requestId: source.input.requestId, original: source })
         : undefined;
-      const existing = request
-        ? claimPending(name, request, decode)
-        : readPending(name, decode);
+      const existing = request ? claimPending(name, request, decode) : readPending(name, decode);
       setPending(readRows());
       if (existing === "unreadable") {
         setError("原请求记录无法解析，此操作保持暂停。");
@@ -127,8 +106,7 @@ export function useNotificationChanges(
         const result = await connection.workbench.request(existing.original, {
           signal,
         });
-        if (result.kind !== "notification")
-          throw new Error("通知修改响应未通过校验。");
+        if (result.kind !== "notification") throw new Error("通知修改响应未通过校验。");
         writeAcknowledged = true;
       }
       const result = await connection.services.request(
@@ -136,8 +114,7 @@ export function useNotificationChanges(
         { signal },
       );
       if (!result.status) {
-        if (alive())
-          setError("尚未找到原请求结果；原请求继续保留，不能重复提交。");
+        if (alive()) setError("尚未找到原请求结果；原请求继续保留，不能重复提交。");
         return false;
       }
       if (signal.aborted) return false;
@@ -147,7 +124,7 @@ export function useNotificationChanges(
         ...value.slice(-7),
         { original: existing.original, status: result.status! },
       ]);
-      changed();
+      changed(existing.original);
       return true;
     } catch (reason) {
       if (
@@ -163,8 +140,7 @@ export function useNotificationChanges(
       if (alive())
         setError(
           writeAcknowledged
-            ? "写入响应已返回，但原请求核对或当前读取未完成。" +
-                describeFailure(reason)
+            ? "写入响应已返回，但原请求核对或当前读取未完成。" + describeFailure(reason)
             : describeFailure(reason),
         );
       return false;
@@ -177,7 +153,17 @@ export function useNotificationChanges(
     return admission.current.has(name) || !!readPending(name, decode);
   }
   const preferences = readPending(key("preferences"), decode);
+  const next = pending.find(({ value }) => value !== "unreadable");
+  const recovery = useOutcomeRecovery({
+    ui,
+    connection,
+    identity:
+      next && next.value !== "unreadable" ? JSON.stringify([next.key, next.value.requestId]) : null,
+    blocked: () => Boolean(next && admission.current.has(next.key)),
+    lookup: (signal) => (next ? run(next.key, undefined, signal) : Promise.resolve()),
+  });
   return {
+    recovering: recovery === "checking" ? next?.key : null,
     pending,
     busy,
     confirmed,
@@ -186,16 +172,8 @@ export function useNotificationChanges(
     send: (original: NotificationRequest) => run(slot(original), original),
     reconcile: (name: string) => run(name),
     preferencesBlocked: () => blocked(key("preferences")),
-    registrationBlocked: (target: {
-      sessionId: string;
-      conversationId: string;
-    }) =>
-      blocked(
-        key(
-          "register:" +
-            JSON.stringify([target.sessionId, target.conversationId]),
-        ),
-      ),
+    registrationBlocked: (target: { sessionId: string; conversationId: string }) =>
+      blocked(key("register:" + JSON.stringify([target.sessionId, target.conversationId]))),
     deviceBlocked: (id: string) => blocked(key("device:" + id)),
   };
 }

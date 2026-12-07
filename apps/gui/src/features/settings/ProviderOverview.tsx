@@ -188,14 +188,7 @@ export function ProviderOverview({
         .includes(filter.trim().toLowerCase()),
   );
   return (
-    <article className="surface flow provider-overview">
-      <header className="directory-heading">
-        <div>
-          <p className="eyebrow">{builtin ? "Pi 内置提供商" : "自定义提供商"}</p>
-          <h2>{String(config.name || account?.name || provider)}</h2>
-          <code>{provider}</code>
-        </div>
-      </header>
+    <article className="flow provider-overview">
       {builtin && account?.source === "connection_review" && (
         <p className="mc-warning" role="status">
           此内置连接目标需要核对。请在提供商配置中恢复 Pi 原生连接，代理请使用独立提供商。

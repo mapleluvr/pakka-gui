@@ -9,7 +9,7 @@ import { build } from "esbuild";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 /** Isolated Chromium profile and ephemeral loopback listener; never connects to a Pakka instance. */
-export async function withShellModelBrowser(run) {
+export async function withShellModelBrowser(run, options = {}) {
   const chrome = [
     process.env.CHROME_PATH,
     "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -24,7 +24,7 @@ export async function withShellModelBrowser(run) {
   );
   const bundle = await build({
     absWorkingDir: app,
-    entryPoints: ["scripts/fixtures/shell-model.jsx"],
+    entryPoints: [options.entry ?? "scripts/fixtures/shell-model.jsx"],
     bundle: true,
     write: false,
     outdir: "probe",
@@ -45,7 +45,7 @@ export async function withShellModelBrowser(run) {
     ],
   });
   const js = bundle.outputFiles.find((f) => f.path.endsWith(".js")).contents;
-  const css = bundle.outputFiles.find((f) => f.path.endsWith(".css")).contents;
+  const css = bundle.outputFiles.find((f) => f.path.endsWith(".css"))?.contents ?? "";
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${manifest.styles.map((src) => `<link rel="stylesheet" href="/${src.replace(/^\.\//, "")}">`).join("")}<link rel="stylesheet" href="/fixture.css"><script type="importmap">${JSON.stringify({ imports: manifest.imports })}</script><script type="module" src="/fixture.js"></script></head><body><div id="root"></div></body></html>`;
   const server = http.createServer(async (req, res) => {
     try {
@@ -143,7 +143,7 @@ export async function withShellModelBrowser(run) {
       throw Error("Timed out: " + expression + "\n" + JSON.stringify(errors));
     };
     await cdp("Runtime.enable");
-    await wait('!!window.shellProbe && !!document.querySelector(".mc-page")');
+    await wait(options.ready ?? '!!window.shellProbe && !!document.querySelector(".mc-page")');
     await run({ cdp, evaluate, wait });
     assert.deepEqual(errors, [], "no uncaught browser exceptions");
   } finally {

@@ -84,7 +84,8 @@
   color: var(--app-text);
   box-shadow: var(--shadow-high, 0 18px 48px rgba(0, 0, 0, 0.35));
 }
-.fleet-modal::backdrop {
+.fleet-modal::backdrop,
+.rail-dialog::backdrop {
   background: rgba(15, 17, 20, 0.48);
   backdrop-filter: blur(2px);
 }
@@ -419,8 +420,11 @@
   .fleet-mod-row {
     flex-direction: column;
   }
-  .workspace:has(.mobile-companion-bar) > .main {
-    padding-bottom: 64px;
+  .workspace:has(.mobile-companion-bar) {
+    --workspace-bottom-height: calc(57px + env(safe-area-inset-bottom, 0px));
+  }
+  .workspace:has(.mobile-companion-bar) .workspace-stage > .main {
+    padding-bottom: var(--workspace-bottom-height);
   }
   .mobile-companion-bar {
     position: fixed;

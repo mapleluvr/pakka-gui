@@ -483,7 +483,10 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
               connection: conn,
               target: { sessionId, conversationId },
               ui: {
+                instanceId: "p2-composer",
                 signal: ctrl.signal,
+                getLocation: () => ({ instanceId: "p2-composer" }),
+                subscribeLocation: () => () => {},
                 notify() {},
                 confirm: async () => true,
                 prompt: async () => null,

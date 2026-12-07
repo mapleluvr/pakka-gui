@@ -302,15 +302,15 @@
 }
 @media (max-width: 760px) {
   .home {
-    padding: clamp(32px, 6dvh, 52px) 20px 44px;
+    padding: clamp(24px, 4dvh, 36px) 16px 32px;
   }
   .home-hero > .brand-mark {
-    width: 72px;
-    height: 72px;
-    margin-bottom: 18px;
+    width: 56px;
+    height: 56px;
+    margin-bottom: 14px;
   }
   .home h1 {
-    font-size: clamp(34px, 10vw, 44px);
+    font-size: clamp(28px, 8vw, 34px);
   }
   .home-cta-row {
     margin-top: 20px;

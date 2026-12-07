@@ -101,11 +101,15 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
   }, [slots.activeUi, props.ui]);
   const actions = [
     { label: "重新读取配置", isDisabled: state.busy, onClick: () => void state.refresh(false) },
-    {
-      label: "重载已保存配置",
-      isDisabled: state.busy || !!state.pending,
-      onClick: () => void state.refresh(true),
-    },
+    ...(!state.view || state.view.load === "unavailable"
+      ? []
+      : [
+          {
+            label: "重新加载主机配置",
+            isDisabled: state.busy || Boolean(state.pending),
+            onClick: () => void state.refresh(true),
+          },
+        ]),
   ];
   return (
     <section className="flow model-settings mc-page">
@@ -142,12 +146,28 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
         </p>
       )}
       {state.message && <p role="status">{state.message}</p>}
+      {state.view?.load === "unavailable" && (
+        <section className="mc-warning flow compact" role="status">
+          <p>
+            <strong>主机尚未确认加载此版本</strong> · 已保存的设置仍在，重新加载无需再保存。
+          </p>
+          <div>
+            <Button
+              label="重新加载已保存设置"
+              isDisabled={state.busy || Boolean(state.pending)}
+              onClick={() => void state.refresh(true)}
+            />
+          </div>
+        </section>
+      )}
       {state.pending && (
         <section className="mc-warning flow compact" role="status">
           <p>
             {state.pending === "unreadable"
               ? "原请求记录不可读，请保留本地记录。"
-              : `原保存 ${state.pending.requestId} 结果尚未确认。`}
+              : state.recovery === "checking"
+                ? "正在确认这次保存…"
+                : "暂时无法确认这次保存。"}
             写入已锁定，防止重复提交。
           </p>
           <Button
@@ -583,15 +603,14 @@ function ConnectionEditor({
       data-list={mobileList}
       data-inspecting-model={isModel}
     >
-      <aside
-        className="connection-nav surface flow compact"
-        aria-label="提供商列表"
-        hidden={isModel}
-      >
+      <aside className="connection-nav flow compact" aria-label="提供商列表" hidden={isModel}>
         <div className="directory-heading">
           <h2>提供商</h2>
           <Button
-            label="+ 新建"
+            label="新建"
+            aria-label="新建提供商"
+            className="mc-new-provider"
+            variant="ghost"
             isDisabled={locked}
             onClick={() => navigate({ layer: "new-provider", provider: "", model: "" })}
           />
@@ -602,11 +621,15 @@ function ConnectionEditor({
             onClick={() => setMobileList(false)}
           />
         )}
-        <TextInput ref={nav} type="search" label="搜索提供商" value={search} onChange={setSearch} />
-        <p className="mc-meta">
-          自定义 {allIds.filter((id) => !accountsById.get(id)?.builtin).length} · 内置{" "}
-          {allIds.filter((id) => accountsById.get(id)?.builtin).length}
-        </p>
+        <TextInput
+          ref={nav}
+          type="search"
+          label="搜索提供商"
+          isLabelHidden
+          placeholder="搜索提供商"
+          value={search}
+          onChange={setSearch}
+        />
         {accounts.issue && <small role="alert">{accounts.issue}</small>}
         <div className="connection-list provider-navigation">
           {[false, true].map((native) => {
@@ -616,7 +639,9 @@ function ConnectionEditor({
             return (
               !!ids.length && (
                 <section key={String(native)}>
-                  <h3>{native ? "Pi 内置提供商" : "自定义提供商"}</h3>
+                  <h3>
+                    {native ? "Pi 内置" : "自定义"} <span>{ids.length}</span>
+                  </h3>
                   {ids.map((id) => {
                     const account = accountsById.get(id),
                       config = record(providers[id]);
@@ -636,7 +661,6 @@ function ConnectionEditor({
                       >
                         <span className="mc-provider-item">
                           <span className="mc-provider-label">
-                            <i className="mc-provider-dot" />
                             <strong>{String(config.name ?? account?.name ?? id)}</strong>
                           </span>
                           <small>
@@ -685,8 +709,9 @@ function ConnectionEditor({
               </code>
             </h2>
             <span className="mc-badge">
-              {({ override: "目录覆盖", definition: "本地定义" } as Record<string, string>)[layer] ??
-                "新增模型"}
+              {({ override: "目录覆盖", definition: "本地定义" } as Record<string, string>)[
+                layer
+              ] ?? "新增模型"}
             </span>
             <div className="mc-inheritance">
               <span>Pi 默认</span>
@@ -697,24 +722,35 @@ function ConnectionEditor({
             </div>
           </header>
         ) : (
-          <div role="tablist" aria-label="提供商工作区" className="mc-provider-tabs">
-            <Button
-              label="模型目录"
-              role="tab"
-              aria-selected={layer === "provider"}
-              isDisabled={locked || create}
-              onClick={() => navigate(targetFor("provider"))}
-            />
-            <Button
-              label="提供商配置"
-              role="tab"
-              aria-selected={layer !== "provider"}
-              isDisabled={locked}
-              onClick={() => {
-                if (layer === "provider") navigate(targetFor("connection"));
-              }}
-            />
-          </div>
+          <header className="mc-provider-header">
+            <div className="mc-provider-title">
+              <h2>
+                {create ? "新建提供商" : String(ctx.config.name || account?.name || provider)}
+              </h2>
+              <span className="mc-meta">{builtin ? "Pi 内置提供商" : "自定义提供商"}</span>
+              {!create && String(ctx.config.name || account?.name || provider) !== provider && (
+                <code>{provider}</code>
+              )}
+            </div>
+            <div role="tablist" aria-label="提供商工作区" className="mc-provider-tabs">
+              <Button
+                label="模型目录"
+                role="tab"
+                aria-selected={layer === "provider"}
+                isDisabled={locked || create}
+                onClick={() => navigate(targetFor("provider"))}
+              />
+              <Button
+                label="提供商配置"
+                role="tab"
+                aria-selected={layer !== "provider"}
+                isDisabled={locked}
+                onClick={() => {
+                  if (layer === "provider") navigate(targetFor("connection"));
+                }}
+              />
+            </div>
+          </header>
         )}
         {next && (
           <section className="draft-guard" role="alert">

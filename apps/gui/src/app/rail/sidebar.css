@@ -349,7 +349,6 @@ button.rail-group {
   padding: 0;
   overscroll-behavior: contain;
 }
-.rail-dialog::backdrop,
 .rail-drawer::backdrop {
   background: color-mix(in srgb, var(--app-text) 40%, transparent);
 }

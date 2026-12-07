@@ -603,15 +603,14 @@ function ConnectionEditor({
       data-list={mobileList}
       data-inspecting-model={isModel}
     >
-      <aside
-        className="connection-nav surface flow compact"
-        aria-label="提供商列表"
-        hidden={isModel}
-      >
+      <aside className="connection-nav flow compact" aria-label="提供商列表" hidden={isModel}>
         <div className="directory-heading">
           <h2>提供商</h2>
           <Button
-            label="+ 新建"
+            label="新建"
+            aria-label="新建提供商"
+            className="mc-new-provider"
+            variant="ghost"
             isDisabled={locked}
             onClick={() => navigate({ layer: "new-provider", provider: "", model: "" })}
           />
@@ -622,11 +621,15 @@ function ConnectionEditor({
             onClick={() => setMobileList(false)}
           />
         )}
-        <TextInput ref={nav} type="search" label="搜索提供商" value={search} onChange={setSearch} />
-        <p className="mc-meta">
-          自定义 {allIds.filter((id) => !accountsById.get(id)?.builtin).length} · 内置{" "}
-          {allIds.filter((id) => accountsById.get(id)?.builtin).length}
-        </p>
+        <TextInput
+          ref={nav}
+          type="search"
+          label="搜索提供商"
+          isLabelHidden
+          placeholder="搜索提供商"
+          value={search}
+          onChange={setSearch}
+        />
         {accounts.issue && <small role="alert">{accounts.issue}</small>}
         <div className="connection-list provider-navigation">
           {[false, true].map((native) => {
@@ -636,7 +639,9 @@ function ConnectionEditor({
             return (
               !!ids.length && (
                 <section key={String(native)}>
-                  <h3>{native ? "Pi 内置提供商" : "自定义提供商"}</h3>
+                  <h3>
+                    {native ? "Pi 内置" : "自定义"} <span>{ids.length}</span>
+                  </h3>
                   {ids.map((id) => {
                     const account = accountsById.get(id),
                       config = record(providers[id]);
@@ -656,7 +661,6 @@ function ConnectionEditor({
                       >
                         <span className="mc-provider-item">
                           <span className="mc-provider-label">
-                            <i className="mc-provider-dot" />
                             <strong>{String(config.name ?? account?.name ?? id)}</strong>
                           </span>
                           <small>
@@ -718,24 +722,35 @@ function ConnectionEditor({
             </div>
           </header>
         ) : (
-          <div role="tablist" aria-label="提供商工作区" className="mc-provider-tabs">
-            <Button
-              label="模型目录"
-              role="tab"
-              aria-selected={layer === "provider"}
-              isDisabled={locked || create}
-              onClick={() => navigate(targetFor("provider"))}
-            />
-            <Button
-              label="提供商配置"
-              role="tab"
-              aria-selected={layer !== "provider"}
-              isDisabled={locked}
-              onClick={() => {
-                if (layer === "provider") navigate(targetFor("connection"));
-              }}
-            />
-          </div>
+          <header className="mc-provider-header">
+            <div className="mc-provider-title">
+              <h2>
+                {create ? "新建提供商" : String(ctx.config.name || account?.name || provider)}
+              </h2>
+              <span className="mc-meta">{builtin ? "Pi 内置提供商" : "自定义提供商"}</span>
+              {!create && String(ctx.config.name || account?.name || provider) !== provider && (
+                <code>{provider}</code>
+              )}
+            </div>
+            <div role="tablist" aria-label="提供商工作区" className="mc-provider-tabs">
+              <Button
+                label="模型目录"
+                role="tab"
+                aria-selected={layer === "provider"}
+                isDisabled={locked || create}
+                onClick={() => navigate(targetFor("provider"))}
+              />
+              <Button
+                label="提供商配置"
+                role="tab"
+                aria-selected={layer !== "provider"}
+                isDisabled={locked}
+                onClick={() => {
+                  if (layer === "provider") navigate(targetFor("connection"));
+                }}
+              />
+            </div>
+          </header>
         )}
         {next && (
           <section className="draft-guard" role="alert">

@@ -668,6 +668,26 @@ summary {
     padding: 18px;
   }
 }
+@media (max-width: 760px) {
+  .page {
+    padding: 18px 16px 32px;
+  }
+  .page h1 {
+    font-size: 1.25rem;
+  }
+  .page h2 {
+    font-size: 1rem;
+  }
+  .page .feature-heading {
+    gap: 8px;
+  }
+  .page .form-grid {
+    gap: 14px;
+  }
+  .page .surface {
+    padding: 14px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

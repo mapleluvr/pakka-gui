@@ -57,6 +57,39 @@ export function ShellTopBar({
   const degraded = node?.modpack?.negotiation.extensions.some(
     (e: { verdict: string }) => e.verdict === "degraded-ui-unsupported",
   );
+  const hostControl = (
+    <Button
+      className="shell-host-pill"
+      variant="ghost"
+      aria-label={node ? `切换 Pakka 主机（当前 ${name}）` : "配对 Pakka 主机"}
+      tooltip={name || "配对 Pakka 主机"}
+      onClick={() => fleetUi.openOverlay(node ? "roster" : "pair")}
+      label={name || "配对 Pakka 主机"}
+    >
+      <span className="shell-host-pill-inner">
+        {node && <span className="fleet-dot" data-tone={nodeHealthTone(node)} />}
+        <span className="shell-host-name">{name || "+ 配对"}</span>
+        <span className="shell-host-short">{node ? shortNodeBadge(name) : "+ 配对"}</span>
+        {node?.rttMs != null && (
+          <span className="shell-host-latency">· {Math.round(node.rttMs)}ms</span>
+        )}
+      </span>
+    </Button>
+  );
+  const modsControl = node?.status === "connected" && (
+    <IconButton
+      className="shell-mods"
+      variant="ghost"
+      label={degraded ? "Mods 模组部分降级" : "Mods 模组对齐"}
+      onClick={() => fleetUi.openOverlay("modpack")}
+      icon={
+        <>
+          <UiIcon name="code" />
+          {degraded && <span className="shell-warning-dot" />}
+        </>
+      }
+    />
+  );
   return (
     <header className="shell-top-bar" data-reading={reading ? "true" : "false"}>
       <IconButton
@@ -65,6 +98,7 @@ export function ShellTopBar({
         icon={<UiIcon name="menu" strokeWidth="1.65" />}
         onClick={toggle}
       />
+      {reading && hostControl}
       <div className="shell-top-title" ref={titleRef} hidden={!reading} />
       {!reading && (
         <div className="shell-breadcrumb">
@@ -88,8 +122,11 @@ export function ShellTopBar({
           )}
         </div>
       )}
-      <div className="shell-top-actions" ref={actionsRef} hidden={!reading} />
-      <div className="shell-host-controls">
+      <div className="shell-reading-tools" hidden={!reading}>
+        {reading && modsControl}
+        <div className="shell-top-actions" ref={actionsRef} />
+      </div>
+      <div className="shell-host-controls" hidden={reading}>
         {!reading && lastResource && lastResource.id !== active?.id && (
           <Button
             className="shell-return"
@@ -102,34 +139,8 @@ export function ShellTopBar({
             onClick={() => select(lastResource.id)}
           />
         )}
-        <Button
-          className="shell-host-pill"
-          variant="ghost"
-          aria-label={node ? `切换 Pakka 主机（当前 ${name}）` : "配对 Pakka 主机"}
-          tooltip={name || "配对 Pakka 主机"}
-          onClick={() => fleetUi.openOverlay(node ? "roster" : "pair")}
-          label={name || "配对 Pakka 主机"}
-          children={
-            <span className="shell-host-pill-inner">
-              {node && <span className="fleet-dot" data-tone={nodeHealthTone(node)} />}
-              <span className="shell-host-name">{name || "+ 配对"}</span>
-              <span className="shell-host-short">{node ? shortNodeBadge(name) : "+ 配对"}</span>
-              {node?.rttMs != null && (
-                <span className="shell-host-latency">· {Math.round(node.rttMs)}ms</span>
-              )}
-            </span>
-          }
-        />
-        {node?.status === "connected" && (
-          <Button
-            className="shell-mods"
-            variant="ghost"
-            aria-label={degraded ? "Mods 模组部分降级" : "Mods 模组对齐"}
-            onClick={() => fleetUi.openOverlay("modpack")}
-            label="Mods 模组对齐"
-            children={<>Mods{degraded && <span className="shell-warning-dot" />}</>}
-          />
-        )}
+        {!reading && hostControl}
+        {!reading && modsControl}
       </div>
     </header>
   );

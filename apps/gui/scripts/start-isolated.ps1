@@ -15,7 +15,7 @@ function Save-Owners {
  Move-Item -LiteralPath "$ownerFile.tmp" -Destination $ownerFile -Force
 }
 # Finish all checks before the first spawn, including the management port and CLI digests.
-if (Get-Process -Name pakka-gui-native -ErrorAction SilentlyContinue) { throw 'Close the existing Pakka GUI before isolated acceptance.' }
+if (!$NoGui -and (Get-Process -Name pakka-gui-native -ErrorAction SilentlyContinue)) { throw 'Close the existing Pakka GUI before isolated acceptance.' }
 if (!(Test-Path -LiteralPath $root -PathType Container)) { throw 'Isolation root missing' }
 if (Test-Path -LiteralPath $ownerFile) {
  $prior = Get-Content -LiteralPath $ownerFile -Raw | ConvertFrom-Json

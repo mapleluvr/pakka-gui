@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "pakka-gui-native"
-version = "0.1.1-alpha09"
+version = "0.1.1-alpha10"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

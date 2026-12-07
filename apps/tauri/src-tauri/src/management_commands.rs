@@ -1,22 +1,12 @@
 use crate::state::Sessions;
-use crate::{check_relay_args, safe, Host, Ipc};
+use crate::{check_relay_args, os_interaction::confirm, safe, Host, Ipc};
 use pakka_gui_host_core::{
     error::HostError, management::ManagementBinding, transport::IdentityBinding,
 };
 use tauri::{ipc::Request, State};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-use tokio::sync::oneshot;
 
 async fn approve(app: &tauri::AppHandle, text: String) -> Ipc<()> {
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .message(text)
-        .title("目标主机管理")
-        .buttons(MessageDialogButtons::YesNo)
-        .show(move |ok| {
-            let _ = tx.send(ok);
-        });
-    if rx.await != Ok(true) {
+    if !confirm(app, "目标主机管理", text).await {
         return Err(safe(HostError::ActionDeclined));
     }
     Ok(())

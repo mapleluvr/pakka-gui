@@ -25,6 +25,9 @@ tauri-plugin-dialog = "2"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
 [dev-dependencies]
 base64 = "0.22"
 ed25519-dalek = { version = "2", features = ["pkcs8"] }
@@ -33,3 +36,4 @@ tauri = { version = "2", features = ["test"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+dev-driver = ["dep:windows-sys", "pakka-gui-host-core/dev-driver", "tokio/time"]

@@ -7,23 +7,17 @@ use pakka_gui_host_core::{error::HostError, local_host::*};
 use tauri::{AppHandle, State};
 #[cfg(desktop)]
 use {
-    crate::local::LocalState,
+    crate::{
+        local::LocalState,
+        os_interaction::{confirm, pick, PromptKind},
+    },
     tauri::Manager,
-    tauri_plugin_dialog::{DialogExt, MessageDialogButtons},
 };
 
 #[cfg(desktop)]
 async fn confirm_os_action(app: &AppHandle, title: &str, message: String) -> Ipc<()> {
     // WebView extensions share the IPC caller; side-effecting host process/credential actions require OS confirmation.
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .message(message)
-        .title(title)
-        .buttons(MessageDialogButtons::YesNo)
-        .show(move |approved| {
-            let _ = tx.send(approved);
-        });
-    if rx.await == Ok(true) {
+    if confirm(app, title, message).await {
         Ok(())
     } else {
         Err(safe(HostError::ActionDeclined))
@@ -37,20 +31,15 @@ pub async fn gui_local_upgrade_preview(
 ) -> Ipc<Option<crate::local::UpgradeOffer>> {
     #[cfg(desktop)]
     {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        app.dialog()
-            .file()
-            .set_title("选择可信固定发行 release.json")
-            .add_filter("固定发行", &["json"])
-            .pick_file(move |path| {
-                let _ = tx.send(path);
-            });
-        let Some(path) = rx.await.map_err(|_| safe(HostError::Closed))? else {
+        let Some(path) = pick(
+            &app,
+            PromptKind::ReleaseFile,
+            Some("选择可信固定发行 release.json".into()),
+        )
+        .await?
+        else {
             return Ok(None);
         };
-        let path = path
-            .into_path()
-            .map_err(|_| safe(HostError::InvalidInput))?;
         let local = app.state::<LocalState>();
         // Preview invokes the configured local CLI; require native approval before execution.
         confirm_os_action(&app, "预览本机 Pakka 更新", format!("允许使用已配置的本机 Pakka CLI 检查此固定发行？\n\n{}\n\n仅选择可信来源的清单与归档。", path.display())).await?;
@@ -193,6 +182,8 @@ pub async fn gui_local_profile_save(
     {
         let local = app.state::<LocalState>();
         let trimmed_home = input.pakka_home.trim();
+        #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+        crate::dev_driver::validate_profile_home(&app, std::path::Path::new(trimmed_home))?;
         let same_existing = input
             .id
             .as_deref()
@@ -317,29 +308,19 @@ pub async fn gui_local_pick_directory(
 ) -> Ipc<Option<String>> {
     #[cfg(desktop)]
     {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let mut dialog = app.dialog().file();
-        if let Some(title) = title {
-            if title.len() > 256 || title.chars().any(char::is_control) {
-                return Err(safe(HostError::InvalidInput));
-            }
-            dialog = dialog.set_title(title);
+        if title
+            .as_ref()
+            .is_some_and(|title| title.len() > 256 || title.chars().any(char::is_control))
+        {
+            return Err(safe(HostError::InvalidInput));
         }
-        dialog.pick_folder(move |path| {
-            let _ = tx.send(path);
-        });
-        match rx.await.map_err(|_| safe(HostError::Closed))? {
-            Some(path) => {
-                let path = path
-                    .into_path()
-                    .map_err(|_| safe(HostError::InvalidInput))?;
-                validate_path(&path).map_err(safe)?;
-                let resolved: String = path.to_string_lossy().into();
-                app.state::<LocalState>().record_picked_dir(&resolved);
-                Ok(Some(resolved))
-            }
-            None => Ok(None),
-        }
+        let Some(path) = pick(&app, PromptKind::Directory, title).await? else {
+            return Ok(None);
+        };
+        validate_path(&path).map_err(safe)?;
+        let resolved = path.to_string_lossy().into_owned();
+        app.state::<LocalState>().record_picked_dir(&resolved);
+        Ok(Some(resolved))
     }
     #[cfg(mobile)]
     {

@@ -2,6 +2,51 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::fs;
 #[tokio::test]
+async fn upgrade_confirmation_cannot_follow_a_profile_to_another_home_or_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let entry = dir.path().join("preview.mjs");
+    let manifest = dir.path().join("release.json");
+    fs::write(&manifest, "{}").unwrap();
+    fs::write(&entry, "console.log(JSON.stringify({operation:'upgrade',supportsBoundRelease:true,releaseId:'a'.repeat(64),version:'0.1.0',sessionId:'11111111-1111-4111-8111-111111111111',requiresConfirmation:'11111111-1111-4111-8111-111111111111'}))").unwrap();
+    let local = LocalState::open(dir.path().join("app"), vec![]).unwrap();
+    local
+        .registry
+        .lock()
+        .configure(LocalHostEnvConfig {
+            node_path: None,
+            cli_entry_path: Some(entry.to_string_lossy().into()),
+        })
+        .unwrap();
+    let p = local
+        .registry
+        .lock()
+        .save_profile(None, "Test".into(), home.to_string_lossy().into())
+        .unwrap();
+    let offer = local.preview_upgrade(&p.id, &manifest).await.unwrap();
+    let changed = dir.path().join("changed");
+    fs::create_dir(&changed).unwrap();
+    local
+        .registry
+        .lock()
+        .save_profile(
+            Some(p.id.clone()),
+            "Test".into(),
+            changed.to_string_lossy().into(),
+        )
+        .unwrap();
+    assert!(matches!(
+        local.apply_upgrade(&offer.token).await,
+        Err(HostError::LocalStateChanged)
+    ));
+    assert!(matches!(
+        local.apply_upgrade(&offer.token).await,
+        Err(HostError::LocalStateChanged)
+    ));
+}
+
+#[tokio::test]
 async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

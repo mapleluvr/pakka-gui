@@ -7,6 +7,7 @@ import { endpointKind } from "./roster.js";
 import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
 import { executeShareDelivery } from "./share-delivery.js";
 import { LocalHostModal } from "./LocalHostModal.js";
+import { RemoteHostModal } from "./RemoteHostModal.js";
 import { ModalShell } from "./ModalShell.js";
 import "./fleet-experience.css";
 
@@ -35,7 +36,7 @@ function nodeStatusBadge(node: FleetNodeView): {
     node.modpack?.negotiation.extensions.filter(
       (ext: { verdict: string }) => ext.verdict === "degraded-ui-unsupported",
     ).length ?? 0;
-  const rtt = node.rttMs != null ? `${Math.max(1, Math.round(node.rttMs))}ms` : "在线";
+  const rtt = node.rttMs == null ? "在线" : `${Math.max(1, Math.round(node.rttMs))}ms`;
   if (degraded > 0) {
     return { tone: "warn", text: `${rtt} · ${degraded} 项扩展降级` };
   }
@@ -145,6 +146,15 @@ function RosterModal({ onClose }: { onClose: () => void }) {
               <div className="fleet-mono" style={{ color: "var(--app-muted)" }}>
                 {node.nodeId} · {node.pinnedFingerprint.slice(0, 32)}…
               </div>
+              {fleet.management && (
+                <button
+                  type="button"
+                  className="fleet-btn"
+                  onClick={() => fleetUi.openOverlay("management", node.nodeId)}
+                >
+                  版本与运行
+                </button>
+              )}
               <div className="fleet-route-list">
                 {node.endpoints.map((ep) => {
                   const elected = node.activeEndpoint === ep;
@@ -490,7 +500,7 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      {!node ? (
+      {node == null ? (
         <div className="flow">
           <p className="muted">连接一台主机后，即可查看它的扩展版本与兼容状态。</p>
           <button type="button" className="fleet-btn" onClick={() => fleetUi.openOverlay("roster")}>
@@ -508,7 +518,7 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
               <strong>当前路径：</strong>
               <span className="fleet-mono">
                 {node.activeEndpoint ?? "离线"}
-                {node.rttMs != null ? ` (${Math.max(1, Math.round(node.rttMs))}ms)` : ""}
+                {node.rttMs == null ? "" : ` (${Math.max(1, Math.round(node.rttMs))}ms)`}
               </span>
             </div>
             <span className="fleet-pill" data-tone={degradedCount > 0 ? "warn" : "ok"}>
@@ -516,17 +526,20 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
             </span>
           </div>
 
-          {!report ? (
+          {report == null && (
             <p style={{ color: "var(--app-muted)", fontSize: "0.85rem" }}>
               {node.status === "connected"
                 ? "正在同步模组清单…"
                 : "节点当前未连接，重连后自动核对扩展清单。"}
             </p>
-          ) : report.manifest.extensions.length === 0 ? (
+          )}
+          {report && report.manifest.extensions.length === 0 && (
             <p style={{ color: "var(--app-muted)", fontSize: "0.85rem" }}>
               该节点未安装额外领域扩展，核心对话与模型管理正常可用。
             </p>
-          ) : (
+          )}
+          {report &&
+            report.manifest.extensions.length > 0 &&
             report.manifest.extensions.map((ext) => {
               const decision = verdicts.get(ext.id);
               const verdict = decision?.verdict ?? "server-only";
@@ -592,16 +605,16 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                     </div>
                   </div>
                   <span className="fleet-pill" data-tone={pillTone}>
-                    {verdict === "compatible"
-                      ? "已挂载"
-                      : verdict === "degraded-ui-unsupported"
-                        ? "已隔离"
-                        : "零前端负载"}
+                    {(
+                      { compatible: "已挂载", "degraded-ui-unsupported": "已隔离" } as Record<
+                        string,
+                        string
+                      >
+                    )[verdict] ?? "零前端负载"}
                   </span>
                 </article>
               );
-            })
-          )}
+            })}
         </>
       )}
     </ModalShell>
@@ -750,82 +763,84 @@ function InboxAndShareModal({
         </button>
       </div>
 
-      {tab === "inbox" ? (
-        fleet.inboxItems.length === 0 ? (
-          <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
-            {fleet.nodes.length
-              ? "暂无待处理提醒。主机的连接状态可在“主机与连接”中查看。"
-              : "尚未配对主机。连接后，这里会汇总各主机的待处理提醒。"}
-          </p>
-        ) : (
-          fleet.inboxItems.map((item) => {
-            const node = fleet.nodes.find((n) => n.nodeId === item.target.nodeId);
-            const nodeName = node ? node.alias || node.displayName : item.target.nodeId;
-            return (
-              <article
-                key={`${item.target.nodeId}-${item.id}`}
-                className="fleet-triage-card"
-                data-unread={!item.read}
-              >
-                <div className="fleet-node-top">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span
-                      className="fleet-pill"
-                      data-tone={
-                        item.kind === "auth-expired" || item.kind === "run-error"
-                          ? "err"
-                          : item.kind === "approval-needed"
-                            ? "warn"
-                            : "info"
-                      }
-                    >
-                      {nodeName}
-                    </span>
-                    <strong>{item.title}</strong>
-                  </div>
-                  {!item.read && (
-                    <span className="fleet-pill" data-tone="info">
-                      未读
-                    </span>
-                  )}
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="fleet-btn fleet-btn-primary"
-                    onClick={() => {
-                      fleet.markInboxRead(item.target, item.id);
-                      void fleetUi.jumpToNodeConversation({
-                        nodeId: item.target.nodeId,
-                        sessionId: item.target.sessionId,
-                        conversationId: item.target.conversationId,
-                      });
-                    }}
+      {tab === "inbox" && fleet.inboxItems.length === 0 && (
+        <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
+          {fleet.nodes.length
+            ? "暂无待处理提醒。主机的连接状态可在“主机与连接”中查看。"
+            : "尚未配对主机。连接后，这里会汇总各主机的待处理提醒。"}
+        </p>
+      )}
+      {tab === "inbox" &&
+        fleet.inboxItems.length > 0 &&
+        fleet.inboxItems.map((item) => {
+          const node = fleet.nodes.find((n) => n.nodeId === item.target.nodeId);
+          const nodeName = node ? node.alias || node.displayName : item.target.nodeId;
+          return (
+            <article
+              key={`${item.target.nodeId}-${item.id}`}
+              className="fleet-triage-card"
+              data-unread={!item.read}
+            >
+              <div className="fleet-node-top">
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span
+                    className="fleet-pill"
+                    data-tone={
+                      (
+                        {
+                          "auth-expired": "err",
+                          "run-error": "err",
+                          "approval-needed": "warn",
+                        } as Record<string, string>
+                      )[item.kind] ?? "info"
+                    }
                   >
-                    直达该节点处理
-                  </button>
-                  {!item.read && (
-                    <button
-                      type="button"
-                      className="fleet-btn"
-                      onClick={() => fleet.markInboxRead(item.target, item.id)}
-                    >
-                      标为已读
-                    </button>
-                  )}
+                    {nodeName}
+                  </span>
+                  <strong>{item.title}</strong>
+                </div>
+                {!item.read && (
+                  <span className="fleet-pill" data-tone="info">
+                    未读
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <button
+                  type="button"
+                  className="fleet-btn fleet-btn-primary"
+                  onClick={() => {
+                    fleet.markInboxRead(item.target, item.id);
+                    void fleetUi.jumpToNodeConversation({
+                      nodeId: item.target.nodeId,
+                      sessionId: item.target.sessionId,
+                      conversationId: item.target.conversationId,
+                    });
+                  }}
+                >
+                  直达该节点处理
+                </button>
+                {!item.read && (
                   <button
                     type="button"
                     className="fleet-btn"
-                    onClick={() => fleet.dismissInboxItem(item.target, item.id)}
+                    onClick={() => fleet.markInboxRead(item.target, item.id)}
                   >
-                    忽略
+                    标为已读
                   </button>
-                </div>
-              </article>
-            );
-          })
-        )
-      ) : (
+                )}
+                <button
+                  type="button"
+                  className="fleet-btn"
+                  onClick={() => fleet.dismissInboxItem(item.target, item.id)}
+                >
+                  忽略
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      {tab === "share" && (
         <div className="fleet-triage-card">
           {!fleet.nodes.length && (
             <div className="flow">
@@ -867,7 +882,7 @@ function InboxAndShareModal({
                 {fleet.nodes.map((node) => (
                   <option key={node.nodeId} value={node.nodeId}>
                     {node.alias || node.displayName} (
-                    {node.rttMs != null ? `${Math.max(1, Math.round(node.rttMs))}ms` : node.status})
+                    {node.rttMs == null ? node.status : `${Math.max(1, Math.round(node.rttMs))}ms`})
                   </option>
                 ))}
               </select>
@@ -936,8 +951,18 @@ export function FleetExperienceOverlays() {
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "roster" && (
         <RosterModal onClose={fleetUi.closeOverlay} />
       )}
+      {!fleet.tofuAlert &&
+        !showPair &&
+        fleetUi.overlay === "management" &&
+        fleetUi.managementNodeId && (
+          <RemoteHostModal
+            key={fleetUi.managementNodeId}
+            nodeId={fleetUi.managementNodeId}
+            onClose={fleetUi.closeOverlay}
+          />
+        )}
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "local" && (
-        <LocalHostModal onClose={fleetUi.closeOverlay} />
+        <LocalHostModal onClose={fleetUi.closeOverlay} focusProfileId={fleetUi.localProfileId} />
       )}
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "modpack" && (
         <ModpackModal onClose={fleetUi.closeOverlay} />

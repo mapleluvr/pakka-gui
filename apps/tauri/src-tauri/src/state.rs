@@ -122,6 +122,8 @@ pub struct Sessions {
     path: PathBuf,
     pins: PinRegistry,
     vault: DeviceVault,
+    management_vault: DeviceVault,
+    management: BTreeMap<String, pakka_gui_host_core::management::ManagementBinding>,
     bindings: BTreeMap<String, (String, watch::Sender<()>)>,
     next_gen: u64,
     floor_gen: u64,
@@ -138,9 +140,19 @@ impl Sessions {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => PinRegistry::default(),
             Err(_) => return Err(HostError::Vault),
         };
+        let management = match File::open(dir.join("management-bindings-v1.json")) {
+            Ok(file) => serde_json::from_reader(file).map_err(|_| HostError::Vault)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(_) => return Err(HostError::Vault),
+        };
         Ok(Self {
             path,
             pins,
+            management,
+            #[cfg(windows)]
+            management_vault: DeviceVault::for_windows_user(dir.join("management-logins-v1.dpapi")),
+            #[cfg(not(windows))]
+            management_vault: DeviceVault::default(),
             #[cfg(windows)]
             vault: DeviceVault::for_windows_user(dir.join("device-logins-v1.dpapi")),
             #[cfg(not(windows))]
@@ -188,8 +200,8 @@ impl Sessions {
             .at_endpoint(ep)
             .map(|p| (p.node_id.clone(), self.node_generation(&p.node_id)));
         let watch_target = node_id.or(pinned_before.as_ref().map(|(id, _)| id.as_str()));
-        let binding_watch = watch_target
-            .and_then(|id| self.bindings.get(id).map(|(_, tx)| tx.subscribe()));
+        let binding_watch =
+            watch_target.and_then(|id| self.bindings.get(id).map(|(_, tx)| tx.subscribe()));
         PingSnapshot {
             ep: ep.to_owned(),
             node_id: node_id.map(str::to_owned),
@@ -200,11 +212,7 @@ impl Sessions {
             binding_watch,
         }
     }
-    fn is_ping_stale(
-        &self,
-        snap: &PingSnapshot,
-        observed: Option<&GuiNodePingResponse>,
-    ) -> bool {
+    fn is_ping_stale(&self, snap: &PingSnapshot, observed: Option<&GuiNodePingResponse>) -> bool {
         if self.endpoint_generation(&snap.ep) != snap.ep_gen {
             return true;
         }
@@ -247,6 +255,8 @@ impl Sessions {
     pub fn revoke(&mut self, id: &str) -> Result<()> {
         self.record_mutation(id, []);
         self.bindings.remove(id);
+        self.management_vault.revoke_token(id)?;
+        self.management.remove(id);
         self.vault.revoke_token(id)
     }
     pub fn forget(&mut self, id: &str, expected: &str) -> Result<()> {
@@ -393,6 +403,48 @@ impl Sessions {
         }
         pins.set_approved(id, approved)?;
         self.save(pins)
+    }
+    pub fn store_management(
+        &mut self,
+        id: &str,
+        grant: pakka_gui_host_core::management::ManagementGrant,
+    ) -> Result<()> {
+        self.vault
+            .get_valid_session(id, now_ms())?
+            .ok_or(HostError::Unauthenticated)?;
+        self.management_vault.revoke_token(id)?;
+        let mut bindings = self.management.clone();
+        bindings.insert(id.to_owned(), grant.binding.clone());
+        let dir = self.path.parent().ok_or(HostError::Vault)?;
+        let file = tempfile::NamedTempFile::new_in(dir).map_err(|_| HostError::Vault)?;
+        serde_json::to_writer(&file, &bindings).map_err(|_| HostError::Vault)?;
+        file.as_file().sync_all().map_err(|_| HostError::Vault)?;
+        file.persist(dir.join("management-bindings-v1.json"))
+            .map_err(|_| HostError::Vault)?;
+        self.management = bindings;
+        self.management_vault
+            .store_token(id, grant.token, grant.binding.expires_at)
+    }
+    pub fn management_binding(
+        &self,
+        id: &str,
+    ) -> Result<pakka_gui_host_core::management::ManagementBinding> {
+        self.management_vault
+            .get_valid_token(id, now_ms())?
+            .ok_or(HostError::Unauthenticated)?;
+        self.management
+            .get(id)
+            .cloned()
+            .ok_or(HostError::Unauthenticated)
+    }
+    pub async fn management_request(
+        &self,
+        id: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        self.management_binding(id)?
+            .request(id, &self.management_vault, body)
+            .await
     }
     pub async fn exchange(&mut self, pair: Pairing, endpoint: &str) -> Result<()> {
         let ep = origin(endpoint)?;

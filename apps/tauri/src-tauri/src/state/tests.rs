@@ -388,11 +388,7 @@ async fn read_http_head(stream: &mut tokio::net::TcpStream) -> (String, Vec<Stri
     (String::new(), Vec::new())
 }
 
-async fn write_http_response(
-    stream: &mut tokio::net::TcpStream,
-    content_type: &str,
-    body: &str,
-) {
+async fn write_http_response(stream: &mut tokio::net::TcpStream, content_type: &str, body: &str) {
     use tokio::io::AsyncWriteExt;
     let resp = format!(
         "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
@@ -425,7 +421,9 @@ async fn stale_rpc_asset_and_stream_cannot_borrow_repaired_token() {
     let all_parked = Arc::new(Notify::new());
     let release_pings = Arc::new(Notify::new());
     let issued_token = Arc::new(parking_lot::Mutex::new(old_token.clone()));
-    let recorded = Arc::new(parking_lot::Mutex::new(Vec::<(String, Option<String>)>::new()));
+    let recorded = Arc::new(parking_lot::Mutex::new(
+        Vec::<(String, Option<String>)>::new(),
+    ));
 
     let server = {
         let ping_body = ping.to_string();
@@ -616,8 +614,8 @@ async fn stale_rpc_asset_and_stream_cannot_borrow_repaired_token() {
         "GET /pakka-webui/events ",
     ] {
         assert!(
-            log.iter()
-                .any(|(line, auth)| line.starts_with(prefix) && auth.as_deref() == Some(&expected_bearer)),
+            log.iter().any(|(line, auth)| line.starts_with(prefix)
+                && auth.as_deref() == Some(&expected_bearer)),
             "missing authorized fresh request for {prefix}: {log:?}"
         );
     }
@@ -764,7 +762,10 @@ async fn late_ping_and_relay_after_forget_or_rotation_cannot_revoke_or_repin() {
     // Node2 must still be pinned, bound, and authorized!
     {
         let guard = sessions.lock().await;
-        assert_eq!(guard.pins.at_endpoint(&ep).map(|p| p.node_id.as_str()), Some(node2.as_str()));
+        assert_eq!(
+            guard.pins.at_endpoint(&ep).map(|p| p.node_id.as_str()),
+            Some(node2.as_str())
+        );
         assert!(guard.bindings.contains_key(&node2));
         assert!(guard.vault.get_valid_token(&node2, 0).unwrap().is_some());
     }
@@ -772,7 +773,11 @@ async fn late_ping_and_relay_after_forget_or_rotation_cannot_revoke_or_repin() {
         .await
         .unwrap();
     assert_eq!(
-        relay2.request("POST", "/pakka-webui/rpc", Some("{}".into())).await.unwrap().status,
+        relay2
+            .request("POST", "/pakka-webui/rpc", Some("{}".into()))
+            .await
+            .unwrap()
+            .status,
         200
     );
 
@@ -911,7 +916,9 @@ async fn revoking_node_b_does_not_interrupt_concurrent_relay_for_node_a() {
         let id = node_a.clone();
         tokio::spawn(async move {
             let (relay, _) = Sessions::relay_shared(&s, &id, None).await?;
-            relay.request("POST", "/pakka-webui/rpc", Some("{}".into())).await
+            relay
+                .request("POST", "/pakka-webui/rpc", Some("{}".into()))
+                .await
         })
     };
 

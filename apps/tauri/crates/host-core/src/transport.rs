@@ -216,7 +216,9 @@ impl AuthorizedRelay {
         if url.path().contains("//")
             || matches!(
                 decoded.trim_end_matches('/'),
-                "pakka-webui/token-exchange" | "pakka-webui/exchange"
+                "pakka-webui/token-exchange"
+                    | "pakka-webui/exchange"
+                    | "pakka-webui/host-management/grant"
             )
         {
             return Err(invalid);
@@ -237,6 +239,30 @@ impl AuthorizedRelay {
             req = req.header("x-pakka-server", server);
         }
         Ok(req)
+    }
+    /// Native-only grant issuance; callers must consume the secret inside the host.
+    pub async fn host_management_grant(&self) -> Result<crate::management::ManagementGrant> {
+        let mut request = self
+            .http
+            .0
+            .post(
+                self.origin
+                    .join("/pakka-webui/host-management/grant")
+                    .map_err(|_| HostError::InvalidInput)?,
+            )
+            .bearer_auth(self.session.secret.expose())
+            .header("x-pakka-node", &self.node_id)
+            .header("content-type", "application/json")
+            .body("{}")
+            .timeout(DEADLINE);
+        if let Some(person) = &self.identity.person_id {
+            request = request.header("x-pakka-person", person);
+        }
+        if let Some(server) = &self.identity.server_id {
+            request = request.header("x-pakka-server", server);
+        }
+        let reply = bounded(success(request.send().await.map_err(net)?)?, 16384).await?;
+        crate::management::ManagementGrant::decode(&reply.bytes, self.session.expires_at_ms)
     }
     pub async fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<Reply> {
         if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD") {

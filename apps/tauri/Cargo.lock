@@ -2782,6 +2782,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "reqwest 0.12.28",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -2795,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "pakka-gui-native"
-version = "0.1.1-alpha07"
+version = "0.1.1-alpha09"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

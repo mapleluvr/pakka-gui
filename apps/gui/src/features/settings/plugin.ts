@@ -54,6 +54,26 @@ const ConversationProfileView = lazyView<PakkaConnection>(() =>
   })),
 );
 
+const HostVersionView = lazyView<PakkaConnection>(() =>
+  import("./HostVersionView.js").then((m) => ({ default: m.HostVersionView })),
+);
+export const hostVersionSettings = defineUiPlugin<PakkaConnection>({
+  api: 1,
+  runtime: "react19-astryx0.7.15",
+  id: "host-version",
+  version: "0.1.0",
+  title: "Pakka 版本与运行",
+  views: [
+    {
+      id: "manage",
+      title: "Pakka 版本与运行",
+      placement: "settings",
+      navigation: true,
+      render: HostVersionView,
+    },
+  ],
+});
+
 export const presetSettings = defineUiPlugin<PakkaConnection>({
   api: 1,
   runtime: "react19-astryx0.7.15",

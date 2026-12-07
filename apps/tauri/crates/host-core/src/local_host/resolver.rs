@@ -239,6 +239,22 @@ pub fn resolve_entry(
         release_id: None,
     })
 }
+/// Maintenance can use an explicitly approved newer CLI while the instance still selects an older release.
+/// Normal Runtime startup retains active-release precedence in resolve_entry.
+pub fn resolve_maintenance_entry(
+    home: &Path,
+    config: &LocalHostEnvConfig,
+    node: Option<&Path>,
+) -> Result<ResolvedEntry> {
+    if let Some(path) = &config.cli_entry_path {
+        return Ok(ResolvedEntry {
+            path: canonical_plain_file(Path::new(path)).ok_or(HostError::CliNotFound)?,
+            release_id: None,
+        });
+    }
+    resolve_entry(home, config, node)
+}
+
 pub async fn resolve_node(config: &LocalHostEnvConfig) -> Result<(PathBuf, String)> {
     let env_path = if config.node_path.is_none() {
         std::env::var_os("PATH")

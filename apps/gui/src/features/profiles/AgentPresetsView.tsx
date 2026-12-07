@@ -37,6 +37,7 @@ import {
 } from "./profileState.js";
 import { setPresetStatus } from "./presetStatus.js";
 import "./profiles.css";
+import { CapabilityNotice } from "../../ui/CapabilityNotice.js";
 
 type Draft = Readonly<{
   id: string;
@@ -286,11 +287,7 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
           </div>
         )}
       </header>
-      {!supported && (
-        <p className="profile-feedback" role="status">
-          当前节点版本尚未提供 Agent Presets 管理。可继续在对话中使用节点已有的基础配置。
-        </p>
-      )}
+      {!supported && <CapabilityNotice ui={ui} connection={connection} capability="Agent Presets 管理" feature="agent-presets" returnTo={{ plugin: "agent-presets", view: "catalog" }} />}
       {supported && (
         <>
           {narrow && detail && (

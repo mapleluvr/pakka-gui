@@ -1,4 +1,6 @@
 //! Desktop supervisor. No SQLite access, recovery, credential IPC or process termination.
+mod maintenance;
+pub use maintenance::*;
 mod private;
 mod registry;
 mod resolver;
@@ -20,6 +22,26 @@ use std::{
     time::Duration,
 };
 use zeroize::Zeroizing;
+
+#[cfg(test)]
+mod running_release_tests {
+    use super::*;
+    #[test]
+    fn running_release_is_optional_and_strictly_decoded_without_selection_fallback() {
+        let value = serde_json::json!({"runningRelease": {
+            "id": "a".repeat(64), "version": "0.1.0-alpha.8", "entrySha256": "b".repeat(64)
+        }});
+        assert_eq!(running_release(&value).unwrap().id, "a".repeat(64));
+        for value in [
+            serde_json::json!({}),
+            serde_json::json!({"runningRelease": null}),
+            serde_json::json!({"runningRelease": {"id":"bad", "version":"0.1.0", "entrySha256":"b".repeat(64)}}),
+            serde_json::json!({"runningRelease": {"id":"a".repeat(64), "version":"secret\nvalue", "entrySha256":"b".repeat(64)}}),
+        ] {
+            assert!(running_release(&value).is_none());
+        }
+    }
+}
 
 pub fn validate_path(path: &Path) -> Result<()> {
     if !path.is_absolute()
@@ -145,6 +167,35 @@ pub fn read_control(path: &Path) -> Result<LocalControl> {
     })
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningRelease {
+    pub id: String,
+    pub version: String,
+    pub entry_sha256: String,
+}
+fn running_release(status: &Value) -> Option<RunningRelease> {
+    let release: RunningRelease =
+        serde_json::from_value(status.get("runningRelease")?.clone()).ok()?;
+    let hash = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    if !hash(&release.id)
+        || !hash(&release.entry_sha256)
+        || release.version.is_empty()
+        || release.version.len() > 96
+        || !release
+            .version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+    {
+        return None;
+    }
+    Some(release)
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProfileSnapshot {
@@ -165,6 +216,7 @@ pub struct LocalProfileSnapshot {
     pub node_id: Option<String>,
     pub fingerprint: Option<String>,
     pub session_id: Option<String>,
+    pub running_release: Option<RunningRelease>,
     pub can_graceful_stop: bool,
     pub blocker_detail: Option<String>,
     pub log_path: String,
@@ -276,7 +328,8 @@ impl LocalSupervisor {
         .await
     }
     async fn ping_with(&self, client: &Client, endpoint: &str) -> Result<GuiNodePingResponse> {
-        let (status, body) = Self::request_with(client, endpoint, "ping", Method::GET, None).await?;
+        let (status, body) =
+            Self::request_with(client, endpoint, "ping", Method::GET, None).await?;
         if status != 200 {
             return Err(HostError::Http(status));
         }
@@ -377,6 +430,7 @@ impl LocalSupervisor {
             node_id: None,
             fingerprint: None,
             session_id: None,
+            running_release: None,
             can_graceful_stop: false,
             blocker_detail: None,
             log_path: home.join("logs/gui-host.log").to_string_lossy().into(),
@@ -433,6 +487,7 @@ impl LocalSupervisor {
                     s.fingerprint = Some(ping.fingerprint);
                     s.pid = v["pid"].as_u64().and_then(|p| u32::try_from(p).ok());
                     s.session_id = string(&v, "sessionId");
+                    s.running_release = running_release(&v);
                     s.can_graceful_stop = stop;
                     return Ok(ProbeDetail {
                         snapshot: s,
@@ -784,6 +839,7 @@ impl LocalSupervisor {
                                     snap.fingerprint = Some(ping.fingerprint);
                                     snap.pid = live_pid;
                                     snap.session_id = string(&v, "sessionId");
+                                    snap.running_release = running_release(&v);
                                     snap.can_graceful_stop = true;
                                     if exists(&home.join("launch.json")) {
                                         if let Ok(lv) = json(&home.join("launch.json")) {

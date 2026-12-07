@@ -16,6 +16,7 @@ async function loadFleetModule() {
     stdin: {
       contents: `
         export * from "./features/fleet/fleet-store.ts";
+        export * from "./features/settings/hostRecovery.ts";
         export * from "./features/fleet/LocalHostModal.tsx";
         export * from "./integrations/pakka/extensions.ts";
       `,
@@ -24,6 +25,7 @@ async function loadFleetModule() {
       loader: "ts",
     },
     bundle: true,
+    loader: { ".css": "empty" },
     write: false,
     format: "esm",
     platform: "browser",
@@ -66,6 +68,102 @@ function makeMockPing(nodeId, fingerprint, displayName = "Local Pakka") {
     summary: { personalMode: true, extensionCount: 0 },
   };
 }
+
+test("capability recovery preserves original task and isolates host, person and Session", async () => {
+  const { saveHostRecovery, readHostRecovery, subscribeHostRecovery, clearHostRecovery } = await loadFleetModule();
+  const storage = createMemoryStorage();
+  const connection = { nodeId: "node-a", person: { id: "person-a" }, sessionId: "session-a" };
+  const task = { feature: "conversation-profile", label: "编辑此对话配置", returnTo: { plugin: "conversation-profile", view: "edit", resource: { source: "pakka", type: "conversation", id: "original-ref" } } };
+  saveHostRecovery(connection, task, storage);
+  assert.deepEqual(readHostRecovery(connection, storage), task);
+  for (const changed of [{ ...connection, nodeId: "node-b" }, { ...connection, person: { id: "person-b" } }, { ...connection, sessionId: "session-b" }]) assert.equal(readHostRecovery(changed, storage), null);
+  const observations = [];
+  const unsubscribe = subscribeHostRecovery(connection, () => observations.push(readHostRecovery(connection, storage)));
+  saveHostRecovery({ ...connection, nodeId: "node-b" }, task, storage);
+  assert.equal(observations.length, 0);
+  saveHostRecovery(connection, { ...task, label: "新的原任务" }, storage);
+  clearHostRecovery(connection, storage);
+  assert.deepEqual(observations.map(value => value?.label ?? null), ["新的原任务", null]);
+  unsubscribe();
+  saveHostRecovery(connection, task, storage);
+  assert.equal(observations.length, 2);
+  assert.throws(() => saveHostRecovery(connection, { ...task, returnTo: { plugin: "", view: "" } }, storage));
+});
+
+test("local upgrade retains original receipt across window reopen and refuses replay or another Session", async () => {
+  const { FleetStore } = await loadFleetModule();
+  const storage = createMemoryStorage();
+  let writes = 0;
+  let wrongSession = true;
+  const offer = {
+    token: "native-plan-token",
+    preview: {
+      releaseId: "a".repeat(64),
+      version: "0.1.0",
+      sessionId: "11111111-1111-4111-8111-111111111111",
+    },
+  };
+  const host = {
+    local: {
+      envInspect: async () => ({ supported: true }),
+      profilesList: async () => [{ id: "profile", pakkaHome: "D:/isolated", state: "stopped" }],
+      upgradePreview: async () => offer,
+      upgradeApply: async () => {
+        writes++;
+        throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+      },
+      upgradeStatus: async () => ({
+        releaseId: offer.preview.releaseId,
+        sessionId: wrongSession ? "other" : offer.preview.sessionId,
+        phase: "activated",
+      }),
+    },
+  };
+  const first = new FleetStore({ kind: "tauri", host }, storage);
+  await first.refreshLocalHost();
+  await assert.rejects(first.applyLocalUpgrade("profile", offer));
+  assert.equal(writes, 1);
+  const reopened = new FleetStore({ kind: "tauri", host }, storage);
+  await reopened.refreshLocalHost();
+  assert.equal(reopened.localUpgradeReference("profile").releaseId, offer.preview.releaseId);
+  await assert.rejects(reopened.previewLocalUpgrade("profile"));
+  await assert.rejects(reopened.applyLocalUpgrade("profile", offer));
+  assert.equal(writes, 1);
+  await assert.rejects(reopened.queryLocalUpgrade("profile"));
+  wrongSession = false;
+  assert.equal((await reopened.queryLocalUpgrade("profile")).phase, "activated");
+  await assert.rejects(reopened.completeLocalUpgrade("profile"));
+  host.local.profilesList = async () => [{ id: "profile", pakkaHome: "D:/isolated", state: "running", sessionId: offer.preview.sessionId, runningRelease: { id: offer.preview.releaseId } }];
+  await reopened.completeLocalUpgrade("profile");
+  assert.equal(reopened.localUpgradeReference("profile"), null);
+  assert.ok(!JSON.stringify([...storage.map.values()]).includes(offer.token));
+  first.dispose();
+  reopened.dispose();
+});
+
+test("native failure presentation never publishes arbitrary messages or matches embedded codes", async () => {
+  const { describeLocalError } = await loadFleetModule();
+  const secret = "Bearer secret-value https://host/?token=secret";
+  for (const value of [secret, new Error(secret), `LOCAL_ACTION_DECLINED ${secret}`]) {
+    const shown = describeLocalError(value);
+    assert.equal(typeof shown, "string");
+    assert.ok(!shown.includes("secret"));
+  }
+  const rustErrors = fs.readFileSync(
+    fileURLToPath(new URL("../../tauri/crates/host-core/src/error.rs", import.meta.url)),
+    "utf8",
+  );
+  const codes = [...rustErrors.matchAll(/#\[error\("([^"]+)"\)\]/g)].map((m) => m[1]);
+  assert.ok(codes.length > 0);
+  const fallback = describeLocalError("UNRECOGNIZED_FUTURE_ERROR");
+  for (const code of codes) {
+    const wire = code.replace("{0}", "503");
+    assert.notEqual(describeLocalError(wire), fallback, `unclassified Rust error: ${wire}`);
+  }
+  assert.match(describeLocalError("TRANSPORT_OUTCOME_UNKNOWN"), /核对/);
+  assert.match(describeLocalError("HTTP_503"), /503/);
+  assert.ok(!describeLocalError("HTTP_503 arbitrary-secret").includes("arbitrary-secret"));
+});
 
 test("FleetStore local supervision: start, auto-select, declined stop preserves live connection, graceful stop, and TOFU mismatch", async () => {
   const { FleetStore, attachPakkaExtensions, describeLocalError } = await loadFleetModule();
@@ -156,7 +254,9 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
         };
       },
       stop: async () => {
-        await new Promise((resolve) => { finishStop = resolve; });
+        await new Promise((resolve) => {
+          finishStop = resolve;
+        });
         if (declineNextStop) {
           throw new Error("LOCAL_ACTION_DECLINED");
         }
@@ -193,7 +293,9 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
     stream: async () => {},
     shareDrain: async () => [],
     shareAck: async () => {},
-    revoke: async () => { localLogin = undefined; },
+    revoke: async () => {
+      localLogin = undefined;
+    },
     approveRotation: async () => {},
   };
 
@@ -216,20 +318,27 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
       person: { id: "owner", name: "Owner", role: "owner" },
       signal,
       isStopping,
-      extensions: { list: async () => {
-        discoveryCalls += 1;
-        if (discoveryCalls === 1) await new Promise((_, reject) => { failDiscovery = reject; });
-        throw new Error("WebUI operation outcome unconfirmed");
-      } },
+      extensions: {
+        list: async () => {
+          discoveryCalls += 1;
+          if (discoveryCalls === 1)
+            await new Promise((_, reject) => {
+              failDiscovery = reject;
+            });
+          throw new Error("WebUI operation outcome unconfirmed");
+        },
+      },
       services: { request: async () => ({ kind: "ok" }) },
-      workbench: { request: async ({ op }) => {
-        if (op === "session.logout") {
-          assert.equal(signal.aborted, false);
-          assert.ok(liveLogins.delete(localLogin));
-          return { kind: "updated" };
-        }
-        return { kind: "list", navigation: [] };
-      } },
+      workbench: {
+        request: async ({ op }) => {
+          if (op === "session.logout") {
+            assert.equal(signal.aborted, false);
+            assert.ok(liveLogins.delete(localLogin));
+            return { kind: "updated" };
+          }
+          return { kind: "list", navigation: [] };
+        },
+      },
     };
   };
 
@@ -238,6 +347,17 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
   assert.equal(store.snapshot().localSupported, true);
   assert.equal(store.snapshot().localProfiles.length, 1);
   assert.equal(store.snapshot().localProfiles[0].state, "needs_init");
+  assert.ok(store.snapshot().localProfilesObservedAt > 0);
+  const observed = store.snapshot().localProfilesObservedAt;
+  const listProfiles = host.local.profilesList;
+  host.local.profilesList = async () => { throw new Error("TRANSPORT_OUTCOME_UNKNOWN"); };
+  await assert.rejects(store.refreshLocalHost(), /TRANSPORT_OUTCOME_UNKNOWN/);
+  assert.equal(store.snapshot().localProfiles.length, 1, "failed read preserves previous observation");
+  assert.equal(store.snapshot().localProfilesObservedAt, observed);
+  assert.equal(store.snapshot().localProfilesStale, true);
+  host.local.profilesList = listProfiles;
+  await store.refreshLocalHost();
+  assert.equal(store.snapshot().localProfilesStale, false);
 
   await assert.rejects(() => store.startLocalProfile("default"), /LOCAL_NEEDS_INITIAL_CWD/);
 
@@ -260,7 +380,10 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
   window.clearInterval = () => {};
   Object.assign(globalThis, { window, document: { visibilityState: "visible" } });
   const attached = attachPakkaExtensions(store.snapshot().activeConnection, {
-    notice: (notice) => { notices.push(notice); return String(notices.length); },
+    notice: (notice) => {
+      notices.push(notice);
+      return String(notices.length);
+    },
     dismiss() {},
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -273,7 +396,11 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
     failDiscovery(new Error("WebUI operation outcome unconfirmed"));
     await settle();
     assert.equal(discoveryCalls, 1, "focus while waiting to stop must not start another discovery");
-    assert.deepEqual(notices, [], "an in-flight discovery is not reported as a failure during stop");
+    assert.deepEqual(
+      notices,
+      [],
+      "an in-flight discovery is not reported as a failure during stop",
+    );
     finishStop();
     await assert.rejects(declined, /LOCAL_ACTION_DECLINED/);
     assert.ok(store.snapshot().activeConnection, "live connection preserved when stop is declined");

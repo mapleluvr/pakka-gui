@@ -5,6 +5,7 @@ import { createUiRegistry, type UiRegistry } from "../host/registry.js";
 import {
   modelSettings,
   presetSettings,
+  hostVersionSettings,
   conversationProfiles,
   sessionSettings,
   extensionSettings,
@@ -262,6 +263,7 @@ function Root() {
     const plugins = [
       conversations,
       modelSettings(connection),
+      hostVersionSettings,
       ...(connection.serviceFeatures.includes("conversation-profile")
         ? [conversationProfiles]
         : []),

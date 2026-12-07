@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+mod upgrade;
+pub use upgrade::UpgradeOffer;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +17,7 @@ pub struct LocalState {
     pub supervisor: LocalSupervisor,
     locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     picked_dirs: Mutex<HashSet<String>>,
+    upgrade_plans: Mutex<HashMap<String, upgrade::PendingUpgrade>>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,6 +45,7 @@ impl LocalState {
             supervisor: LocalSupervisor::new()?,
             locks: Mutex::default(),
             picked_dirs: Mutex::default(),
+            upgrade_plans: Mutex::default(),
         })
     }
     pub fn record_picked_dir(&self, path: &str) {
@@ -83,10 +87,9 @@ impl LocalState {
                 snap.node_id.as_deref(),
                 detail.boot_id.as_deref(),
             ) {
-                let already_authorized =
-                    Sessions::ping_shared(sessions, origin, Some(node_id))
-                        .await
-                        .is_ok();
+                let already_authorized = Sessions::ping_shared(sessions, origin, Some(node_id))
+                    .await
+                    .is_ok();
                 if already_authorized {
                     return Ok(StartPlan::AuthorizedAttach {
                         pakka_home: p.pakka_home,
@@ -258,7 +261,8 @@ impl LocalState {
             .origin
             .clone()
             .ok_or(HostError::InvalidInput)?;
-        let (ping, already_authorized) = Sessions::observe_and_check_auth(sessions, &origin).await?;
+        let (ping, already_authorized) =
+            Sessions::observe_and_check_auth(sessions, &origin).await?;
         if started.profile.node_id.as_deref() != Some(&ping.node_id)
             || started.profile.fingerprint.as_deref() != Some(&ping.fingerprint)
         {

@@ -77,9 +77,15 @@ export function useFleet() {
     stopLocalProfile,
     readLocalLogs,
     pickLocalDirectory,
+    previewLocalUpgrade,
+    applyLocalUpgrade,
+    completeLocalUpgrade,
+    queryLocalUpgrade,
+    localUpgradeReference,
   } = store;
   return {
     ...state,
+    management: store.management,
     logoutNode,
     getSnapshot,
     selectionEpoch,
@@ -105,5 +111,10 @@ export function useFleet() {
     stopLocalProfile,
     readLocalLogs,
     pickLocalDirectory,
+    previewLocalUpgrade,
+    applyLocalUpgrade,
+    completeLocalUpgrade,
+    queryLocalUpgrade,
+    localUpgradeReference,
   };
 }

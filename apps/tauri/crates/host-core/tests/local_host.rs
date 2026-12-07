@@ -352,7 +352,10 @@ async fn same_length_restored_mtime_entry_tamper_rejected_at_execution_without_f
         .set_modified(orig_mtime)
         .unwrap();
     assert_eq!(fs::metadata(&entry).unwrap().len(), original.len() as u64);
-    assert_eq!(fs::metadata(&entry).unwrap().modified().unwrap(), orig_mtime);
+    assert_eq!(
+        fs::metadata(&entry).unwrap().modified().unwrap(),
+        orig_mtime
+    );
 
     // Execution path MUST always verify actual entry bytes, fail closed with ReleaseInvalid,
     // and NEVER fall back to config_with_fallback.cli_entry_path.
@@ -367,7 +370,10 @@ async fn same_length_restored_mtime_entry_tamper_rejected_at_execution_without_f
             .err(),
         Some(HostError::ReleaseInvalid)
     );
-    assert!(!marker.exists(), "invalid fixed release must never fall back to global CLI");
+    assert!(
+        !marker.exists(),
+        "invalid fixed release must never fall back to global CLI"
+    );
 
     // Display cache was invalidated by the failed verification, so probe immediately reflects invalid.
     let after = supervisor.probe(&p).await.unwrap();

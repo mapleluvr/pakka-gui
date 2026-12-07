@@ -300,8 +300,7 @@ impl Storage for EncryptedFileVault {
         };
         let result = f(&mut entries);
         let write_result = (|| -> Result<[u8; 32]> {
-            let plain =
-                Zeroizing::new(serde_json::to_vec(&entries).map_err(|_| HostError::Vault)?);
+            let plain = Zeroizing::new(serde_json::to_vec(&entries).map_err(|_| HostError::Vault)?);
             let ciphertext = self.protection.seal(&plain)?;
             if ciphertext.len() > MAX as usize {
                 return Err(HostError::TooLarge);

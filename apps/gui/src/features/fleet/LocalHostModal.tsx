@@ -4,6 +4,7 @@ import { UiIcon } from "../../sdk/icons.js";
 import { viewHref } from "../../host/links.js";
 import { useFleet } from "./FleetContext.js";
 import { ModalShell } from "./ModalShell.js";
+import { LocalUpgradePanel } from "./LocalUpgradePanel.js";
 
 function profileBadge(profile: LocalProfileSnapshot): {
   dot: "healthy" | "degraded" | "blocked" | "idle";
@@ -58,38 +59,53 @@ function extractErrorCode(error: unknown): string {
 
 export function describeLocalError(error: unknown): string | null {
   const raw = extractErrorCode(error);
-  if (raw.includes("LOCAL_ACTION_DECLINED")) return null;
-  if (raw.includes("LOCAL_NODE_NOT_FOUND")) {
+  if (raw === "LOCAL_ACTION_DECLINED") return null;
+  if (raw === "LOCAL_NODE_NOT_FOUND") {
     return "未检测到本机 Node.js，请确认系统已安装 Node.js 或在「运行环境路径」中指定可执行文件。";
   }
-  if (raw.includes("LOCAL_CLI_NOT_FOUND")) {
+  if (raw === "LOCAL_CLI_NOT_FOUND") {
     return "未找到可用的 Pakka CLI 入口（active-release.json 或全局 @pakka/cli），请在「运行环境路径」中配置 main.js。";
   }
-  if (raw.includes("LOCAL_RELEASE_INVALID")) {
+  if (raw === "LOCAL_RELEASE_INVALID") {
     return "当前目录的 active-release.json 哈希校验未通过，已拒绝启动以保护现场数据。";
   }
-  if (raw.includes("LOCAL_NEEDS_INITIAL_CWD")) {
+  if (raw === "LOCAL_NEEDS_INITIAL_CWD") {
     return "首次初始化该本机目录，请先选择初始工作区文件夹（cwd）。";
   }
-  if (raw.includes("LOCAL_MAINTENANCE_BLOCKED")) {
+  if (raw === "LOCAL_MAINTENANCE_BLOCKED") {
     return "该实例处于维护、恢复待核对或启动未确认门禁状态；GUI 不会清锁或附加 --recover，请在终端核对原 Session。";
   }
-  if (raw.includes("LOCAL_STOP_UNSUPPORTED")) {
+  if (raw === "LOCAL_STOP_UNSUPPORTED") {
     return "该运行实例为外部启动的早期版本，当前已接管连接；如需停机请在原启动终端关闭，或升级该实例后由 GUI 优雅停机。";
   }
-  if (raw.includes("LOCAL_SPAWN_FAILED")) {
+  if (raw === "LOCAL_SPAWN_FAILED") {
     return "本机 Pakka 启动未完成，请查看下方运行日志排查原因。";
   }
-  if (raw.includes("LOCAL_STATE_CHANGED")) {
+  if (raw === "LOCAL_STATE_CHANGED") {
     return "本机实例运行状态或目标目录在确认期间发生变化，请刷新后重新确认操作。";
   }
-  if (raw.includes("FINGERPRINT_MISMATCH")) {
+  if (raw === "FINGERPRINT_MISMATCH") {
     return "本机节点公钥指纹发生变化，已触发 TOFU 安全拦截。";
   }
-  return raw;
+  const messages: Record<string, string> = {
+    LOCAL_HOST_UNSUPPORTED: "当前客户端未提供本机进程管理通道，请在目标主机使用 Pakka CLI。",
+    INVALID_INPUT: "操作参数未通过校验，请检查目标与输入。",
+    INVALID_PING: "无法验证目标节点的握手，请核对连接地址与节点身份。",
+    ENDPOINT_NOT_APPROVED: "该端点尚未获准接收登录凭据，请先确认目标端点。",
+    UNAUTHENTICATED: "当前登录已失效，请重新连接目标节点。",
+    VAULT_UNAVAILABLE: "无法访问本机安全凭据库，请检查当前系统用户及文件权限。",
+    PAYLOAD_TOO_LARGE: "响应超过客户端可处理的大小，请缩小读取范围。",
+    TRANSPORT_OUTCOME_UNKNOWN:
+      "连接中断，尚未确认操作结果。请刷新状态并核对原操作，勿重复提交更改。",
+    STREAM_CLOSED: "实时连接已关闭，请重新读取当前状态。",
+  };
+  if (Object.hasOwn(messages, raw)) return messages[raw]!;
+  if (/^HTTP_[1-5][0-9]{2}$/.test(raw))
+    return `目标服务返回 HTTP ${raw.slice(5)}，请核对连接与原操作状态。`;
+  return "操作未能确认，请核对目标主机状态；已提交的更改请按原操作查询。";
 }
 
-export function LocalHostModal({ onClose }: { onClose: () => void }) {
+export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => void; focusProfileId?: string | null }) {
   const fleet = useFleet();
   const [notice, setNotice] = useState<{
     tone: "ok" | "warn" | "err" | "info";
@@ -401,7 +417,7 @@ export function LocalHostModal({ onClose }: { onClose: () => void }) {
           </p>
         </div>
       ) : (
-        fleet.localProfiles.map((profile) => {
+        [...fleet.localProfiles].sort((a, b) => Number(b.id === focusProfileId) - Number(a.id === focusProfileId)).map((profile) => {
           const badge = profileBadge(profile);
           const busy = fleet.localBusyProfileId === profile.id;
           const isConnectedActive =
@@ -454,6 +470,7 @@ export function LocalHostModal({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
+              <LocalUpgradePanel profile={profile} />
               {profile.blockerDetail && (
                 <div className="fleet-local-blocker" role="alert">
                   <UiIcon name="error" width={16} height={16} />

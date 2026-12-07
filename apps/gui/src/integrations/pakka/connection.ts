@@ -1,5 +1,5 @@
 import type { PeopleSettings } from "@pakka/protocol/webui";
-import { POCKET_VERSION } from "@pakka/protocol/pocket";
+import { POCKET_VERSION, type PocketErrorCode } from "@pakka/protocol/pocket";
 import {
   createPocketClient,
   PocketRemoteError,
@@ -353,7 +353,7 @@ export function requestSignal(ui: AbortSignal, connection: PakkaConnection) {
 }
 export function describeFailure(error: unknown): string {
   if (error instanceof PocketRemoteError) {
-    const messages: Record<string, string> = {
+    const messages: Record<PocketErrorCode, string> = {
       UNAUTHORIZED: "尚未登录或登录已过期。",
       FORBIDDEN: "当前身份没有此操作的权限。",
       VERSION_MISMATCH: "前端与服务版本不兼容。",

@@ -1,5 +1,7 @@
 mod local;
 mod local_commands;
+mod management_commands;
+use management_commands::*;
 mod state;
 use local_commands::*;
 use pakka_gui_host_core::{
@@ -288,7 +290,13 @@ pub fn run() {
             gui_local_start_and_pair,
             gui_local_stop,
             gui_local_read_logs,
-            gui_local_pick_directory
+            gui_local_pick_directory,
+            gui_local_upgrade_preview,
+            gui_local_upgrade_apply,
+            gui_local_upgrade_status,
+            gui_management_connect,
+            gui_management_binding,
+            gui_management_request
         ])
         .run(tauri::generate_context!())
         .expect("native host startup failed");

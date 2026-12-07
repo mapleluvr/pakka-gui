@@ -31,6 +31,81 @@ async fn confirm_os_action(app: &AppHandle, title: &str, message: String) -> Ipc
 }
 
 #[tauri::command]
+pub async fn gui_local_upgrade_preview(
+    app: AppHandle,
+    id: String,
+) -> Ipc<Option<crate::local::UpgradeOffer>> {
+    #[cfg(desktop)]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .file()
+            .set_title("选择可信固定发行 release.json")
+            .add_filter("固定发行", &["json"])
+            .pick_file(move |path| {
+                let _ = tx.send(path);
+            });
+        let Some(path) = rx.await.map_err(|_| safe(HostError::Closed))? else {
+            return Ok(None);
+        };
+        let path = path
+            .into_path()
+            .map_err(|_| safe(HostError::InvalidInput))?;
+        let local = app.state::<LocalState>();
+        // Preview invokes the configured local CLI; require native approval before execution.
+        confirm_os_action(&app, "预览本机 Pakka 更新", format!("允许使用已配置的本机 Pakka CLI 检查此固定发行？\n\n{}\n\n仅选择可信来源的清单与归档。", path.display())).await?;
+        local
+            .preview_upgrade(&id, &path)
+            .await
+            .map(Some)
+            .map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, id);
+        Err(safe(HostError::Unsupported))
+    }
+}
+#[tauri::command]
+pub async fn gui_local_upgrade_status(
+    app: AppHandle,
+    id: String,
+    release_id: String,
+    session_id: String,
+) -> Ipc<UpgradeStatus> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let profile = local.registry.lock().profile(&id).map_err(safe)?;
+        let config = local.registry.lock().config();
+        upgrade_status(&profile, &config, &release_id, &session_id)
+            .await
+            .map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, id, release_id, session_id);
+        Err(safe(HostError::Unsupported))
+    }
+}
+
+#[tauri::command]
+pub async fn gui_local_upgrade_apply(app: AppHandle, token: String) -> Ipc<UpgradePreview> {
+    #[cfg(desktop)]
+    {
+        let local = app.state::<LocalState>();
+        let prompt = local.upgrade_prompt(&token).map_err(safe)?;
+        confirm_os_action(&app, "确认固定发行更新", prompt).await?;
+        local.apply_upgrade(&token).await.map_err(safe)
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, token);
+        Err(safe(HostError::Unsupported))
+    }
+}
+
+#[tauri::command]
 pub async fn gui_local_env_inspect(app: AppHandle) -> Ipc<LocalHostEnvStatus> {
     #[cfg(desktop)]
     {

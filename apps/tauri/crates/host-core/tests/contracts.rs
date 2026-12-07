@@ -187,7 +187,9 @@ fn encrypted_vault_reopens_and_rejects_tampering() {
 fn windows_user_vault_reopens_and_rejects_tampering() {
     check_file_vault(EncryptedFileVault::for_windows_user);
 }
-fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Send + Sync + 'static) {
+fn check_file_vault(
+    open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Send + Sync + 'static,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault");
     let v = open(path.clone());
@@ -200,10 +202,7 @@ fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Se
     let v2 = open(path.clone());
     // Warm the cache on v2 and verify expiry is still evaluated against current now_ms on hits.
     assert_eq!(
-        v2.get_valid_token("node", 2999)
-            .unwrap()
-            .unwrap()
-            .expose(),
+        v2.get_valid_token("node", 2999).unwrap().unwrap().expose(),
         tok1
     );
     assert!(v2.get_valid_token("node", 3000).unwrap().is_none());
@@ -221,10 +220,7 @@ fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Se
         .set_modified(orig_mtime)
         .unwrap();
     assert_eq!(
-        v2.get_valid_token("node", 3500)
-            .unwrap()
-            .unwrap()
-            .expose(),
+        v2.get_valid_token("node", 3500).unwrap().unwrap().expose(),
         tok2
     );
 
@@ -301,7 +297,11 @@ fn check_file_vault(open: impl Fn(std::path::PathBuf) -> EncryptedFileVault + Se
         let s = shared.clone();
         writers.push(std::thread::spawn(move || {
             let key = format!("worker-{w}");
-            let tok = if w == 0 { "X".repeat(43) } else { "Y".repeat(43) };
+            let tok = if w == 0 {
+                "X".repeat(43)
+            } else {
+                "Y".repeat(43)
+            };
             for i in 0..40u64 {
                 s.store_token(&key, Secret::new(tok.clone()), 10_000 + i)
                     .expect("concurrent store_token must succeed");

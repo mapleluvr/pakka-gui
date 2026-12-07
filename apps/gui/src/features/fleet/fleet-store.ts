@@ -16,6 +16,8 @@ import type {
   PairPreview,
   Ping,
   SharedCaptureItem,
+  UpgradeOffer,
+  UpgradePreview,
 } from "@pakka/gui-tauri-bridge";
 import { connectPakka, type PakkaConnection } from "../../integrations/pakka/connection.js";
 import type { NodeModpackReport } from "../../integrations/pakka/modpack.js";
@@ -91,6 +93,8 @@ export class FleetStore {
   private shares: SharedCaptureItem[] = [];
   private localEnv: LocalHostEnvStatus | null = null;
   private localProfiles: LocalProfileSnapshot[] = [];
+  private localProfilesObservedAt: number | null = null;
+  private localProfilesStale = true;
   private localBusyProfileId: string | null = null;
   private localStoppingNodeId: string | null = null;
   private localRefreshing = false;
@@ -136,11 +140,16 @@ export class FleetStore {
       localSupported: Boolean(this.host.local && this.localEnv?.supported === true),
       localEnv: this.localEnv,
       localProfiles: this.localProfiles,
+      localProfilesObservedAt: this.localProfilesObservedAt,
+      localProfilesStale: this.localProfilesStale,
       localBusyProfileId: this.localBusyProfileId,
       localRefreshing: this.localRefreshing,
       workspaces: this.workspaces,
       bundles: this.bundles,
     };
+  }
+  get management() {
+    return this.host.management;
   }
   snapshot = () => this.current;
   selectionEpoch = () => this.selectionVersion;
@@ -458,12 +467,17 @@ export class FleetStore {
         Boolean(this.localEnv.resolvedGlobalCliPath);
       const [env, rawProfiles] = canReuseEnv
         ? [this.localEnv!, await local.profilesList()]
-        : await Promise.all([local.envInspect(), local.profilesList().catch(() => [])]);
+        : await Promise.all([local.envInspect(), local.profilesList()]);
       const profiles = env.supported ? rawProfiles : [];
       if (ver === this.localVersion) {
         this.localEnv = env;
         this.localProfiles = profiles;
+        this.localProfilesObservedAt = Date.now();
+        this.localProfilesStale = false;
       }
+    } catch (error) {
+      if (ver === this.localVersion) this.localProfilesStale = true;
+      throw error;
     } finally {
       if (ver === this.localVersion) {
         this.localRefreshing = false;
@@ -511,12 +525,15 @@ export class FleetStore {
     if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
     if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
     if (this.loggingOut) throw Error("正在退出登录，请稍后再进入工作台。");
+    const originalUpgrade = this.localUpgradeReference(id);
     const selection = this.selectionVersion;
     const known = this.localProfiles.find((p) => p.id === id) ?? null;
     this.localBusyProfileId = id;
     this.emit();
     try {
       const result = await local.startAndPair(id, initialCwd);
+      if (originalUpgrade && result.profile.sessionId !== originalUpgrade.sessionId)
+        throw Error("LOCAL_STATE_CHANGED");
       ++this.localVersion;
       this.localProfiles = this.localProfiles.some((p) => p.id === result.profile.id)
         ? this.localProfiles.map((p) => (p.id === result.profile.id ? result.profile : p))
@@ -596,6 +613,91 @@ export class FleetStore {
       this.localBusyProfileId = null;
       this.emit();
     }
+  };
+  localUpgradeReference = (id: string): UpgradePreview | null => {
+    const raw = this.storage?.getItem(`pakka.local-upgrade.${id}`);
+    if (!raw || raw === "null") return null;
+    const profile = this.localProfiles.find((p) => p.id === id);
+    try {
+      const ref = JSON.parse(raw);
+      if (
+        !profile ||
+        ref.home !== profile.pakkaHome ||
+        !/^[a-f0-9]{64}$/.test(ref.releaseId) ||
+        !/^[a-f0-9-]{36}$/i.test(ref.sessionId) ||
+        typeof ref.version !== "string" ||
+        ref.version.length > 96
+      )
+        throw Error("LOCAL_STATE_CHANGED");
+      return { releaseId: ref.releaseId, sessionId: ref.sessionId, version: ref.version };
+    } catch {
+      throw Error("LOCAL_STATE_CHANGED");
+    }
+  };
+  previewLocalUpgrade = async (id: string) => {
+    if (this.localUpgradeReference(id)) throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+    if (!this.host.local?.upgradePreview) throw Error("LOCAL_HOST_UNSUPPORTED");
+    return this.host.local.upgradePreview(id);
+  };
+  applyLocalUpgrade = async (id: string, offer: UpgradeOffer) => {
+    if (!this.host.local?.upgradeApply || !this.storage) throw Error("LOCAL_HOST_UNSUPPORTED");
+    if (this.localUpgradeReference(id) || this.localBusyProfileId)
+      throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+    const profile = this.localProfiles.find((p) => p.id === id);
+    if (!profile) throw Error("LOCAL_STATE_CHANGED");
+    // Persist only the original operation identity, before any native write. Never persist the IPC token.
+    this.storage.setItem(
+      `pakka.local-upgrade.${id}`,
+      JSON.stringify({ home: profile.pakkaHome, ...offer.preview }),
+    );
+    this.localBusyProfileId = id;
+    this.emit();
+    try {
+      const result = await this.host.local.upgradeApply(offer.token);
+      if (
+        result.sessionId !== offer.preview.sessionId ||
+        result.releaseId !== offer.preview.releaseId
+      )
+        throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+      return result;
+    } catch (error) {
+      if (code(error) === "LOCAL_ACTION_DECLINED")
+        this.storage.setItem(`pakka.local-upgrade.${id}`, "null");
+      throw error;
+    } finally {
+      this.localBusyProfileId = null;
+      this.emit();
+    }
+  };
+  completeLocalUpgrade = async (id: string) => {
+    const ref = this.localUpgradeReference(id);
+    if (!ref || !this.host.local || !this.storage) throw Error("LOCAL_STATE_CHANGED");
+    const receipt = await this.queryLocalUpgrade(id);
+    const profiles = await this.host.local.profilesList();
+    const profile = profiles.find((p) => p.id === id);
+    const current = this.localUpgradeReference(id);
+    if (
+      receipt.phase !== "activated" ||
+      current?.releaseId !== ref.releaseId ||
+      current.sessionId !== ref.sessionId ||
+      profile?.pakkaHome !== this.localProfiles.find((p) => p.id === id)?.pakkaHome ||
+      profile?.state !== "running" ||
+      profile.sessionId !== ref.sessionId ||
+      profile.runningRelease?.id !== ref.releaseId
+    )
+      throw Error("LOCAL_STATE_CHANGED");
+    this.storage.setItem(`pakka.local-upgrade.${id}`, "null");
+    ++this.localVersion;
+    this.localProfiles = profiles;
+    this.emit();
+  };
+  queryLocalUpgrade = async (id: string) => {
+    const ref = this.localUpgradeReference(id);
+    if (!ref || !this.host.local?.upgradeStatus) throw Error("LOCAL_STATE_CHANGED");
+    const result = await this.host.local.upgradeStatus(id, ref.releaseId, ref.sessionId);
+    if (result.releaseId !== ref.releaseId || result.sessionId !== ref.sessionId)
+      throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+    return result;
   };
   readLocalLogs = async (id: string, maxBytes?: number) => {
     const local = this.host.local;

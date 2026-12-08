@@ -19,7 +19,17 @@ try {
     & $step.Exe @arguments *> $log
     $code = $LASTEXITCODE
     Write-Output ($step.Name + ': ' + $(if ($code -eq 0) { 'PASS' } else { 'FAIL' }))
-    if ($code -ne 0) { throw ($step.Name + ' failed; raw output remains on the executor') }
+    if ($code -ne 0) {
+      # Publish bounded diagnostic identities, never the raw log or assertion values.
+      $lines = Get-Content -LiteralPath $log
+      $identities = foreach ($line in $lines) {
+        if ($line -match '^test ([\w:]+) \.\.\. FAILED$') { 'failed test: ' + $Matches[1] }
+        elseif ($line -match '^error(?:\[E[0-9]+\])?: (.+)$') { 'compiler: ' + $Matches[1] }
+        elseif ($line -match '^npm error code ([A-Z0-9_]+)$') { 'npm: ' + $Matches[1] }
+      }
+      $identities | Select-Object -Unique -First 8 | ForEach-Object { Write-Output $_ }
+      throw ($step.Name + ' failed; raw output remains on the executor')
+    }
   }
   $version = (Get-Content apps/gui/package.json -Raw | ConvertFrom-Json).version
   $paths = @('apps/tauri/target/release/pakka-gui-native.exe') +

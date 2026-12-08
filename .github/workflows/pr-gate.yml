@@ -14,6 +14,6 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write
-    uses: mapleluvr/pakka-gui/.github/workflows/pr-gate-engine.yml@706fc3048a4c934661631a925e14fec1ee5b3da2
+    uses: mapleluvr/pakka-gui/.github/workflows/pr-gate-engine.yml@4917c921d69f8445c966069f2d4a5ae232581f1c
     with:
-      control: 706fc3048a4c934661631a925e14fec1ee5b3da2
+      control: 4917c921d69f8445c966069f2d4a5ae232581f1c

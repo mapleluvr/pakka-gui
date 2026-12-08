@@ -42,6 +42,9 @@ jobs:
           node --test control/tools/pr-gate/*.test.mjs *> "$env:RUNNER_TEMP/gate-tests.log"
           if ($LASTEXITCODE -ne 0) { throw 'Gate behavior tests failed' }
           Write-Output 'Gate behavior tests: PASS'
+      - name: Check Windows private file support
+        shell: pwsh
+        run: ./control/tools/pr-gate/windows-private-file-check.ps1
       - name: Build and verify Windows candidate
         shell: pwsh
         run: ./control/tools/pr-gate/verify.ps1 -Candidate ./candidate -Evidence "$env:RUNNER_TEMP/pakka-evidence"

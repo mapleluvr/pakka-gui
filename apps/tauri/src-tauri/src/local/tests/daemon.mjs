@@ -2,6 +2,7 @@ import http from "node:http";
 import { createPrivateKey, createPublicKey, createHash, randomBytes, sign } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 const home = process.env.PAKKA_HOME;
 const data = join(home, "custom-data");
 writeFileSync(join(home, "maintenance-target.json"), JSON.stringify({ version: 1, dataDir: data }));
@@ -172,6 +173,32 @@ server.listen(0, "127.0.0.1", () => {
     );
     // Mirror Windows writeExclusive: 0-byte file exists briefly before ACL + JSON flush.
     writeFileSync(join(data, "pair-control/active.json"), "", { mode: 0o600 });
+    if (process.platform === "win32") {
+      // An elevated Windows process may create files owned by Administrators.
+      // Match Runtime writeExclusive: initialize the file itself before publication.
+      execFileSync(
+        "pwsh",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          [
+            "$ErrorActionPreference='Stop'",
+            "$me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User",
+            "$acl=[System.Security.AccessControl.FileSecurity]::new()",
+            "$acl.SetOwner($me)",
+            "$acl.SetAccessRuleProtection($true,$false)",
+            "foreach($sid in @($me,[System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))}",
+            "Set-Acl -LiteralPath $env:PAKKA_TEST_CONTROL_FILE -AclObject $acl",
+          ].join(";"),
+        ],
+        {
+          env: { ...process.env, PAKKA_TEST_CONTROL_FILE: join(data, "pair-control/active.json") },
+          windowsHide: true,
+          stdio: "pipe",
+        },
+      );
+    }
     setTimeout(() => {
       writeFileSync(
         join(data, "pair-control/active.json"),

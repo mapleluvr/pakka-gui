@@ -18,7 +18,7 @@ permissions:
 jobs:
   windows:
     # The PR event bootstraps the first installation. After enablement, only
-    # the base-branch controller calls this workflow with a fixed candidate.
+    # the pinned controller calls this workflow with a fixed candidate.
     if: github.event_name != 'pull_request' || vars.PAKKA_GATE_ENABLED != 'true'
     runs-on: windows-2022
     timeout-minutes: 90
@@ -38,7 +38,10 @@ jobs:
           node-version: "24"
       - name: Verify policy
         shell: pwsh
-        run: node --test control/tools/pr-gate/*.test.mjs
+        run: |
+          node --test control/tools/pr-gate/*.test.mjs *> "$env:RUNNER_TEMP/gate-tests.log"
+          if ($LASTEXITCODE -ne 0) { throw 'Gate behavior tests failed' }
+          Write-Output 'Gate behavior tests: PASS'
       - name: Build and verify Windows candidate
         shell: pwsh
         run: ./control/tools/pr-gate/verify.ps1 -Candidate ./candidate -Evidence "$env:RUNNER_TEMP/pakka-evidence"

@@ -25,6 +25,8 @@ try {
       $identities = foreach ($line in $lines) {
         if ($line -match '^test ([\w:]+) \.\.\. FAILED$') { 'failed test: ' + $Matches[1] }
         elseif ($line -match '^error(?:\[E[0-9]+\])?: (.+)$') { 'compiler: ' + $Matches[1] }
+        elseif ($line -match "^thread '[\w:]+' .*panicked at ([\w/\\.:-]+):$") { 'panic location: ' + $Matches[1] }
+        elseif ($line -match '^called .*Err.*value: ([A-Za-z][A-Za-z0-9_]*)') { 'error kind: ' + $Matches[1] }
         elseif ($line -match '^npm error code ([A-Z0-9_]+)$') { 'npm: ' + $Matches[1] }
       }
       $identities | Select-Object -Unique -First 8 | ForEach-Object { Write-Output $_ }

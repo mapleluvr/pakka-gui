@@ -253,6 +253,8 @@ pub enum StopTarget {
 pub struct LocalSupervisor {
     client: Client,
     probe_client: Client,
+    #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+    dev_driver_breakaway: bool,
 }
 impl LocalSupervisor {
     pub fn new() -> Result<Self> {
@@ -277,7 +279,13 @@ impl LocalSupervisor {
                 .timeout(Duration::from_secs(2))
                 .build()
                 .map_err(|_| HostError::Transport)?,
+            #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+            dev_driver_breakaway: false,
         })
+    }
+    #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+    pub fn allow_dev_driver_breakaway(&mut self) {
+        self.dev_driver_breakaway = true;
     }
     async fn request_with(
         client: &Client,
@@ -794,7 +802,19 @@ impl LocalSupervisor {
             cmd.env("PAKKA_RELEASE_ID", id);
         }
         #[cfg(windows)]
-        cmd.creation_flags(0x08000000 | 0x00000200);
+        {
+            use windows_sys::Win32::System::Threading::{
+                CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+            };
+            let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+            #[cfg(all(debug_assertions, feature = "dev-driver"))]
+            let flags = if self.dev_driver_breakaway {
+                flags | windows_sys::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB
+            } else {
+                flags
+            };
+            cmd.creation_flags(flags);
+        }
         #[cfg(unix)]
         unsafe {
             cmd.pre_exec(|| {

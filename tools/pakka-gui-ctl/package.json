@@ -1,0 +1,12 @@
+{
+  "name": "pakka-gui-ctl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

@@ -1,7 +1,13 @@
+#[cfg(all(not(debug_assertions), feature = "dev-driver"))]
+compile_error!("dev-driver must never be enabled in release builds");
+
+#[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+mod dev_driver;
 mod local;
 mod local_commands;
 mod management_commands;
 use management_commands::*;
+mod os_interaction;
 mod state;
 use local_commands::*;
 use pakka_gui_host_core::{
@@ -48,23 +54,18 @@ async fn gui_approve_endpoint(
     node_id: String,
     endpoint: String,
 ) -> Ipc<()> {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     let endpoint = pakka_gui_host_core::pairing::origin(&endpoint).map_err(safe)?;
     if node_id.len() != 27 || !pakka_gui_host_core::pairing::token_chars(&node_id) {
         return Err(safe(HostError::InvalidInput));
     }
     // WebView extensions share the IPC caller. Keep the recipient confirmation in the OS.
-    let (tx, rx) = oneshot::channel();
-    app.dialog()
-        .message(format!(
-            "允许向以下端点发送节点 {node_id} 的设备凭据？\n\n{endpoint}"
-        ))
-        .title("信任新的节点端点")
-        .buttons(MessageDialogButtons::YesNo)
-        .show(move |approved| {
-            let _ = tx.send(approved);
-        });
-    if rx.await != Ok(true) {
+    if !os_interaction::confirm(
+        &app,
+        "信任新的节点端点",
+        format!("允许向以下端点发送节点 {node_id} 的设备凭据？\n\n{endpoint}"),
+    )
+    .await
+    {
         return Err(safe(HostError::InvalidInput));
     }
     host.sessions
@@ -234,28 +235,75 @@ async fn gui_tofu_approve_rotation(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+    let driver = dev_driver::Launch::from_environment().expect("invalid dev-driver launch");
+    #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+    let (context, isolated) = {
+        let mut context = context;
+        if driver.is_some() {
+            dev_driver::GuiJob::attach_gui().expect("could not isolate dev-driver GUI process");
+            for window in &mut context.config_mut().app.windows {
+                window.visible = false;
+                window.focus = false;
+            }
+        }
+        (context, driver.is_some())
+    };
+    #[cfg(all(desktop, not(all(windows, debug_assertions, feature = "dev-driver"))))]
+    let isolated = false;
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-    }));
+    let builder = if isolated {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+    };
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
-        .setup(|app| {
+        .setup(move |app| {
+            let installed_data = || app.path().app_local_data_dir();
+            #[cfg(not(all(windows, debug_assertions, feature = "dev-driver")))]
+            let data_dir = installed_data()?;
+            #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+            let data_dir = match &driver {
+                Some(driver) => driver.data(),
+                None => installed_data()?,
+            };
             #[cfg(desktop)]
-            app.manage(local::LocalState::open(
-                app.path().app_local_data_dir()?,
-                pakka_gui_host_core::local_host::discover_profiles(),
-            )?);
+            {
+                #[cfg(not(all(windows, debug_assertions, feature = "dev-driver")))]
+                let seeds = pakka_gui_host_core::local_host::discover_profiles();
+                #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+                let seeds = driver.as_ref().map_or_else(
+                    pakka_gui_host_core::local_host::discover_profiles,
+                    |driver| vec![driver.profile()],
+                );
+                let local = local::LocalState::open(data_dir.clone(), seeds)?;
+                #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+                let local = if isolated {
+                    local.with_dev_driver_breakaway()
+                } else {
+                    local
+                };
+                app.manage(local);
+            }
             app.manage(Host {
-                sessions: AsyncMutex::new(Sessions::open(app.path().app_local_data_dir()?)?),
+                sessions: AsyncMutex::new(Sessions::open(data_dir)?),
                 captures: Mutex::default(),
                 streams: Mutex::default(),
             });
+            #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+            if let Some(driver) = &driver {
+                driver.start(app)?;
+                return Ok(());
+            }
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
@@ -298,6 +346,6 @@ pub fn run() {
             gui_management_binding,
             gui_management_request
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("native host startup failed");
 }

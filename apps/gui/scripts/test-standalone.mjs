@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import test from "node:test";
 
 const dist = new URL("../dist/", import.meta.url);
@@ -48,4 +48,35 @@ test("Tauri permits shared styles, blob modules and IPC within the restricted po
     assert.ok(csp["connect-src"].includes(source));
   for (const name of ["object-src", "frame-src", "base-uri"])
     assert.deepEqual(csp[name], ["'none'"]);
+});
+
+test("the native acceptance driver is opt-in and absent from shipping inputs", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const read = (file) => readFile(new URL(file, root), "utf8");
+  const manifest = await read("apps/tauri/src-tauri/Cargo.toml");
+  const lib = await read("apps/tauri/src-tauri/src/lib.rs");
+  assert.match(manifest, /^dev-driver\s*=/m);
+  assert.doesNotMatch(manifest, /^default\s*=\s*\[[^\]]*dev-driver/m);
+  assert.match(
+    lib,
+    /#\[cfg\(all\(not\(debug_assertions\), feature = "dev-driver"\)\)\]\s*compile_error!/,
+  );
+  const config = JSON.parse(await read("apps/tauri/src-tauri/tauri.conf.json"));
+  assert.equal(config.build.frontendDist, "../../gui/dist");
+  const scripts = JSON.parse(await read("package.json")).scripts;
+  for (const [name, script] of Object.entries(scripts)) {
+    if (name.startsWith("tauri:")) assert.doesNotMatch(script, /dev-driver|pakka-gui-ctl/);
+  }
+  for (const name of ["tauri.conf.json", "permissions/host.toml", "capabilities/main.json"]) {
+    assert.doesNotMatch(await read("apps/tauri/src-tauri/" + name), /dev[_-]driver|pakka-gui-ctl/);
+  }
+  for (const path of await readdir(dist, { recursive: true })) {
+    assert.doesNotMatch(path, /dev-driver|pakka-gui-ctl/);
+    if (/\.(?:html|js|mjs)$/.test(path)) {
+      assert.doesNotMatch(
+        await readFile(new URL(path.replaceAll("\\", "/"), dist), "utf8"),
+        /__PAKKA_TEST__|PAKKA_GUI_DEV_DRIVER/,
+      );
+    }
+  }
 });

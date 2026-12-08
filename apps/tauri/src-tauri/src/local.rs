@@ -48,6 +48,12 @@ impl LocalState {
             upgrade_plans: Mutex::default(),
         })
     }
+    #[cfg(all(windows, debug_assertions, feature = "dev-driver"))]
+    pub fn with_dev_driver_breakaway(mut self) -> Self {
+        self.supervisor.allow_dev_driver_breakaway();
+        self
+    }
+
     pub fn record_picked_dir(&self, path: &str) {
         let key = if cfg!(windows) {
             path.to_lowercase()

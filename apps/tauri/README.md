@@ -12,6 +12,10 @@ npm run check -w @pakka/gui-tauri-bridge
 npm test -w @pakka/gui-tauri-bridge
 ```
 
+## Windows 开发验收
+
+[原生验收驱动](../../tools/pakka-gui-ctl/README.md) 使用隔离的 Debug WebView2 实例进行页面操作、截图和宿主确认。默认构建使用系统弹窗，`dev-driver` 需要显式启用，Release 编译会拒绝该 feature。真实系统弹窗、系统 DPI 切换和正式安装入口按发行验收流程检查。[Windows 驱动验证记录](../../docs/verification/WINDOWS-DEV-DRIVER.md)
+
 ## GUI 接入
 
 宿主通过 `frontendDist: "../../gui/dist"` 嵌入独立构建的 GUI。IPC capability 绑定本地 `main` 窗口。

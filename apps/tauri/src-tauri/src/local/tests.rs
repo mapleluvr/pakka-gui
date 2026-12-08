@@ -107,6 +107,18 @@ async fn lifecycle_spawn_attach_pair_relay_legacy_stop_and_tofu() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(stale.join("active.json"), fs::Permissions::from_mode(0o600)).unwrap();
     }
+    #[cfg(windows)]
+    {
+        // The stale control must still be owned by this user before its HTTP 404
+        // can exercise fallback. Elevated runners default new files to Administrators.
+        let script = "$ErrorActionPreference='Stop'; $p=$env:PAKKA_TEST_CONTROL; $me=[System.Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=[System.Security.AccessControl.FileSecurity]::new(); $acl.SetOwner($me); $acl.SetAccessRuleProtection($true,$false); foreach($sid in @($me,[System.Security.Principal.SecurityIdentifier]::new('S-1-5-18'))){$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))}; Set-Acl -LiteralPath $p -AclObject $acl";
+        assert!(std::process::Command::new("pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("PAKKA_TEST_CONTROL", stale.join("active.json"))
+            .status()
+            .unwrap()
+            .success());
+    }
     let entry = home.join("daemon.mjs");
     fs::write(&entry, include_str!("tests/daemon.mjs")).unwrap();
     let digest = format!("{:x}", Sha256::digest(fs::read(&entry).unwrap()));

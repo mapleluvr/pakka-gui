@@ -1,0 +1,46 @@
+name: PR verification
+
+on:
+  pull_request:
+    branches: [dev]
+  workflow_call:
+    inputs:
+      candidate:
+        type: string
+        required: true
+      control:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # The PR event bootstraps the first installation. After enablement, only
+    # the base-branch controller calls this workflow with a fixed candidate.
+    if: github.event_name != 'pull_request' || vars.PAKKA_GATE_ENABLED != 'true'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.control || github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Verify policy
+        shell: pwsh
+        run: node --test control/tools/pr-gate/*.test.mjs
+      - name: Build and verify Windows candidate
+        shell: pwsh
+        run: ./control/tools/pr-gate/verify.ps1 -Candidate ./candidate -Evidence "$env:RUNNER_TEMP/pakka-evidence"
+      # No screenshots, TAP or raw build logs are uploaded. This hosted job
+      # supplies a concise status; retained local acceptance remains separate.

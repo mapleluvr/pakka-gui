@@ -6,6 +6,7 @@ Pakka GUI 是独立于单个 Runtime、共享前端内核的多节点桌面与�
 
 - [顶层架构](architecture/MASTER-PLAN.md) · [节点与模组协议](architecture/MODPACK-PROTOCOL.md)
 - [原生宿主契约](architecture/NATIVE-HOST.md) · [界面与交互](design/GUI-EXPERIENCE.md)
+- [PR 确定性门禁与自动合并](development/PR-GATE.md)
 
 主机维护候选、验证范围与人工验收入口见 [主机维护验证](verification/HOST-MANAGEMENT.md)。
 

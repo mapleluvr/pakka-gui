@@ -76,9 +76,11 @@ export function useConversationPanelTrigger(
 export function ConversationPanelHost({
   children,
   style,
+  inertLayer = false,
 }: {
   children: ReactNode;
   style: CSSProperties;
+  inertLayer?: boolean;
 }) {
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   const [order, setOrder] = useState<Panel[]>([]);
@@ -99,7 +101,11 @@ export function ConversationPanelHost({
     <PanelContext value={{ layer, front, narrow, activate, remove, positions }}>
       <section className="conversation-view" style={style}>
         {children}
-        <div className="conversation-panel-layer" ref={setLayer} />
+        <div
+          className="conversation-panel-layer"
+          ref={setLayer}
+          inert={inertLayer || undefined}
+        />
       </section>
     </PanelContext>
   );

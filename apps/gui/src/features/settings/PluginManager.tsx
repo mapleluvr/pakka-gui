@@ -5,10 +5,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Dialog } from "@astryxdesign/core/Dialog";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { UiIcon } from "@pakka/webui-sdk/icons";
+import { ManagedDialog } from "../../ui/ManagedDialog.js";
+import { focusFirstVisible } from "../../ui/useFocusReturn.js";
 import type {
   ExtensionFacet,
   ExtensionRegistration,
@@ -59,6 +60,7 @@ export function PluginManager({
   const [searchConversation, setSearchConversation] = useState("");
   const [loading, setLoading] = useState(false);
   const selectionRead = useRef<AbortController | null>(null);
+  const lastDirectoryTrigger = useRef<HTMLElement | null>(null);
   const host = useSyncExternalStore(
     bindings.registry.subscribe,
     bindings.registry.getSnapshot,
@@ -101,6 +103,9 @@ export function PluginManager({
     if (!selectedItems.some((item) => item.facet === original.facet))
       selectedItems.push(original);
   function select(id: string) {
+    if (document.activeElement instanceof HTMLElement) {
+      lastDirectoryTrigger.current = document.activeElement;
+    }
     setSelection(id);
     setTab("overview");
     setError("");
@@ -254,7 +259,12 @@ export function PluginManager({
               <button
                 type="button"
                 className="plugin-back"
-                onClick={() => setSelection(null)}
+                onClick={() => {
+                  setSelection(null);
+                  requestAnimationFrame(() => {
+                    focusFirstVisible([lastDirectoryTrigger.current]);
+                  });
+                }}
               >
                 <UiIcon name="chevron" />
                 插件列表
@@ -400,7 +410,7 @@ export function PluginManager({
           </p>
         )}
       </section>
-      <Dialog
+      <ManagedDialog
         isOpen={!!choose}
         onOpenChange={(open) => {
           if (!open) {
@@ -473,7 +483,7 @@ export function PluginManager({
             </button>
           )}
         </div>
-      </Dialog>
+      </ManagedDialog>
     </div>
   );
 }

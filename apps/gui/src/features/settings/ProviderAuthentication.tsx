@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import type { ProviderFlow, ProviderAccount } from "@pakka/protocol/webui";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
+import { useFocusReturn } from "../../ui/useFocusReturn.js";
 import { accountLabel, accountRequest } from "./providerAccounts.js";
 function PromptChoice({
   label,
@@ -80,7 +81,39 @@ export function ProviderAuthentication({
     lock = useRef(false),
     input = useRef<HTMLInputElement | null>(null),
     finish = useRef({ changed, refresh });
+  const headingRef = useRef<HTMLHeadingElement>(null),
+    actionsRef = useRef<HTMLDivElement>(null),
+    confirmRef = useRef<HTMLDivElement>(null),
+    confirmTriggerRef = useRef<"api_key" | "oauth" | "remove" | null>(null);
   finish.current = { changed, refresh };
+  const resolveAuthFallback = () => {
+    const key = confirmTriggerRef.current;
+    return (
+      (key
+        ? actionsRef.current?.querySelector<HTMLElement>(
+            `[data-auth-action="${key}"]`,
+          )
+        : null) ??
+      actionsRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      headingRef.current
+    );
+  };
+  useFocusReturn({
+    open: Boolean(confirm),
+    returnTo: () => (flow ? null : resolveAuthFallback()),
+    fallback: headingRef,
+  });
+  useFocusReturn({
+    open: Boolean(flow),
+    fallback: resolveAuthFallback,
+  });
+  useEffect(() => {
+    if (!confirm) return;
+    const target =
+      confirmRef.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      confirmRef.current;
+    target?.focus({ preventScroll: true });
+  }, [confirm]);
   useEffect(() => {
     const ctl = new AbortController();
     life.current = ctl;
@@ -172,7 +205,9 @@ export function ProviderAuthentication({
   return (
     <section className="provider-account flow compact" aria-label="账户与连接">
       <div className="directory-heading">
-        <h3>账户与连接</h3>
+        <h3 ref={headingRef} tabIndex={-1}>
+          账户与连接
+        </h3>
         <span>{accountLabel(p)}</span>
       </div>
       {p.id === "openai" ? (
@@ -181,17 +216,18 @@ export function ProviderAuthentication({
         <small>使用 ChatGPT Plus / Pro 订阅，凭据与 OpenAI API 独立。</small>
       ) : null}
       {!flow && !confirm && (
-        <div className="actions">
+        <div className="actions" ref={actionsRef}>
           {p.methods.map((m) => (
             <button
               type="button"
+              data-auth-action={m.type}
               disabled={busy}
               key={m.type}
-              onClick={() =>
-                p.stored
-                  ? setConfirm(m.type)
-                  : void act((s) => start(m.type, s))
-              }
+              onClick={() => {
+                confirmTriggerRef.current = m.type;
+                if (p.stored) setConfirm(m.type);
+                else void act((s) => start(m.type, s));
+              }}
             >
               {promptLabel(m.type, m.name)}
             </button>
@@ -199,8 +235,12 @@ export function ProviderAuthentication({
           {p.stored && (
             <button
               type="button"
+              data-auth-action="remove"
               disabled={busy}
-              onClick={() => setConfirm("remove")}
+              onClick={() => {
+                confirmTriggerRef.current = "remove";
+                setConfirm("remove");
+              }}
             >
               移除本机凭据
             </button>
@@ -208,7 +248,7 @@ export function ProviderAuthentication({
         </div>
       )}
       {confirm && (
-        <div className="flow compact">
+        <div className="flow compact" ref={confirmRef} tabIndex={-1}>
           <p>
             {confirm === "remove"
               ? "移除这份本机凭据？其他共用 Pi 配置的应用也会受到影响；环境或主机凭据仍可能生效。"

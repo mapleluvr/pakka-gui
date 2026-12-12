@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Dialog } from "@astryxdesign/core/Dialog";
+import { ManagedDialog } from "../../ui/ManagedDialog.js";
 import {
   Layout,
   LayoutHeader,
@@ -202,7 +202,7 @@ export function ModelPicker({
   return (
     <>
       <span hidden ref={owner} />
-      <Dialog
+      <ManagedDialog
         width="min(600px, calc(100vw - 32px))"
         padding={0}
         isOpen
@@ -412,7 +412,7 @@ export function ModelPicker({
             }
           />
         </div>
-      </Dialog>
+      </ManagedDialog>
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog } from "@astryxdesign/core/Dialog";
+import { ManagedDialog } from "../../ui/ManagedDialog.js";
 import {
   Layout,
   LayoutHeader,
@@ -399,7 +399,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
         />
       )}
       {confirm && (
-        <Dialog
+        <ManagedDialog
           isOpen
           onOpenChange={(open) => {
             if (!open) setConfirm(null);
@@ -453,7 +453,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
               </LayoutFooter>
             }
           />
-        </Dialog>
+        </ManagedDialog>
       )}
     </section>
   );

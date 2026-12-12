@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog } from "@astryxdesign/core/Dialog";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import type { UiContext } from "@pakka/webui-sdk";
 import { UiIcon } from "@pakka/webui-sdk/icons";
+import { ManagedDialog } from "../../ui/ManagedDialog.js";
 import type { attachPakkaExtensions } from "./extensions.js";
 import "./plugin-entries.css";
 
@@ -54,6 +54,7 @@ export function ConversationExtensions({
   const attached = useRef<Attachments | null>(null);
   const identity = JSON.stringify(target);
   const root = useRef<HTMLElement>(null);
+  const returnFocusTarget = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const lifetime = new AbortController();
     const signal = AbortSignal.any([lifetime.signal, ui.signal]);
@@ -157,7 +158,11 @@ export function ConversationExtensions({
               type="button"
               className="plugin-menu-entry"
               onClick={() => {
-                root.current?.closest("details")?.removeAttribute("open");
+                const details = root.current?.closest("details");
+                returnFocusTarget.current =
+                  details?.querySelector<HTMLElement>(":scope > summary") ??
+                  null;
+                details?.removeAttribute("open");
                 setOpen(true);
               }}
             >
@@ -185,9 +190,10 @@ export function ConversationExtensions({
         </section>,
         menuTarget,
       )}
-      <Dialog
+      <ManagedDialog
         isOpen={open}
         onOpenChange={setOpen}
+        returnFocusTo={returnFocusTarget}
         width="min(600px, calc(100vw - 24px))"
         maxHeight="min(720px, calc(100dvh - 24px))"
         aria-label="本对话插件功能"
@@ -259,7 +265,7 @@ export function ConversationExtensions({
             {!shown.length && <p className="muted">没有匹配的插件功能。</p>}
           </div>
         </div>
-      </Dialog>
+      </ManagedDialog>
     </>
   );
 }

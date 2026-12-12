@@ -1,5 +1,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { UiIcon, type UiIconName } from "../../sdk/icons.js";
+import {
+  useFocusReturn,
+  type FocusTarget,
+} from "../../ui/useFocusReturn.js";
 
 const icons = {
   library: "folder",
@@ -25,18 +29,27 @@ export function RailDialog({
   close,
   children,
   drawer = false,
+  returnFocusTo,
 }: {
   label: string;
   close(): void;
   children: ReactNode;
   drawer?: boolean;
+  returnFocusTo?: FocusTarget | readonly FocusTarget[];
 }) {
   const node = useRef<HTMLDialogElement>(null);
+  const { restoreFocus } = useFocusReturn({
+    open: true,
+    returnTo: returnFocusTo,
+  });
   useEffect(() => {
     const el = node.current!;
     el.showModal();
-    return () => el.close();
-  }, []);
+    return () => {
+      el.close();
+      restoreFocus();
+    };
+  }, [restoreFocus]);
   return (
     <dialog
       ref={node}

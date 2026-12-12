@@ -45,6 +45,7 @@ import {
 import { ModelDefaults, ProviderOverview } from "./ProviderOverview.js";
 import { useAccounts, accountLabel } from "./providerAccounts.js";
 import { ProviderAuthentication } from "./ProviderAuthentication.js";
+import { useFocusReturn } from "../../ui/useFocusReturn.js";
 import "./model-connections.css";
 import "./provider-directory.css";
 
@@ -151,7 +152,21 @@ function ConnectionEditor({
   );
   const [referenceMessage, setReferenceMessage] = useState("");
   const panel = useRef<HTMLHeadingElement>(null),
-    nav = useRef<HTMLInputElement>(null);
+    nav = useRef<HTMLInputElement>(null),
+    draftGuard = useRef<HTMLDivElement>(null);
+  const { captureFocus: captureDraftGuardFocus, restoreFocus: restoreDraftGuardFocus } =
+    useFocusReturn({
+      open: false,
+      fallback: panel,
+      restoreOnUnmount: false,
+    });
+  useEffect(() => {
+    if (!next) return;
+    const target =
+      draftGuard.current?.querySelector<HTMLElement>("button:not(:disabled)") ??
+      draftGuard.current;
+    target?.focus({ preventScroll: true });
+  }, [next]);
   // Keep path resolution on the original document until the draft is explicitly discarded.
   const base = draft?.base ?? view,
     changes = draft?.changes ?? [],
@@ -221,6 +236,7 @@ function ConnectionEditor({
   function navigate(t: Target) {
     state.clearFeedback();
     if (draft) {
+      captureDraftGuardFocus();
       setNext(t);
       setMobileList(false);
     } else open(t);
@@ -709,13 +725,26 @@ function ConnectionEditor({
                 </div>
               )}
               {next && (
-                <div className="draft-guard" role="alert">
+                <div
+                  className="draft-guard"
+                  role="alert"
+                  ref={draftGuard}
+                  tabIndex={-1}
+                >
                   <p>当前对象有未保存草稿。切换前请选择：</p>
                   <div className="actions">
-                    <button onClick={() => setNext(null)}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNext(null);
+                        restoreDraftGuardFocus();
+                      }}
+                    >
                       保留草稿，继续编辑
                     </button>
-                    <button onClick={() => open(next)}>放弃草稿并切换</button>
+                    <button type="button" onClick={() => open(next)}>
+                      放弃草稿并切换
+                    </button>
                   </div>
                 </div>
               )}

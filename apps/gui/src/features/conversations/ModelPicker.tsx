@@ -67,6 +67,7 @@ export function ModelPicker({
   const [highlight, setHighlight] = useState<ModelCatalogItem>();
   const active = Math.max(0, highlight ? (page?.models.indexOf(highlight) ?? 0) : 0);
   const model = current?.models[active];
+  const listing = catalog.listingFor(page?.models[active]);
   const [confirmation, setConfirmation] = useState<{
     item: ModelCatalogItem;
     version: number;
@@ -129,13 +130,17 @@ export function ModelPicker({
       setConfirmation({ item, version });
       return;
     }
-    void personal.save({
-      model: { provider: item.provider, id: item.id },
-      thinkingLevel: compatible ? thinkingLevel : null,
-    });
+    catalog.apply(
+      item,
+      () =>
+        void personal.save({
+          model: { provider: item.provider, id: item.id },
+          thinkingLevel: compatible ? thinkingLevel : null,
+        }),
+    );
   }
   const suppressClick = useModelHold(list, current, personal ? remember : undefined);
-  async function select(item: ModelCatalogItem) {
+  function select(item: ModelCatalogItem) {
     if (disabled || !current?.models.includes(item)) return;
     focus(item);
     input.current?.focus({ preventScroll: true });
@@ -144,11 +149,13 @@ export function ModelPicker({
       setError(problem);
       return;
     }
-    try {
-      await choose(item);
-    } catch (reason) {
-      if (!ui.signal.aborted) setError(describeFailure(reason));
-    }
+    catalog.apply(
+      item,
+      () =>
+        void choose(item).catch((reason) => {
+          if (!ui.signal.aborted) setError(describeFailure(reason));
+        }),
+    );
   }
 
   function turn(to: number | null) {
@@ -158,17 +165,19 @@ export function ModelPicker({
     input.current?.focus();
   }
   function restart(value: string) {
-    focus(highlight);
+    focus();
     catalog.filter(value);
     input.current?.focus({ preventScroll: true });
   }
   const progress = changing
     ? "正在切换模型…"
-    : loading
-      ? "正在读取模型目录…"
-      : personal?.busy && personal.defaults
-        ? "正在更新新对话默认…"
-        : null;
+    : catalog.checking
+      ? "正在核对登录与目录…"
+      : loading
+        ? "正在读取模型目录…"
+        : personal?.busy && personal.defaults
+          ? "正在更新新对话默认…"
+          : null;
   const notice =
     !changing &&
     (currentIssue || (personal && disabled && "当前对话暂不能切换模型，仍可设置新对话默认。"));
@@ -177,7 +186,17 @@ export function ModelPicker({
   useLayoutEffect(() => {
     if (model && document.activeElement === input.current)
       list.current?.children[active]?.scrollIntoView({ block: "nearest" });
-  }, [model, active, error, confirm, notice, personal?.error, personal?.pending]);
+  }, [
+    page,
+    model,
+    active,
+    error,
+    confirm,
+    notice,
+    personal?.error,
+    personal?.pending,
+    catalog.issue,
+  ]);
   const showPins = personal && (page?.status === "ready" || (!page && loading));
   const showSaved =
     personal?.saved &&
@@ -227,13 +246,14 @@ export function ModelPicker({
               label="搜索模型"
               isLabelHidden
               hasClear
+              isReadOnly={catalog.checking || catalog.stale}
               startIcon={<UiIcon name="search" width={18} height={18} />}
               type="search"
               value={query}
               onChange={(value) => {
-                if (value !== query) restart(value);
+                if (!catalog.checking && !catalog.stale && value !== query) restart(value);
               }}
-              placeholder="搜索名称、提供商或模型 ID"
+              placeholder="搜索名称、提供商/模型 ID 或登录方式"
               controlClassName="touch-control"
               role="combobox"
               aria-expanded="true"
@@ -282,7 +302,7 @@ export function ModelPicker({
                 const key = modelKey(item);
                 const isCurrent = currentModel === key;
                 const isDefault = !!personal?.defaults && sameModel(item, personal.defaults.model);
-                const unconfigured = item.authentication === "unconfigured";
+                const credential = catalog.label(item);
                 return (
                   <li
                     key={modelIdentityKey(item)}
@@ -311,7 +331,7 @@ export function ModelPicker({
                             </span>
                           )}
                           {isDefault && <span className="picker-default">新对话默认</span>}
-                          {unconfigured && <span className="picker-auth">未配置认证</span>}
+                          {credential && <span className="picker-auth">{credential}</span>}
                         </span>
                         <span className="picker-key">{key}</span>
                       </button>
@@ -329,7 +349,7 @@ export function ModelPicker({
                           }
                           aria-pressed={isDefault}
                           tabIndex={index === active ? 0 : -1}
-                          disabled={!canSet || isDefault || unconfigured}
+                          disabled={!canSet || isDefault}
                           onClick={() => remember(item)}
                         >
                           <UiIcon name="pin" width={18} height={18} />
@@ -347,27 +367,27 @@ export function ModelPicker({
                 </p>
                 <Button label="重新读取目录" onClick={() => restart(query)} />
               </div>
-            ) : page?.status === "unavailable" && !page.models.length ? (
-              <div className="picker-empty" role="status">
-                <strong>模型目录暂不可用</strong>
-                <Button label="重新读取目录" onClick={() => restart(query)} />
-              </div>
             ) : page && !page.models.length ? (
               <div className="picker-empty" role="status" aria-busy={loading}>
                 <UiIcon name="search" />
-                <strong>{catalog.pageQuery ? "没有匹配的模型" : "目录中还没有模型"}</strong>
-                {catalog.pageQuery ? (
-                  <Button label="清空搜索" variant="ghost" onClick={() => restart("")} />
-                ) : (
-                  <p>请在设置中检查「提供商与模型」。</p>
-                )}
+                <strong>{catalog.emptyScope ?? "没有匹配的模型"}</strong>
+                {!catalog.emptyScope ? (
+                  <Button
+                    label="清空搜索"
+                    variant="ghost"
+                    isDisabled={catalog.checking}
+                    onClick={() => restart("")}
+                  />
+                ) : !catalog.listed && !catalog.issue ? (
+                  <p>请在「提供商与模型」登录或配置 API Key。</p>
+                ) : null}
               </div>
             ) : null}
           </div>
           <div className="picker-feedback">
-            {page?.status === "unavailable" && page.models.length > 0 && (
+            {catalog.issue && (
               <p role="status" className="picker-notice">
-                目录加载未完成，当前展示已保存的目录。
+                {catalog.issue}
               </p>
             )}
             {error && (
@@ -392,6 +412,29 @@ export function ModelPicker({
               />
             )}
           </div>
+          {catalog.stale ? (
+            <div className="picker-account">
+              <Button label="重新读取目录" variant="ghost" onClick={() => restart(query)} />
+            </div>
+          ) : (
+            listing && (
+              <div className="picker-account">
+                <span role="status" title={listing.summary}>
+                  {listing.summary}
+                </span>
+                <Button
+                  variant="ghost"
+                  label={catalog.listed ? "返回全部" : "核对在线列表"}
+                  isDisabled={!current || changing || personal?.busy}
+                  onClick={() => {
+                    focus(model ?? highlight);
+                    input.current?.focus({ preventScroll: true });
+                    listing.toggle();
+                  }}
+                />
+              </div>
+            )
+          )}
           <footer className="picker-footer">
             <div className="picker-hints">
               <span className="picker-keys">↑↓ 选择　Enter {personal ? "切换" : "确定"}</span>

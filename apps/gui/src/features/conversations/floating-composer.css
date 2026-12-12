@@ -200,6 +200,17 @@
 .floating-composer .composer-model-control {
   max-width: 180px;
 }
+.composer-model-control > span,
+.composer-model-control > small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+}
+.composer-model-control > small {
+  color: var(--app-muted);
+  font-size: 11px;
+}
 .floating-composer .thinking-control {
   font-size: 10px;
   color: var(--app-muted);

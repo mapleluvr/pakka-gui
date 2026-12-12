@@ -115,19 +115,24 @@ function ScopedComposer({
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
   const inlineError =
     error ?? config.error ?? (delivery.pending ? null : delivery.error) ?? extensionCommand.error;
+  // A frame scheduled by the async write can run before React removes the modal.
+  // Restore focus in the close commit, and only for this composer's own trigger.
+  const previousPicker = useRef(picker);
+  useLayoutEffect(() => {
+    const closed = previousPicker.current === "model" && picker === null;
+    previousPicker.current = picker;
+    if (!closed || composerSignal.aborted) return;
+    const box = input.current;
+    const active = document.activeElement;
+    if (
+      box?.getClientRects().length &&
+      (active === document.body ||
+        (active?.matches(".composer-model-control") && box.form?.contains(active)))
+    )
+      box.focus({ preventScroll: true });
+  }, [picker, composerSignal]);
   function closePicker() {
     setPicker(null);
-    // Wait for the modal to release focus before returning to the draft.
-    requestAnimationFrame(() => {
-      const box = input.current;
-      if (
-        box?.getClientRects().length &&
-        !composerSignal.aborted &&
-        (document.activeElement === document.body ||
-          document.activeElement?.matches(".composer-model-control"))
-      )
-        box.focus({ preventScroll: true });
-    });
   }
   async function choose(item: ModelCatalogItem, command = false) {
     const problem = modelSelectionProblem(item);
@@ -317,6 +322,7 @@ function ScopedComposer({
     !!delivery.pending ||
     !!extensionCommand.pending;
   const modelLabel = config.configuration?.current?.model ?? "选择模型";
+  const separator = modelLabel.indexOf("/");
   return (
     <section className="composer flow" aria-label="Conversation 输入">
       {feedbackTarget && delivery.feedback && createPortal(delivery.feedback, feedbackTarget)}
@@ -468,7 +474,8 @@ function ScopedComposer({
               aria-label={`选择模型：${modelLabel}`}
               title={modelLabel}
             >
-              {modelLabel.slice(modelLabel.indexOf("/") + 1)}
+              <span>{modelLabel.slice(separator + 1)}</span>
+              {separator > 0 && <small>{modelLabel.slice(0, separator)}</small>}
             </button>
             <ThinkingPicker
               owner={input}

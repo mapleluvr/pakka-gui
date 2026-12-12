@@ -172,6 +172,26 @@ dialog .model-picker {
 .picker-notice .actions {
   margin-top: 6px;
 }
+.picker-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 16px 8px;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+.picker-account > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  max-height: 3lh;
+  overflow-y: auto;
+}
+.picker-account button {
+  min-height: 44px;
+  flex: none;
+}
 .picker-footer {
   border-top: 1px solid var(--app-line);
   color: var(--app-muted);

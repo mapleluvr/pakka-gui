@@ -366,7 +366,28 @@ button.directory-choice {
   line-height: 1.4;
 }
 .markdown-body :is(ul, ol) {
-  padding-inline-start: 1.5em;
+  padding-inline-start: 1.75em;
+}
+.markdown-body ol {
+  list-style-type: decimal;
+}
+.markdown-body ul {
+  list-style-type: disc;
+}
+.markdown-body li {
+  display: list-item;
+}
+.markdown-body .task-list-item {
+  list-style: none;
+}
+.markdown-body li::marker {
+  color: var(--app-muted);
+}
+.markdown-body :not(pre) > code {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: 0.1em 0.32em;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
 }
 .markdown-body a {
   color: var(--app-accent);

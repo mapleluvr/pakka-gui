@@ -1,7 +1,7 @@
 {
   "name": "pakka-gui-workspace",
   "private": true,
-  "version": "0.1.1-alpha10",
+  "version": "0.1.1-alpha11",
   "type": "module",
   "workspaces": [
     "packages/sdk",

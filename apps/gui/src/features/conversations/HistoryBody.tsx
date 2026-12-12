@@ -41,6 +41,7 @@ export function HistoryBody({
   located,
   clearLocated,
   entries,
+  canStart,
   inputs,
   processingLive,
   live,
@@ -59,6 +60,7 @@ export function HistoryBody({
   located: EntryRef | null;
   clearLocated: () => void;
   entries: PocketSnapshot["entries"];
+  canStart: boolean;
   inputs: ConversationInputHistory | null;
   processingLive: boolean;
   live?: PocketSnapshot["live"];
@@ -68,6 +70,21 @@ export function HistoryBody({
   const [searchOpen, setSearchOpen] = useState(false);
   const panelId = useId();
   const searchButton = useRef<HTMLButtonElement>(null);
+  const beforeFilter = useRef<{ top: number; revision: number } | null>(null);
+  function filter(value: string) {
+    // Capture before changing the row set. The browser can clamp scrollTop
+    // as soon as the shorter list is committed.
+    if (value && !query && scroll.current)
+      beforeFilter.current = { top: scroll.current.scrollTop, revision: followRevision };
+    setQuery(value);
+  }
+  useLayoutEffect(() => {
+    if (query) return;
+    const saved = beforeFilter.current;
+    beforeFilter.current = null;
+    if (saved && !located && saved.revision === followRevision && scroll.current)
+      scroll.current.scrollTop = saved.top;
+  }, [query, scroll, located, followRevision]);
   const searchInput = useRef<HTMLInputElement>(null);
   function closeSearch() {
     setSearchOpen(false);
@@ -168,7 +185,7 @@ export function HistoryBody({
               isLabelHidden
               placeholder="输入关键词"
               value={query}
-              onChange={setQuery}
+              onChange={filter}
               autoComplete="off"
               controlClassName="touch-control"
             />
@@ -195,7 +212,14 @@ export function HistoryBody({
           </details>
         </ConversationPanel>
       )}
-      {!rows.length && <p className="muted">此页还没有保存的内容。</p>}
+      {!rows.length && (canStart ? (
+        <div className="conversation-start">
+          <strong>从一条消息开始</strong>
+          <p>在下方输入任务，按 Enter 发送。</p>
+        </div>
+      ) : (
+        <p className="muted">此页还没有保存的内容。</p>
+      ))}
       <TranscriptWindow
         locateKey={destination}
         searchQuery={searchOpen ? query : null}
@@ -292,7 +316,7 @@ export function HistoryBody({
                   <MessageBody
                     heading={
                       <>
-                        {row.message.role === "user" ? userLabel : "Assistant"}
+                        {row.message.role === "user" ? userLabel : "助手"}
                         {signal && (
                           <span
                             className="message-input-status"

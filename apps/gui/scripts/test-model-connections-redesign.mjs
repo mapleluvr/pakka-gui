@@ -419,7 +419,7 @@ test(
         await evaluate('document.querySelector(".shell-top-title").innerText'),
         "真实远程主机上的长对话标题",
       );
-      for (const width of [1280, 1039, 820, 760, 420, 375, 320]) {
+      for (const width of [1280, 1039, 820, 760, 421, 420, 375, 320, 298]) {
         await cdp("Emulation.setDeviceMetricsOverride", {
           width,
           height: 900,
@@ -431,9 +431,23 @@ test(
           "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))",
         );
         const layout = await evaluate(
-          `(()=>{const bar=document.querySelector('.shell-top-bar'),buttons=[...bar.querySelectorAll('.conversation-top-actions button')],rects=buttons.map(b=>b.getBoundingClientRect());return {viewport:innerWidth,scroll:document.documentElement.scrollWidth,count:buttons.length,rows:new Set(rects.map(r=>Math.round(r.top))).size,minSize:Math.min(...rects.map(r=>Math.min(r.width,r.height))),height:bar.getBoundingClientRect().height,border:getComputedStyle(bar).borderBottomWidth,node:bar.querySelector('.shell-host-pill').textContent};})()`,
+          `(() => {
+            const bar = document.querySelector('.shell-top-bar');
+            const actions = bar.querySelector('.conversation-top-actions');
+            const rects = [...actions.querySelectorAll(':scope > button, :scope > details > summary')]
+              .filter(b => b.getClientRects().length).map(b => b.getBoundingClientRect());
+            return {
+              viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+              count: rects.length, rows: new Set(rects.map(r => Math.round(r.top))).size,
+              minSize: Math.min(...rects.map(r => Math.min(r.width, r.height))),
+              height: bar.getBoundingClientRect().height, border: getComputedStyle(bar).borderBottomWidth,
+              node: bar.querySelector('.shell-host-pill').textContent,
+              reachable: rects.every(r => actions.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)))
+            };
+          })()`,
         );
-        assert.equal(layout.count, 8, JSON.stringify(layout));
+        assert.equal(layout.count, width <= 420 ? 6 : 8, JSON.stringify(layout));
+        assert.ok(layout.reachable, JSON.stringify(layout));
         assert.equal(layout.rows, 1, JSON.stringify(layout));
         assert.ok(layout.scroll <= width, JSON.stringify(layout));
         assert.ok(layout.minSize >= 44, JSON.stringify(layout));
@@ -441,6 +455,10 @@ test(
         assert.ok(layout.height < 120, JSON.stringify(layout));
         assert.ok(!layout.node.includes("本机"));
       }
+      await evaluate('document.querySelector(".conversation-reference summary").click()');
+      await click("刷新对话记录");
+      await wait('document.querySelector("[data-refresh]").dataset.refresh === "1"');
+      await evaluate('document.querySelector(".conversation-reference summary").click()');
       await click("用量与调用");
       await wait('document.querySelector("[data-count]").dataset.count === "1"');
       await evaluate('window.shellProbe.select("models")');

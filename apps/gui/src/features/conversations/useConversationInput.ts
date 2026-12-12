@@ -1,5 +1,6 @@
 import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { receiptFeedback } from "./input-labels.js";
 import { PocketRemoteError, type AgentRef, type PocketInputReceipt } from "@pakka/client/pocket";
 import { decodeOriginalConversationInput } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
@@ -64,6 +65,12 @@ export function useConversationInput(
 
   const [activity, setActivity] = useState<"send" | "check" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const admission = useRef(false);
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
   function release(requestId: string) {
@@ -93,22 +100,10 @@ export function useConversationInput(
     }
     release(original.requestId);
     if (alive()) {
-      const messages = {
-        placed:
-          original.mode === "steer"
-            ? "对话已收到你的补充说明"
-            : original.mode === "followUp"
-              ? "对话已收到你的后续消息"
-              : "对话已收到你的消息",
-        queued: "这条消息已进入队列",
-        done: "这条消息已处理完成",
-        unanswered: "这条消息未获作答",
-      };
-      ui.notice({
-        key: original.requestId,
-        tone: result.status === "unanswered" ? "warning" : "success",
-        message: messages[result.status],
-      });
+      const message = receiptFeedback(result.status, original.mode);
+      setFeedback(message ? { message } : null);
+      if (result.status === "unanswered")
+        ui.notice({ key: original.requestId, tone: "warning", message: "这条消息未获作答" });
       changed();
     }
     return result.status !== "unanswered";
@@ -121,6 +116,7 @@ export function useConversationInput(
       return false;
     }
     admission.current = true;
+    setFeedback(null);
     setActivity("send");
     setError(null);
     const original: OriginalInput = {
@@ -237,6 +233,7 @@ export function useConversationInput(
     pending,
     busy: !!activity,
     checking: activity === "check",
+    feedback: activity === "send" ? "正在发送…" : feedback?.message,
     error,
     submit,
     check,

@@ -50,6 +50,19 @@ export function inlineInputStatus(
   return status;
 }
 
+export function receiptFeedback(status: ReceiptState, mode: keyof typeof inputModeLabel) {
+  switch (status) {
+    case "placed":
+      return { prompt: "已收到消息", steer: "已收到补充说明", followUp: "已收到后续消息" }[mode];
+    case "queued":
+      return "已加入队列";
+    case "done":
+      return "已处理完成";
+    default:
+      return undefined;
+  }
+}
+
 export const inputModeLabel = {
   prompt: "发送消息",
   steer: "调整当前工作",

@@ -46,6 +46,16 @@ test("activity summaries omit every zero count and preserve action and plurality
   assert.equal(summary([tool("a")], true), "Running (1 tool call, read)");
   assert.equal(summary([thought("")]), undefined);
 });
+test("composer feedback keeps acceptance, queueing and completion distinct", () => {
+  assert.equal(labels.receiptFeedback("placed", "prompt"), "已收到消息");
+  assert.equal(labels.receiptFeedback("placed", "steer"), "已收到补充说明");
+  assert.equal(labels.receiptFeedback("placed", "followUp"), "已收到后续消息");
+  assert.equal(labels.receiptFeedback("queued", "followUp"), "已加入队列");
+  assert.equal(labels.receiptFeedback("done", "prompt"), "已处理完成");
+  assert.equal(labels.receiptFeedback("unknown", "prompt"), undefined);
+  assert.equal(labels.receiptFeedback("unanswered", "prompt"), undefined);
+});
+
 test("only a placed receipt on a live busy view gets a processing indicator", () => {
   for (const state of [
     "queued",

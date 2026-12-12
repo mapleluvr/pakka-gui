@@ -54,6 +54,50 @@
   background: var(--app-surface);
   margin-left: 14%;
 }
+.conversation-start {
+  margin-block: clamp(12px, 9dvh, 100px) 12px;
+  text-align: center;
+  text-wrap: balance;
+}
+.conversation-start strong {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.conversation-start p {
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: var(--app-muted);
+}
+.composer-feedback {
+  margin-right: auto;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  align-self: center;
+}
+.composer-feedback:empty {
+  display: none;
+}
+.active-draft {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.active-draft button {
+  border-radius: 20px;
+  border: 1px solid var(--app-line);
+  padding: 0 12px;
+  min-height: 44px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-size: 0.85rem;
+}
+.active-draft button:enabled:hover {
+  background: var(--color-background-muted);
+}
+.active-draft button:disabled {
+  color: var(--app-muted);
+}
 .conversation-reading-controls {
   background: transparent;
   border: 0;
@@ -121,7 +165,7 @@
 }
 .composer-draft textarea::placeholder,
 .composer-editor textarea::placeholder {
-  color: color-mix(in srgb, var(--app-muted) 60%, transparent);
+  color: var(--app-muted);
   opacity: 1;
 }
 .composer-draft textarea:focus-visible {
@@ -223,8 +267,23 @@
   grid-column: 2;
   justify-content: flex-end;
 }
+.dialog-content.composer-editor {
+  max-width: none;
+  padding: clamp(4px, 2vw, 16px);
+  gap: 12px;
+}
+.composer-editor .pane-heading {
+  margin-bottom: 0;
+}
+.composer-editor .actions {
+  justify-content: flex-end;
+}
 .composer-editor textarea {
-  min-height: min(50dvh, 440px);
+  height: clamp(72px, 75dvh - 172px, 500px);
+  min-height: 0;
+  resize: none;
+  font-size: 1rem;
+  line-height: 1.5;
 }
 .composer .dictation {
   position: relative;
@@ -365,7 +424,7 @@
     justify-content: flex-end;
   }
   .floating-composer .composer-model-control {
-    max-width: clamp(70px, calc(100cqw - 220px), 200px);
+    max-width: clamp(70px, calc(100cqw - 178px), 200px);
   }
 }
 @media (max-width: 760px) {
@@ -413,8 +472,8 @@
     padding: 8px 0;
   }
   .conversation-reading .message-user {
-    padding: 14px;
-    margin-left: 6%;
+    padding: 10px 12px 14px;
+    margin-left: 4%;
   }
   .conversation-compose {
     padding: 14px 12px max(14px, env(safe-area-inset-bottom));

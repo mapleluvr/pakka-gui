@@ -18,7 +18,7 @@
   border-radius: 16px;
   box-shadow: var(--shadow-high);
 }
-.conversation-view .reader-action[data-filtered] {
+.shell-top-bar .reader-action[data-filtered] {
   flex-direction: column;
   gap: 0;
   padding-inline: 4px;
@@ -196,6 +196,46 @@
 @media (max-width: 640px) {
   .conversation-panel {
     border-radius: 12px;
+  }
+  /* The narrow search panel cannot be dragged away from the first result. */
+  .workspace-stage .conversation-view:has(.conversation-panel[data-kind="search"][data-front]) {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+  .conversation-view:has(.conversation-panel[data-kind="search"][data-front])
+    .composer-draft
+    textarea {
+    max-height: 2.6em;
+    overflow-y: auto !important;
+  }
+  .conversation-panel[data-kind="search"][data-front] {
+    position: static;
+    grid-row: 1;
+    width: auto;
+    max-height: min(32dvh, 210px);
+    margin: 0 8px;
+    box-shadow: none;
+  }
+  .conversation-panel[data-kind="search"] .conversation-panel-body {
+    padding: 4px 10px 8px;
+    gap: 4px;
+  }
+  .conversation-panel[data-kind="search"] .conversation-panel-heading {
+    border: none;
+    padding-block: 0;
+  }
+  .conversation-panel[data-kind="search"] .panel-details {
+    grid-area: 2 / 1;
+    justify-self: end;
+    max-width: 100%;
+  }
+  .conversation-panel[data-kind="search"] .panel-details[open] {
+    grid-area: auto;
+    justify-self: stretch;
+  }
+  .conversation-panel[data-kind="search"] .preview-search-count {
+    grid-area: 2 / 1;
+    padding-block: 4px;
+    padding-right: 5em;
   }
   .conversation-panel-heading {
     padding-block: 2px;

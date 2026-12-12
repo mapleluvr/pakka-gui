@@ -135,7 +135,7 @@ export function ConversationPanel({
       const node = box.current,
         heading = trigger.current?.closest(".shell-top-bar");
       if (!node?.getClientRects().length || !heading?.getClientRects().length) return;
-      if (kind === "notes" && window.innerWidth >= 1280) {
+      if ((kind === "notes" && window.innerWidth >= 1280) || (kind === "search" && readNarrow())) {
         node.removeAttribute("style");
         return;
       }

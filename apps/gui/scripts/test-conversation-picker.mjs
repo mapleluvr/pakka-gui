@@ -1,0 +1,413 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { withShellModelBrowser } from "./shell-model-browser.mjs";
+
+const options = {
+  entry: "scripts/fixtures/conversation-picker.jsx",
+  ready: "window.picker?.reads.length === 1",
+};
+const rows = "document.querySelectorAll('[data-model]')";
+const search = "document.querySelector('input[type=search]')";
+const geometry = `[document.querySelector('dialog[open]'),${search}].flatMap(n=>{const r=n.getBoundingClientRect();return [r.top,r.height]})`;
+const writeCalls = "picker.calls.filter(c=>c.op==='model-defaults.write')";
+const keys = (modifiers = 0) =>
+  `${search}.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,ctrlKey:${!!modifiers}}))`;
+
+const type = async ({ evaluate, cdp }, text) => {
+  await evaluate(`${search}.focus();${search}.select()`);
+  await cdp("Input.insertText", { text });
+};
+const press = (evaluate, name) =>
+  evaluate(`{
+    const b = [...document.querySelectorAll('button')].find(b => (b.ariaLabel || b.innerText) === '${name}');
+    b.focus(); b.click()
+  }`);
+
+test("only signed-in chat rows count, including later pages; search uses complete identities and keeps the surface stable", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await wait("document.querySelector('dialog[open]').getAnimations().length === 0");
+    const opening = await evaluate(geometry);
+    await evaluate(
+      "picker.reply(0,Array.from({length:40},(_,i)=>({id:'locked-'+i,authentication:'unconfigured'})),43)",
+    );
+    await wait("picker.reads.length===2");
+    assert.equal(await evaluate(`${rows}.length`), 0);
+    await type(browser, "openai");
+    await evaluate(`picker.reply(1,[
+      {provider:'router',id:'openai/gpt-6'},
+      {provider:'openai',id:'gpt-6'},
+      {provider:'other',id:'gpt-6',authentication:'unknown'}
+    ])`);
+    await wait(`${rows}.length===2`);
+    assert.equal(
+      await evaluate("document.querySelector('.picker-nav').innerText.trim()"),
+      "1–2 / 2",
+    );
+    assert.equal(await evaluate(`${rows}[0].dataset.model`), JSON.stringify(["openai", "gpt-6"]));
+    for (const [query, count] of [
+      ["OPENAI gpt-6", 2],
+      ["openai/", 1],
+      ["OpenAI/gpt-6", 1],
+      ["router/openai/gpt-6", 1],
+      ["no results", 0],
+    ]) {
+      await type(browser, query);
+      assert.equal(await evaluate(`${rows}.length`), count, query);
+      assert.deepEqual(await evaluate(geometry), opening);
+    }
+    await type(browser, "gpt");
+    await wait(`${rows}.length===2`);
+    assert.equal(await evaluate("picker.reads.length"), 2);
+  }, options);
+});
+
+test("the active account narrows OpenAI only on explicit request; no paid or same-ID fallback", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await evaluate("picker.admin()");
+    await wait("picker.reads.length===2");
+    await evaluate("picker.reply(0,['from-prior-login'])");
+    await evaluate(
+      "picker.reply(1,[{provider:'openai',id:'gpt-6'},{provider:'openai',id:'gpt-4'}])",
+    );
+    await wait("picker.reads.length===3");
+    await evaluate("picker.reply(2,[{provider:'openai-codex',id:'gpt-6'}])");
+    await wait(`${rows}.length===3`);
+    assert.equal(await evaluate("picker.listRequests.length"), 0);
+    await type(browser, "ChatGPT gpt-6");
+    await wait(`${rows}.length===1`);
+    assert.ok(await evaluate(`${rows}[0].innerText.includes('OAuth')`));
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===1");
+    assert.equal(await evaluate("picker.listRequests[0].provider"), "openai");
+    await evaluate(`${rows}[0].click();${keys()};${keys(1)}`);
+    assert.deepEqual(await evaluate(`[picker.chosen,${writeCalls}.length]`), [[], 0]);
+    await evaluate("picker.listRequests[0].resolve({ids:['gpt-6','gpt-6','other']})");
+    await wait("document.body.innerText.includes('返回全部')");
+    assert.equal(await evaluate(`document.activeElement===${search}`), true);
+    assert.match(
+      await evaluate("document.querySelector('.picker-account').innerText"),
+      /OAuth.*1.*2/,
+    );
+    await type(browser, "gpt");
+    assert.equal(
+      await evaluate(`[...${rows}].map(b=>b.dataset.model).join()`),
+      JSON.stringify(["openai", "gpt-6"]),
+    );
+    await evaluate("picker.accounts[0].stored='api_key'");
+    await evaluate(keys());
+    await wait("document.body.innerText.includes('登录方式已变化')");
+    assert.deepEqual(await evaluate(`[picker.chosen,${writeCalls}.length]`), [[], 0]);
+    await press(evaluate, "重新读取目录");
+    await wait("picker.reads.length===4");
+    await evaluate(
+      "picker.reply(3,[{provider:'openai',id:'gpt-6'},{provider:'openai',id:'gpt-4'}])",
+    );
+    await wait("picker.reads.length===5");
+    await evaluate("picker.reply(4,[{provider:'openai-codex',id:'gpt-6'}])");
+    await wait(`${rows}.length===3`);
+    assert.ok(await evaluate(`${rows}[0].innerText.includes('API Key')`));
+    assert.doesNotMatch(
+      await evaluate("document.querySelector('.model-options').innerText"),
+      /[已未]列出/,
+    );
+    assert.equal(await evaluate("picker.listRequests.length"), 1);
+    await type(browser, "ChatGPT");
+    assert.equal(await evaluate(`${rows}.length`), 0);
+    await type(browser, "openai/ API Key");
+    assert.equal(await evaluate(`${rows}.length`), 2);
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===2");
+    await evaluate(
+      "picker.accounts[0].stored='oauth';picker.listRequests[1].resolve({ids:['gpt-4']})",
+    );
+    await wait("document.body.innerText.includes('登录方式已变化')");
+    assert.ok(await evaluate(`[...${rows}].every(b=>b.disabled)`));
+    await evaluate(keys(1));
+    assert.deepEqual(await evaluate(`[picker.chosen,${writeCalls}.length]`), [[], 0]);
+  }, options);
+});
+
+test("a separately configured Key provider may share a model ID without becoming an OAuth fallback", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await evaluate(`picker.admin(); picker.accounts[1] = {
+      id: "openai-key", name: "OpenAI Key", builtin: false,
+      configured: true, source: "environment", methods: []
+    }`);
+    await wait("picker.reads.length===2");
+    await evaluate("picker.reply(1,[{provider:'openai',id:'gpt-6'}])");
+    await wait("picker.reads.length===3");
+    await evaluate("picker.reply(2,[{provider:'openai-key',id:'gpt-6'}])");
+    await wait(`${rows}.length===2`);
+    await type(browser, "API Key");
+    assert.match(
+      await evaluate("document.querySelector('.picker-account').innerText"),
+      /openai-key.*API Key/,
+    );
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===1");
+    assert.equal(await evaluate("picker.listRequests[0].provider"), "openai-key");
+    await evaluate("picker.listRequests[0].resolve({ids:['gpt-6']})");
+    await wait("document.body.innerText.includes('返回全部')");
+    await type(browser, "gpt");
+    assert.deepEqual(await evaluate(`[...${rows}].map(b=>JSON.parse(b.dataset.model))`), [
+      ["openai-key", "gpt-6"],
+    ]);
+    await evaluate(keys(1));
+    await wait("!!picker.finish");
+    assert.deepEqual(await evaluate(`${writeCalls}[0].change.model`), {
+      provider: "openai-key",
+      id: "gpt-6",
+    });
+    await evaluate("picker.finish(false)");
+    await wait("document.body.innerText.includes('默认已保存')");
+    await press(evaluate, "返回全部");
+    await type(browser, "OAuth");
+    assert.deepEqual(await evaluate(`[...${rows}].map(b=>JSON.parse(b.dataset.model))`), [
+      ["openai", "gpt-6"],
+    ]);
+    assert.equal(await evaluate("picker.listRequests.length"), 1);
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===2");
+    assert.equal(await evaluate("picker.listRequests[1].provider"), "openai");
+    await evaluate("picker.listRequests[1].resolve({ids:['other']})");
+    await wait("document.body.innerText.includes('返回全部')");
+    await press(evaluate, "返回全部");
+    await type(browser, "gpt-6");
+    const marks = "[...document.querySelectorAll('.picker-auth')].map(n=>n.innerText)";
+    assert.deepEqual(await evaluate(marks), ["OAuth · 未列出", "API Key · 已列出"]);
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===3");
+    await evaluate("picker.listRequests[2].reject(Error('offline'))");
+    await wait("document.body.innerText.includes('未取得')");
+    assert.deepEqual(await evaluate(marks), ["OAuth", "API Key · 已列出"]);
+    assert.deepEqual(await evaluate("picker.chosen"), []);
+  }, options);
+});
+
+test("returning to all models keeps the selected connection on a later page", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    await evaluate(`picker.admin();picker.accounts[1] = {
+      id:"openai-key", name:"Second", builtin:false, configured:true,
+      source:"models_json_key", methods:[]
+    }`);
+    await wait("picker.reads.length===2");
+    await evaluate(
+      "picker.reply(1,Array.from({length:40},(_,i)=>({provider:'openai',id:'gpt-'+i})))",
+    );
+    await wait("picker.reads.length===3");
+    await evaluate(
+      "picker.reply(2,[{provider:'openai-key',id:'gpt-1'},{provider:'openai-key',id:'gpt-2'}])",
+    );
+    await wait(`${rows}.length===40`);
+    await press(evaluate, "下一页");
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown" });
+    await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown" });
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===1");
+    await evaluate("picker.listRequests[0].resolve({ids:['gpt-2']})");
+    await wait("document.body.innerText.includes('返回全部')");
+    await press(evaluate, "返回全部");
+    assert.equal(
+      await evaluate("document.querySelector('[aria-selected=true] [data-model]').dataset.model"),
+      JSON.stringify(["openai-key", "gpt-2"]),
+    );
+    assert.match(await evaluate("document.querySelector('.picker-nav').innerText"), /41–42 \/ 42/);
+    await evaluate(keys(1));
+    await wait("!!picker.finish");
+    assert.deepEqual(await evaluate(`${writeCalls}[0].change.model`), {
+      provider: "openai-key",
+      id: "gpt-2",
+    });
+  }, options);
+});
+
+test("Pi sign-in after startup offers reload; an exact provider query cannot select an alias", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await evaluate(
+      "picker.admin(); Object.assign(picker.accounts[0],{source:undefined,configured:false})",
+    );
+    await wait("picker.reads.length===2");
+    assert.equal(
+      await evaluate("picker.calls.filter(c=>c.op==='model-catalog.read').at(-1).query.provider"),
+      "openai-codex",
+    );
+    await evaluate("picker.reply(1,[{provider:'openai-codex',id:'openai/gpt-6'}])");
+    await wait("document.body.innerText.includes('重新加载主机配置')");
+    await type(browser, "openai/");
+    await evaluate(keys());
+    assert.equal(await evaluate(`${rows}.length`), 0);
+    assert.deepEqual(await evaluate("[picker.chosen,picker.listRequests.length]"), [[], 0]);
+  }, options);
+});
+
+test("personal defaults retain explicit Thinking consent and reconcile a missing receipt without changing this conversation", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    await evaluate("picker.reply(0,['simple','original','other'])");
+    await wait(`${rows}.length===3`);
+    await evaluate(keys(1));
+    await wait("document.body.innerText.includes('Thinking')");
+    assert.equal(await evaluate(`${writeCalls}.length`), 0);
+    await evaluate(
+      "[...document.querySelectorAll('button')].find(b=>b.innerText.includes('确认改用')).click()",
+    );
+    await wait("!!picker.finish");
+    assert.equal(
+      await evaluate("document.body.innerText.includes('待核对')"),
+      false,
+      "an in-flight request is not a lost response",
+    );
+    await evaluate("picker.finish(true)");
+    await wait("document.body.innerText.includes('核对原默认请求')");
+    await evaluate(keys(1));
+    await evaluate(
+      "[...document.querySelectorAll('button')].find(b=>b.innerText.includes('核对原默认请求')).click()",
+    );
+    await wait(
+      "picker.calls.some(c=>c.op==='model-defaults.lookup')&&!document.body.innerText.includes('核对原默认请求')",
+    );
+    assert.deepEqual(
+      await evaluate(`${writeCalls}.map(c=>[c.change.model.id,c.change.thinkingLevel])`),
+      [["simple", null]],
+    );
+    assert.deepEqual(await evaluate("picker.chosen"), []);
+    for (const [width, height] of [
+      [390, 844],
+      [320, 450],
+    ]) {
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate("new Promise(requestAnimationFrame)");
+      assert.ok(
+        await evaluate(
+          `(()=>{const d=document.querySelector('dialog[open]'),b=${rows}[0].getBoundingClientRect();return d.clientWidth>=d.scrollWidth && b.top>=0 && b.bottom<=innerHeight && ${rows}[0].contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))})()`,
+        ),
+        "first row stays reachable in a short window",
+      );
+    }
+  }, options);
+});
+
+test("page and retry actions keep keyboard navigation on the current results", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    await evaluate("picker.reply(0,Array.from({length:40},(_,i)=>'item-'+i),42)");
+    await wait("picker.reads.length===2");
+    const next = await evaluate("picker.calls.filter(c=>c.op==='model-catalog.read').at(-1).query");
+    assert.equal(next.offset, 40);
+    assert.equal(next.revision, "r1");
+    assert.equal(await evaluate(`${rows}.length`), 0);
+    await evaluate(keys());
+    assert.deepEqual(await evaluate(`[picker.chosen,${writeCalls}.length]`), [[], 0]);
+    await evaluate("picker.reads[1].reject(Error('stale catalog'))");
+    await wait("document.body.innerText.includes('重新读取目录')");
+    await press(evaluate, "重新读取目录");
+    await wait("picker.reads.length===3");
+    await evaluate("picker.reply(2,[...Array.from({length:40},(_,i)=>'item-'+i),'new','other'])");
+    await wait(`${rows}.length===40`);
+    await press(evaluate, "下一页");
+    await wait(`${rows}.length===2`);
+    assert.equal(await evaluate(`document.activeElement===${search}`), true);
+    for (const key of ["ArrowDown", "Enter"]) {
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key });
+    }
+    assert.deepEqual(await evaluate("picker.chosen"), ["other"]);
+    await press(evaluate, "设为新对话默认：lab/other");
+    await wait("!!picker.finish");
+    await evaluate("picker.finish(false)");
+    await wait("document.querySelector('[aria-label=\"已是新对话默认：lab/other\"]')?.disabled");
+    assert.equal(await evaluate(`document.activeElement===${search}`), true);
+    assert.equal(await evaluate(`${writeCalls}.length`), 1);
+    await wait("document.body.innerText.includes('默认已保存')");
+    for (const key of ["ArrowUp", "ArrowDown"]) {
+      await cdp("Input.dispatchKeyEvent", { type: "keyDown", key });
+      await cdp("Input.dispatchKeyEvent", { type: "keyUp", key });
+    }
+    assert.equal(
+      await evaluate("document.body.innerText.includes('默认已保存')"),
+      false,
+      "returning to the same row did not perform a second save",
+    );
+  }, options);
+});
+
+test("a short window distinguishes an empty account list from a failed lookup and offers a way back", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 320,
+      height: 450,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate("picker.admin(1)");
+    await wait("picker.reads.length===2");
+    await evaluate("picker.reply(1,[{provider:'openai',id:'gpt-6'}])");
+    await wait(`${rows}.length===1`);
+    await press(evaluate, "核对在线列表");
+    await wait("picker.listRequests.length===1");
+    await evaluate("picker.listRequests[0].reject(Error('unsupported: private'))");
+    await wait("document.body.innerText.includes('未取得')");
+    assert.equal(await evaluate(`${rows}.length`), 1);
+    assert.equal(await evaluate("document.body.innerText.includes('private')"), false);
+    await type({ evaluate, cdp }, "gpt");
+    for (const [ids, message] of [
+      [[], "未列出模型"],
+      [["outside"], "与主机目录没有相同的聊天模型"],
+    ]) {
+      await press(evaluate, "核对在线列表");
+      await wait(`picker.listRequests.length===${ids.length + 2}`);
+      await evaluate(`picker.listRequests.at(-1).resolve({ids:${JSON.stringify(ids)}})`);
+      await wait("document.body.innerText.includes('返回全部')");
+      assert.equal(await evaluate(`${rows}.length`), 0);
+      assert.ok(
+        await evaluate(`document.querySelector('.picker-empty').innerText.includes('${message}')`),
+      );
+      await press(evaluate, "返回全部");
+    }
+    await wait(`${rows}.length===1`);
+    assert.ok(
+      await evaluate(
+        `(()=>{const b=${rows}[0],r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()`,
+      ),
+    );
+  }, options);
+});
+
+test("a confirmed switch publishes model and Thinking together through the history rebind", async () => {
+  await withShellModelBrowser(
+    async ({ evaluate, wait }) => {
+      await evaluate("configProbe.catalogs[0]()");
+      await wait("configProbe.frames.at(-1)[1]==='a'");
+      await evaluate("configProbe.frames.length=0; void configProbe.choose()");
+      await wait("configProbe.catalogs.length===2 || configProbe.error");
+      assert.equal(await evaluate("configProbe.error"), null);
+      await evaluate("configProbe.catalogs[1]()");
+      await wait("!configProbe.busy && configProbe.catalogs.length===3");
+      await evaluate("configProbe.catalogs[2]()");
+      await wait("configProbe.frames.at(-1)[1]==='b'");
+      const frames = await evaluate("configProbe.frames");
+      assert.ok(
+        frames.every(([key, id]) => id && key === "lab/" + id),
+        JSON.stringify(frames),
+      );
+      assert.equal(await evaluate("configProbe.writes"), 1);
+      // An unrelated incarnation must lose the preceding model before its catalog returns.
+      await evaluate("configProbe.external()");
+      await wait("configProbe.catalogs.length===4");
+      assert.equal(await evaluate("configProbe.frames.at(-1)[1]"), null);
+      await evaluate("configProbe.catalogs[3]()");
+      await wait("configProbe.frames.at(-1)[1]==='c'");
+    },
+    {
+      entry: "scripts/fixtures/picker-configuration.jsx",
+      ready: "window.configProbe?.catalogs.length===1",
+    },
+  );
+});

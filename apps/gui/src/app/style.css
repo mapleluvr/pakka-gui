@@ -605,56 +605,6 @@ summary {
 .skip-link:focus {
   top: 12px;
 }
-.model-picker {
-  width: 100%;
-  min-width: 0;
-  background: var(--app-surface);
-}
-.model-options {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.picker-target {
-  min-width: 0;
-  max-width: 100%;
-}
-.conversation-model-picker .model-options {
-  max-height: min(42dvh, 24rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.picker-default {
-  overflow-wrap: anywhere;
-  margin-bottom: 8px;
-}
-.picker-default p {
-  margin: 0;
-}
-.conversation-model-picker .model-options button {
-  touch-action: pan-y pinch-zoom;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-.model-options button {
-  display: grid;
-  gap: 4px;
-  text-align: start;
-  padding: 12px;
-  width: 100%;
-  border: 0;
-  border-radius: 8px;
-  color: var(--app-text);
-  background: transparent;
-}
-.model-options button[aria-selected="true"] {
-  background: var(--color-background-muted);
-  outline: 2px solid var(--app-accent);
-  outline-offset: -2px;
-}
-.model-options button:disabled {
-  opacity: 0.6;
-}
 .composer-actions {
   display: flex;
   align-items: center;

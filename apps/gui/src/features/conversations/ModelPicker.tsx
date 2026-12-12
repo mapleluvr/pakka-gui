@@ -1,49 +1,32 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "@astryxdesign/core/Dialog";
-import {
-  Layout,
-  LayoutHeader,
-  LayoutContent,
-  LayoutFooter,
-} from "@astryxdesign/core/Layout";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@astryxdesign/core/Button";
-import type { ModelCatalogPage, ModelCatalogItem } from "@pakka/protocol/webui";
+import type { ModelCatalogItem } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
-import {
-  describeFailure,
-  requestSignal,
-  type PakkaConnection,
-} from "../../integrations/pakka/connection.js";
-
-import {
-  modelKey,
-  modelSelectionProblem,
-  modelIdentityKey,
-} from "./modelCatalog.js";
-import {
-  sameModel,
-  type PersonalModelDefaults,
-} from "../settings/usePersonalModelDefaults.js";
+import { describeFailure, type PakkaConnection } from "../../integrations/pakka/connection.js";
+import { UiIcon } from "../../sdk/icons.js";
+import { modelKey, modelSelectionProblem, modelIdentityKey } from "./modelCatalog.js";
+import { sameModel, type PersonalModelDefaults } from "../settings/usePersonalModelDefaults.js";
 import { PickerDefaultAction } from "./PickerDefaultAction.js";
 import { useModelHold } from "./useModelHold.js";
+import { usePickerCatalog } from "./usePickerCatalog.js";
+import "./model-picker.css";
+
 function handlePickerShortcut(
   event: React.KeyboardEvent,
   input: HTMLInputElement | null,
   remember: (() => void) | undefined,
 ) {
   if (event.key !== "Enter" && event.key !== " ") return;
-  const modified =
-    event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+  const modified = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
   if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
     event.stopPropagation();
     if (event.target !== input) event.preventDefault();
     return;
   }
-  if (
-    (event.key === "Enter" || event.target !== input) &&
-    (event.repeat || modified)
-  ) {
+  if ((event.key === "Enter" || event.target !== input) && (event.repeat || modified)) {
     event.preventDefault();
     event.stopPropagation();
     if (
@@ -66,6 +49,8 @@ export function ModelPicker({
   disabled,
   personal,
   currentModel,
+  changing,
+  currentIssue,
 }: {
   connection: PakkaConnection;
   ui: UiContext;
@@ -74,25 +59,24 @@ export function ModelPicker({
   disabled: boolean;
   personal?: PersonalModelDefaults;
   currentModel?: string;
+  changing?: boolean;
+  currentIssue?: string | null;
 }) {
-  const [query, setQuery] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [revision, setRevision] = useState<string | undefined>();
-  const [refresh, setRefresh] = useState(0);
-  const [page, setPage] = useState<ModelCatalogPage | null>(null);
-  const [highlight, setHighlight] = useState<string | null>(null);
-  const active = Math.max(
-      0,
-      page?.models.findIndex((item) => modelIdentityKey(item) === highlight) ??
-        0,
-    ),
-    model = page?.models[active];
+  const catalog = usePickerCatalog(connection, ui.signal);
+  const { query, page, current, loading, offset, previous, next } = catalog;
+  const [highlight, setHighlight] = useState<ModelCatalogItem>();
+  const active = Math.max(0, highlight ? (page?.models.indexOf(highlight) ?? 0) : 0);
+  const model = current?.models[active];
+  const listing = catalog.listingFor(page?.models[active]);
   const [confirmation, setConfirmation] = useState<{
     item: ModelCatalogItem;
     version: number;
   } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null),
-    owner = useRef<HTMLSpanElement>(null);
+    owner = useRef<HTMLSpanElement>(null),
+    input = useRef<HTMLInputElement>(null);
+  const listId = useId();
   useEffect(() => {
     // A workspace may keep the page mounted while hiding it. Its portal must not outlive that page's visibility.
     const marker = owner.current?.parentElement;
@@ -108,21 +92,32 @@ export function ModelPicker({
       observer.observe(node, { attributes: true, attributeFilter: ["hidden"] });
     return () => observer.disconnect();
   }, [close]);
-  const confirm =
-    !!confirmation &&
-    confirmation.item === model &&
-    confirmation.version === personal?.defaults?.version;
-  function remember(item: ModelCatalogItem, agreed = false) {
-    if (
-      !personal ||
-      !personal.defaults ||
-      personal.busy ||
-      personal.pending ||
-      page?.status !== "ready"
-    )
-      return;
-    setHighlight(modelIdentityKey(item));
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+  useLayoutEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [page]);
+
+  function focus(item?: ModelCatalogItem) {
+    personal?.dismissSaved();
+    setHighlight(item);
+    setConfirmation(null);
     setError(null);
+  }
+
+  const confirm =
+    confirmation &&
+    confirmation.item === model &&
+    confirmation.version === personal?.defaults?.version
+      ? model
+      : null;
+  const canSet =
+    !!personal?.defaults && !personal.busy && !personal.pending && current?.status === "ready";
+  function remember(item: ModelCatalogItem, agreed = false) {
+    if (!canSet || !personal?.defaults || !current?.models.includes(item)) return;
+    focus(item);
+    input.current?.focus({ preventScroll: true });
     if (sameModel(personal.defaults.model, item)) return;
     const problem = modelSelectionProblem(item);
     if (problem) {
@@ -130,80 +125,92 @@ export function ModelPicker({
       return;
     }
     const { thinkingLevel, version } = personal.defaults;
-    const compatible =
-      thinkingLevel === null || item.thinkingLevels.includes(thinkingLevel);
-    if (!compatible && !(agreed && confirm)) {
+    const compatible = thinkingLevel === null || item.thinkingLevels.includes(thinkingLevel);
+    if (!compatible && !(agreed && confirm === item)) {
       setConfirmation({ item, version });
       return;
     }
-    setConfirmation(null);
-    void personal.save({
-      model: { provider: item.provider, id: item.id },
-      thinkingLevel: compatible ? thinkingLevel : null,
-    });
+    catalog.apply(
+      item,
+      () =>
+        void personal.save({
+          model: { provider: item.provider, id: item.id },
+          thinkingLevel: compatible ? thinkingLevel : null,
+        }),
+    );
   }
-  const suppressClick = useModelHold(
-    list,
-    page,
-    personal ? remember : undefined,
-  );
-  const [error, setError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const listId = useId();
-  async function select(model: ModelCatalogItem) {
-    const problem = modelSelectionProblem(model);
+  const suppressClick = useModelHold(list, current, personal ? remember : undefined);
+  function select(item: ModelCatalogItem) {
+    if (disabled || !current?.models.includes(item)) return;
+    focus(item);
+    input.current?.focus({ preventScroll: true });
+    const problem = modelSelectionProblem(item);
     if (problem) {
       setError(problem);
       return;
     }
-    if (disabled) return;
-    setError(null);
-    try {
-      await choose(model);
-    } catch (reason) {
-      if (!ui.signal.aborted) setError(describeFailure(reason));
-    }
+    catalog.apply(
+      item,
+      () =>
+        void choose(item).catch((reason) => {
+          if (!ui.signal.aborted) setError(describeFailure(reason));
+        }),
+    );
   }
-  useEffect(() => {
+
+  function turn(to: number | null) {
+    if (!current || to === null) return;
+    focus();
+    catalog.turn(to);
     input.current?.focus();
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController(),
-      signal = AbortSignal.any([
-        controller.signal,
-        requestSignal(ui.signal, connection),
-      ]);
-    setPage(null);
-    setError(null);
-    setHighlight(null);
-    setConfirmation(null);
-    void connection.services
-      .request(
-        {
-          op: "model-catalog.read",
-          query: {
-            type: "chat",
-            query,
-            offset,
-            limit: 40,
-            ...(revision ? { revision } : {}),
-          },
-        },
-        { signal },
-      )
-      .then((result) => {
-        if (!signal.aborted) setPage(result.page);
-      })
-      .catch((reason) => {
-        if (!signal.aborted) setError(describeFailure(reason, "read"));
-      });
-    return () => controller.abort();
-  }, [connection, ui, query, offset, revision, refresh]);
+  }
+  function restart(value: string) {
+    focus();
+    catalog.filter(value);
+    input.current?.focus({ preventScroll: true });
+  }
+  const progress = changing
+    ? "正在切换模型…"
+    : catalog.checking
+      ? "正在核对登录与目录…"
+      : loading
+        ? "正在读取模型目录…"
+        : personal?.busy && personal.defaults
+          ? "正在更新新对话默认…"
+          : null;
+  const notice =
+    !changing &&
+    (currentIssue || (personal && disabled && "当前对话暂不能切换模型，仍可设置新对话默认。"));
+  // Feedback takes space from the list. Reveal its row after layout, including
+  // the last result in a short window. Don't move the list while just scrolling.
+  useLayoutEffect(() => {
+    if (model && document.activeElement === input.current)
+      list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [
+    page,
+    model,
+    active,
+    error,
+    confirm,
+    notice,
+    personal?.error,
+    personal?.pending,
+    catalog.issue,
+  ]);
+  const showPins = personal && (page?.status === "ready" || (!page && loading));
+  const showSaved =
+    personal?.saved &&
+    !personal.busy &&
+    !personal.pending &&
+    !personal.error &&
+    model &&
+    sameModel(personal.defaults?.model ?? null, model);
   return (
     <>
       <span hidden ref={owner} />
       <Dialog
-        width="min(600px, calc(100vw - 32px))"
+        width="min(620px, calc(100vw - 24px))"
+        maxHeight="calc(100dvh - 24px)"
         padding={0}
         isOpen
         onOpenChange={(open) => {
@@ -212,6 +219,7 @@ export function ModelPicker({
         aria-label="选择模型"
       >
         <div
+          className={personal ? "model-picker conversation-model-picker" : "model-picker"}
           onClickCapture={suppressClick}
           onKeyDownCapture={(e) =>
             handlePickerShortcut(
@@ -221,195 +229,266 @@ export function ModelPicker({
             )
           }
         >
-          <Layout
-            className={
-              personal
-                ? "model-picker conversation-model-picker"
-                : "model-picker"
-            }
-            padding={3}
-            header={
-              <LayoutHeader>
-                <div className="flow">
-                  <h2>选择模型</h2>
-                  <TextInput
-                    ref={input}
-                    label="搜索模型"
-                    type="search"
-                    value={query}
-                    onChange={(value) => {
-                      setPage(null);
-                      setQuery(value);
-                      setOffset(0);
-                      setRevision(undefined);
+          <header className="picker-header">
+            <div className="picker-title">
+              <h2>选择模型</h2>
+              {personal && currentModel && <span title={currentModel}>当前：{currentModel}</span>}
+              <IconButton
+                className="picker-icon"
+                label="关闭模型选择器"
+                variant="ghost"
+                icon={<UiIcon name="close" />}
+                onClick={close}
+              />
+            </div>
+            <TextInput
+              ref={input}
+              label="搜索模型"
+              isLabelHidden
+              hasClear
+              isReadOnly={catalog.checking || catalog.stale}
+              startIcon={<UiIcon name="search" width={18} height={18} />}
+              type="search"
+              value={query}
+              onChange={(value) => {
+                if (!catalog.checking && !catalog.stale && value !== query) restart(value);
+              }}
+              placeholder="搜索名称、提供商/模型 ID 或登录方式"
+              controlClassName="touch-control"
+              role="combobox"
+              aria-expanded="true"
+              aria-haspopup="grid"
+              aria-controls={listId}
+              aria-activedescendant={model ? `${listId}-${active}` : undefined}
+              onKeyDown={(event) => {
+                if (
+                  event.nativeEvent.isComposing ||
+                  event.nativeEvent.keyCode === 229 ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.altKey ||
+                  event.shiftKey
+                )
+                  return;
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (!current?.models.length) return;
+                  const n = Math.max(
+                    0,
+                    Math.min(
+                      current.models.length - 1,
+                      active + (event.key === "ArrowDown" ? 1 : -1),
+                    ),
+                  );
+                  focus(current.models[n]);
+                }
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  if (model) void select(model);
+                }
+              }}
+            />
+          </header>
+          <div className="picker-results">
+            <ul
+              ref={list}
+              id={listId}
+              className="model-options"
+              role="grid"
+              aria-label="模型"
+              aria-busy={loading}
+            >
+              {page?.models.map((item, index) => {
+                const key = modelKey(item);
+                const isCurrent = currentModel === key;
+                const isDefault = !!personal?.defaults && sameModel(item, personal.defaults.model);
+                const credential = catalog.label(item);
+                return (
+                  <li
+                    key={modelIdentityKey(item)}
+                    role="row"
+                    aria-selected={index === active}
+                    onFocus={() => {
+                      if (current && index !== active) focus(item);
                     }}
-                    placeholder="名称、提供商或 model ID"
-                    controlClassName="touch-control"
-                    role="combobox"
-                    aria-expanded="true"
-                    aria-controls={listId}
-                    aria-activedescendant={
-                      page?.models[active] ? `${listId}-${active}` : undefined
-                    }
-                    onKeyDown={(event) => {
-                      if (
-                        event.nativeEvent.isComposing ||
-                        event.nativeEvent.keyCode === 229 ||
-                        event.ctrlKey ||
-                        event.metaKey ||
-                        event.altKey ||
-                        event.shiftKey
-                      )
-                        return;
-                      if (
-                        event.key === "ArrowDown" ||
-                        event.key === "ArrowUp"
-                      ) {
-                        event.preventDefault();
-                        const n = Math.max(
-                          0,
-                          Math.min(
-                            (page?.models.length ?? 1) - 1,
-                            active + (event.key === "ArrowDown" ? 1 : -1),
-                          ),
-                        );
-                        if (page?.models[n]) {
-                          setHighlight(modelIdentityKey(page.models[n]));
-                          setConfirmation(null);
-                          document
-                            .getElementById(`${listId}-${n}`)
-                            ?.scrollIntoView({ block: "nearest" });
-                        }
-                      }
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        const model = page?.models[active];
-                        if (model && !disabled) void select(model);
-                      }
-                    }}
-                  />
-                  {error && (
-                    <div className="flow compact">
-                      <p role="alert" className="error-text">
-                        {!page && currentModel && <>当前对话模型为 {currentModel}。 </>}
-                        {error}
-                      </p>
-                      <Button
-                        label="重新读取目录"
-                        variant="ghost"
-                        onClick={() => {
-                          setOffset(0);
-                          setRevision(undefined);
-                          setRefresh((value) => value + 1);
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              </LayoutHeader>
-            }
-            content={
-              <LayoutContent label="模型列表">
-                {!page && !error && <p role="status">正在读取模型目录…</p>}
-                {page?.status === "unavailable" && (
-                  <p role="status">目录加载未完成，当前展示已保存的目录。</p>
-                )}
-                <ul
-                  ref={list}
-                  id={listId}
-                  className="model-options"
-                  role="listbox"
-                  aria-label="模型"
-                >
-                  {page?.models.map((model, index) => (
-                    <li key={modelIdentityKey(model)} role="presentation">
+                  >
+                    <div role="gridcell" id={`${listId}-${index}`} className="picker-identity">
                       <button
-                        id={`${listId}-${index}`}
-                        role="option"
-                        aria-selected={index === active}
+                        type="button"
                         tabIndex={-1}
-                        data-model={modelIdentityKey(model)}
-                        disabled={disabled && !personal}
-                        onFocus={() => {
-                          if (index !== active) {
-                            setHighlight(modelIdentityKey(model));
-                            setConfirmation(null);
-                          }
-                        }}
-                        onClick={() => {
-                          void select(model);
-                        }}
+                        data-model={modelIdentityKey(item)}
+                        title={`${key} · ${item.api}`}
+                        aria-description={item.api}
+                        disabled={!current || disabled}
+                        onClick={() => void select(item)}
                       >
-                        <strong>{model.name}</strong>
-                        <span className="identifier">{modelKey(model)}</span>
-                        <span className="muted">
-                          {model.api}
-                          {personal && currentModel === modelKey(model)
-                            ? " · 当前对话"
-                            : ""}
-                          {personal?.defaults &&
-                          sameModel(model, personal.defaults.model)
-                            ? " · 我的默认"
-                            : ""}
-                          {model.authentication === "unconfigured"
-                            ? " · 尚未配置认证"
-                            : ""}
+                        <span className="picker-name">
+                          <strong>{item.name}</strong>
+                          {isCurrent && (
+                            <span className="picker-current">
+                              <UiIcon name="check" width={15} height={15} />
+                              当前
+                            </span>
+                          )}
+                          {isDefault && <span className="picker-default">新对话默认</span>}
+                          {credential && <span className="picker-auth">{credential}</span>}
                         </span>
+                        <span className="picker-key">{key}</span>
                       </button>
-                    </li>
-                  ))}
-                </ul>
-                {page && !page.models.length && (
-                  <p>没有匹配的模型。可以调整搜索或在设置中检查模型来源。</p>
-                )}
-              </LayoutContent>
-            }
-            footer={
-              <LayoutFooter hasDivider>
-                {personal && (
-                  <PickerDefaultAction
-                    personal={personal}
-                    choices={page?.models ?? []}
-                    canSet={page?.status === "ready"}
-                    highlight={(m) => {
-                      setHighlight(modelIdentityKey(m));
-                      setConfirmation(null);
-                      document
-                        .getElementById(`${listId}-${page?.models.indexOf(m)}`)
-                        ?.scrollIntoView({ block: "nearest" });
-                    }}
-                    model={model}
-                    confirm={confirm}
-                    onChoose={() => model && remember(model)}
-                    onConfirm={() => model && remember(model, true)}
-                    onCancel={() => setConfirmation(null)}
-                    currentDisabled={disabled}
+                    </div>
+                    {showPins && (
+                      <div role="gridcell">
+                        <button
+                          type="button"
+                          className="picker-pin"
+                          aria-label={`${isDefault ? "已是新对话默认" : "设为新对话默认"}：${key}`}
+                          title={
+                            isDefault
+                              ? "我的新对话默认模型"
+                              : "设为新对话默认模型（Ctrl / ⌘ + Enter）"
+                          }
+                          aria-pressed={isDefault}
+                          tabIndex={index === active ? 0 : -1}
+                          disabled={!canSet || isDefault}
+                          onClick={() => remember(item)}
+                        >
+                          <UiIcon name="pin" width={18} height={18} />
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {catalog.error ? (
+              <div className="picker-empty">
+                <p role="alert" className="error-text">
+                  {catalog.error}
+                </p>
+                <Button label="重新读取目录" onClick={() => restart(query)} />
+              </div>
+            ) : page && !page.models.length ? (
+              <div className="picker-empty" role="status" aria-busy={loading}>
+                <UiIcon name="search" />
+                <strong>{catalog.emptyScope ?? "没有匹配的模型"}</strong>
+                {!catalog.emptyScope ? (
+                  <Button
+                    label="清空搜索"
+                    variant="ghost"
+                    isDisabled={catalog.checking}
+                    onClick={() => restart("")}
                   />
+                ) : !catalog.listed && !catalog.issue ? (
+                  <p>请在「提供商与模型」登录或配置 API Key。</p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="picker-feedback">
+            {catalog.issue && (
+              <p role="status" className="picker-notice">
+                {catalog.issue}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="picker-notice error-text">
+                {error}
+              </p>
+            )}
+            {notice && (
+              <p role="status" className="picker-notice">
+                {notice}
+              </p>
+            )}
+            {personal && (
+              <PickerDefaultAction
+                personal={personal}
+                confirm={confirm}
+                onConfirm={() => confirm && remember(confirm, true)}
+                onCancel={() => {
+                  setConfirmation(null);
+                  input.current?.focus();
+                }}
+              />
+            )}
+          </div>
+          {catalog.stale ? (
+            <div className="picker-account">
+              <Button label="重新读取目录" variant="ghost" onClick={() => restart(query)} />
+            </div>
+          ) : (
+            listing && (
+              <div className="picker-account">
+                <span role="status" title={listing.summary}>
+                  {listing.summary}
+                </span>
+                <Button
+                  variant="ghost"
+                  label={catalog.listed ? "返回全部" : "核对在线列表"}
+                  isDisabled={!current || changing || personal?.busy}
+                  onClick={() => {
+                    focus(model ?? highlight);
+                    input.current?.focus({ preventScroll: true });
+                    listing.toggle();
+                  }}
+                />
+              </div>
+            )
+          )}
+          <footer className="picker-footer">
+            <div className="picker-hints">
+              <span className="picker-keys">↑↓ 选择　Enter {personal ? "切换" : "确定"}</span>
+              {showPins && (
+                <span>
+                  <UiIcon name="pin" width={16} height={16} /> 设为新对话默认
+                </span>
+              )}
+              {showSaved && (
+                <span
+                  className="picker-message"
+                  role="status"
+                  title={personal.message}
+                  aria-label={personal.message}
+                >
+                  默认已保存
+                </span>
+              )}
+              {progress && (
+                <span role="status" className="picker-progress">
+                  {progress}
+                </span>
+              )}
+            </div>
+            {page && (
+              <div className="picker-nav">
+                <span aria-live="polite">
+                  {page.models.length
+                    ? `${offset + 1}–${offset + page.models.length} / ${page.total}`
+                    : "0 项"}
+                </span>
+                {(next !== null || previous !== null) && (
+                  <>
+                    <IconButton
+                      label="上一页"
+                      className="picker-icon picker-prev"
+                      variant="ghost"
+                      icon={<UiIcon name="chevron" />}
+                      isDisabled={!current || previous === null}
+                      onClick={() => turn(previous)}
+                    />
+                    <IconButton
+                      label="下一页"
+                      className="picker-icon"
+                      variant="ghost"
+                      icon={<UiIcon name="chevron" />}
+                      isDisabled={!current || next === null}
+                      onClick={() => turn(next)}
+                    />
+                  </>
                 )}
-                <div className="actions">
-                  {offset > 0 && <Button
-                    label="上一页"
-                    variant="ghost"
-                    onClick={() => {
-                      setPage(null);
-                      setOffset((value) => Math.max(0, value - 40));
-                      setRevision(page?.revision);
-                    }}
-                  />}
-                  {page && page.nextOffset !== null && <Button
-                    label="下一页"
-                    variant="ghost"
-                    onClick={() => {
-                      setPage(null);
-                      setOffset(page?.nextOffset ?? 0);
-                      setRevision(page?.revision);
-                    }}
-                  />}
-                  <Button label="取消" variant="ghost" onClick={close} />
-                </div>
-              </LayoutFooter>
-            }
-          />
+              </div>
+            )}
+          </footer>
         </div>
       </Dialog>
     </>

@@ -234,6 +234,14 @@ button.rail-group {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.rail-row[data-current] {
+  --color-text-secondary: color-mix(
+    in srgb,
+    var(--app-text) 94%,
+    var(--app-surface)
+  );
+  --app-muted: var(--color-text-secondary);
+}
 .rail-entry-action {
   border: 0;
   background: transparent;

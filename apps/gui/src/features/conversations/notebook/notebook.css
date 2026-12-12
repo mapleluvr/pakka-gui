@@ -99,8 +99,8 @@
   flex: none;
 }
 .notebook .note-primary {
-  background: var(--app-accent);
-  color: var(--app-background);
+  background: var(--color-accent);
+  color: var(--color-on-accent);
   white-space: nowrap;
   font-weight: 600;
 }

@@ -49,7 +49,7 @@ export function describeLocalError(error: unknown): string | null {
   if (writer) {
     const pid = writer[2];
     if (writer[1] === "ACTIVE")
-      return `占用原 Session 的进程号 ${pid} 仍在使用。请刷新状态并连接已有实例，或在原终端正常停止后重试。`;
+      return `原会话记录的进程号 ${pid} 仍在用，可能已被其他程序复用。点「刷新状态」：运行中就「连接并接管」；已停止则等该程序正常退出，再点「启动并连接」核对占用。请勿按进程号结束程序。`;
     if (writer[1] === "EXITED")
       return `原进程 ${pid} 已退出，写入占用仍保留。再次点「启动并连接」可重新核对并确认释放。`;
     return `原进程 ${pid} 已退出，写入占用仍保留。旧版主机需在终端运行 pakka recover writer 核对后再处理。`;
@@ -122,7 +122,10 @@ export function connectionMessage(
     return describeLocalError(raw)!;
   if (raw === "VERSION_MISMATCH" || raw === "前端与 Pakka 服务版本不兼容，请使用配对的版本。")
     return "客户端与主机版本不兼容。请核对主机和客户端的发行版本，更新到兼容版本后重新连接。";
-  if (raw === "Pakka 已重新启动，请重新连接以核对当前身份。" || raw === "登录身份已变化，请重新连接。")
+  if (
+    raw === "Pakka 已重新启动，请重新连接以核对当前身份。" ||
+    raw === "登录身份已变化，请重新连接。"
+  )
     return raw;
   if (raw === "Pakka 身份握手未得到确认。")
     return "身份握手未完成。请在「主机与连接」核对目标地址与主机版本，再重新连接。";

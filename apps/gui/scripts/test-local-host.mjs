@@ -240,12 +240,20 @@ test("startup separates an unreachable host, a late start, and a failed post-pai
 
 test("native failure presentation never publishes arbitrary messages or matches embedded codes", async () => {
   const {
-    describeLocalError, describeFailure, pairMessage, connectionMessage, splitLaunchLog, PocketRemoteError,
+    describeLocalError,
+    describeFailure,
+    pairMessage,
+    connectionMessage,
+    splitLaunchLog,
+    PocketRemoteError,
   } = await loadFleetModule();
   const lost = new PocketRemoteError("FORBIDDEN", "unknown", "unverified");
   assert.match(describeFailure(lost), /核对原操作.*重复/);
   assert.doesNotMatch(describeFailure(lost, "read"), /重复/);
-  assert.match(describeFailure(new PocketRemoteError("UNSUPPORTED", "denied", "read")), /Pakka 版本与运行/);
+  assert.match(
+    describeFailure(new PocketRemoteError("UNSUPPORTED", "denied", "read")),
+    /Pakka 版本与运行/,
+  );
   const old = "Pakka WebUI\nWebUI 已启动。\n";
   const latest = "=== Pakka GUI · 本次启动 333-123456 ===\nPAKKA_STARTUP_UNCONFIRMED: 未启动";
   assert.equal(splitLaunchLog(old).attempt, null);
@@ -283,7 +291,10 @@ test("native failure presentation never publishes arbitrary messages or matches 
   assert.match(connectionMessage("登录身份已变化，请重新连接。"), /身份已变化.*重新连接/);
   assert.match(connectionMessage("Pakka 身份握手未得到确认。"), /握手.*核对/);
   assert.match(describeLocalError("LOCAL_RELEASE_INVALID"), /程序更新/);
-  assert.match(describeFailure(Error("Pakka 服务身份已变化，原请求仍需核对。")), /重新连接.*原请求/);
+  assert.match(
+    describeFailure(Error("Pakka 服务身份已变化，原请求仍需核对。")),
+    /重新连接.*原请求/,
+  );
   assert.match(pairMessage("PAIR_HANDSHAKE_FAILED"), /已配对.*重新连接/);
   assert.doesNotMatch(describeFailure(Error("private-key-unknown"), "read"), /private-key/);
   assert.match(connectionMessage("FINGERPRINT_MISMATCH"), /核对指纹/);
@@ -311,8 +322,11 @@ test("native failure presentation never publishes arbitrary messages or matches 
   assert.match(describeLocalError("TRANSPORT_OUTCOME_UNKNOWN"), /核对/);
   assert.match(describeLocalError("HTTP_503"), /503/);
   assert.match(describeLocalError("LOCAL_WRITER_LEGACY_39532"), /39532.*pakka recover writer/);
-  assert.match(describeLocalError("LOCAL_WRITER_ACTIVE_39532"), /39532.*连接/);
-  assert.doesNotMatch(describeLocalError("LOCAL_WRITER_ACTIVE_39532"), /--confirm/);
+  const busy = describeLocalError("LOCAL_WRITER_ACTIVE_39532");
+  assert.match(busy, /39532.*复用/);
+  assert.match(busy, /运行中.*连接/);
+  assert.match(busy, /停止.*退出.*核对/);
+  assert.doesNotMatch(busy, /--confirm/);
   assert.equal(describeLocalError("LOCAL_WRITER_LEGACY_39532 secret"), fallback);
   assert.ok(!describeLocalError("HTTP_503 arbitrary-secret").includes("arbitrary-secret"));
 });
@@ -973,7 +987,11 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
   assert.doesNotMatch(feedback.text, /初始工作区/);
   assert.match(feedback.log, /最近一次启动/);
   assert.doesNotMatch(feedback.log, /WebUI 已启动|114-1797070000000/);
-  assert.doesNotMatch(feedback.afterRetry, /最近一次启动/, "an old log must not describe the new attempt");
+  assert.doesNotMatch(
+    feedback.afterRetry,
+    /最近一次启动/,
+    "an old log must not describe the new attempt",
+  );
 
   for (const width of [390, 320]) {
     await send(

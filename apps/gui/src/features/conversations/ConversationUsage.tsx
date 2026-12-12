@@ -219,7 +219,28 @@ export function ConversationUsage({
     [tableLimit, setTableLimit] = useState(50);
   const controller = useRef<AbortController | null>(null),
     cursor = useRef<string | null>(null),
-    pending = useRef(false);
+    pending = useRef(false),
+    backButton = useRef<HTMLButtonElement>(null),
+    closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    backButton.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   async function load(reset = false) {
     if (pending.current) return;
     pending.current = true;
@@ -342,10 +363,17 @@ export function ConversationUsage({
   return (
     <section
       className="conversation-usage-page"
+      role="dialog"
+      aria-modal="true"
       aria-labelledby="usage-heading"
     >
       <header className="usage-heading">
-        <button className="usage-back" onClick={close} type="button">
+        <button
+          ref={backButton}
+          className="usage-back"
+          onClick={close}
+          type="button"
+        >
           <UsageIcon back />
           <span>返回对话</span>
         </button>

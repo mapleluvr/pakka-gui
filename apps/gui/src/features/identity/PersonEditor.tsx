@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
-import { Dialog } from "@astryxdesign/core/Dialog";
+import { ManagedDialog } from "../../ui/ManagedDialog.js";
 import {
   Layout,
   LayoutHeader,
@@ -66,7 +66,7 @@ export function PersonEditor({
   for (const id of selected)
     if (!available.has(id)) available.set(id, `${id}（当前未加载的原授权）`);
   return (
-    <Dialog
+    <ManagedDialog
       isOpen
       onOpenChange={(open) => {
         if (!open) close();
@@ -183,6 +183,6 @@ export function PersonEditor({
           </LayoutFooter>
         }
       />
-    </Dialog>
+    </ManagedDialog>
   );
 }

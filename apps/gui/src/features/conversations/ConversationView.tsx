@@ -21,6 +21,7 @@ import { usePeopleSettings } from "../identity/usePeopleSettings.js";
 import { Collaboration } from "./Collaboration.js";
 import { ReadingWidth, useReadingWidth } from "./ReadingWidth.js";
 import { MoreIcon } from "./ReadingIcons.js";
+import { useFocusReturn } from "../../ui/useFocusReturn.js";
 import "./conversation.css";
 import "./floating-composer.css";
 
@@ -50,7 +51,68 @@ export function ConversationView({
   const [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
-  function closeUsage() {setUsageOpen(false);requestAnimationFrame(()=>usageTrigger.current?.focus({preventScroll:true}));}
+  const referenceDetails = useRef<HTMLDetailsElement>(null);
+  const referenceSummary = useRef<HTMLElement>(null);
+  const [referenceOpen, setReferenceOpen] = useState(false);
+  useFocusReturn({
+    open: usageOpen,
+    returnTo: [usageTrigger, referenceSummary],
+  });
+  function closeUsage() {
+    setUsageOpen(false);
+  }
+  useEffect(() => {
+    if (!referenceOpen) return;
+    const closePopover = (restoreSummaryFocus: boolean) => {
+      const details = referenceDetails.current;
+      if (!details?.open) return;
+      details.open = false;
+      setReferenceOpen(false);
+      if (restoreSummaryFocus) {
+        referenceSummary.current?.focus({ preventScroll: true });
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        referenceDetails.current?.open
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        closePopover(true);
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const details = referenceDetails.current;
+      if (
+        details?.open &&
+        event.target instanceof Node &&
+        !details.contains(event.target)
+      ) {
+        closePopover(false);
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const details = referenceDetails.current;
+      if (
+        details?.open &&
+        event.target instanceof Node &&
+        !details.contains(event.target)
+      ) {
+        closePopover(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+    };
+  }, [referenceOpen]);
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(
     null,
   );
@@ -148,8 +210,8 @@ export function ConversationView({
   if (status === "loaded") stateText = observationLabels[observation];
   else if (status) stateText = resolutionLabels[status];
   return (
-    <ConversationPanelHost style={readingWidth.style}>
-      <header className="conversation-heading">
+    <ConversationPanelHost style={readingWidth.style} inertLayer={usageOpen}>
+      <header className="conversation-heading" inert={usageOpen || undefined}>
         <div className="conversation-title">
           <h1>{title}</h1>
           {stateText && (
@@ -199,8 +261,13 @@ export function ConversationView({
             ref={setSettingsTarget}
             className="conversation-settings-control"
           />
-          <details className="conversation-reference">
+          <details
+            ref={referenceDetails}
+            className="conversation-reference"
+            onToggle={(event) => setReferenceOpen(event.currentTarget.open)}
+          >
             <summary
+              ref={referenceSummary}
               className="reader-action"
               aria-label="对话操作"
               title="对话操作"
@@ -234,6 +301,7 @@ export function ConversationView({
         className="conversation-reading"
         tabIndex={0}
         aria-label="Conversation 阅读区"
+        inert={usageOpen || undefined}
       >
         <div className="conversation-reading-column">
           {resolution?.status === "loaded" && (
@@ -356,7 +424,10 @@ export function ConversationView({
           </ReadingState>
         </div>
       </section>
-      <div className="conversation-reading-controls">
+      <div
+        className="conversation-reading-controls"
+        inert={usageOpen || undefined}
+      >
         <nav
           ref={setReadingControls}
           className="conversation-follow-controls"
@@ -364,7 +435,7 @@ export function ConversationView({
         />
       </div>
       {resolution?.status === "loaded" && (
-        <footer className="compose-pane">
+        <footer className="compose-pane" inert={usageOpen || undefined}>
           <div className="conversation-compose">
             <Composer
               settingsTarget={settingsTarget}

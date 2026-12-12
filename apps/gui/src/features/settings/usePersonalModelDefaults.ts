@@ -7,11 +7,7 @@ import {
   type ModelDefaultsReceipt,
 } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
-import {
-  claimPending,
-  clearPending,
-  readPending,
-} from "../../integrations/pakka/pending.js";
+import { claimPending, clearPending, readPending } from "../../integrations/pakka/pending.js";
 import {
   describeFailure,
   requestSignal,
@@ -24,10 +20,7 @@ export type DefaultSelection = Pick<ModelDefaults, "model" | "thinkingLevel">;
 function describeDefaults(value: ModelDefaults) {
   return `${value.model ? `${value.model.provider}/${value.model.id}` : "跟随实例"} · Thinking：${value.thinkingLevel ?? "使用原生默认"}`;
 }
-export function sameModel(
-  a: ModelDefaults["model"],
-  b: ModelDefaults["model"],
-) {
+export function sameModel(a: ModelDefaults["model"], b: ModelDefaults["model"]) {
   return a?.provider === b?.provider && a?.id === b?.id;
 }
 export function usePersonalModelDefaults(
@@ -45,7 +38,8 @@ export function usePersonalModelDefaults(
     [defaults, setDefaults] = useState<ModelDefaults | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [message, setMessage] = useState("");
+    [message, setMessage] = useState(""),
+    [saved, setSaved] = useState(false);
   const lifetime = useRef<AbortSignal | null>(null),
     admission = useRef(false),
     followPeer = useRef(followConfirmedChanges);
@@ -68,10 +62,7 @@ export function usePersonalModelDefaults(
   }
   useEffect(() => {
     const controller = new AbortController(),
-      signal = AbortSignal.any([
-        controller.signal,
-        requestSignal(ui.signal, connection),
-      ]);
+      signal = AbortSignal.any([controller.signal, requestSignal(ui.signal, connection)]);
     lifetime.current = signal;
     admission.current = true;
     setBusy(true);
@@ -108,15 +99,10 @@ export function usePersonalModelDefaults(
     const rest = clearPending(key, id, decodeModelDefaultsChange);
     if (!signal.aborted) setPending(rest);
     personalSlots.dispatchEvent(
-      confirmed
-        ? new CustomEvent(key, { detail: "confirmed" })
-        : new Event(key),
+      confirmed ? new CustomEvent(key, { detail: "confirmed" }) : new Event(key),
     );
   }
-  function verify(
-    receipt: ModelDefaultsReceipt,
-    original: ModelDefaultsChange,
-  ) {
+  function verify(receipt: ModelDefaultsReceipt, original: ModelDefaultsChange) {
     if (
       receipt.actorId !== connection.person.id ||
       receipt.requestId !== original.requestId ||
@@ -126,16 +112,14 @@ export function usePersonalModelDefaults(
     )
       throw Error("个人默认的原请求身份或保存内容未能确认。");
   }
-  async function run(
-    mode: "read" | "lookup" | "write",
-    selection?: DefaultSelection,
-  ) {
+  async function run(mode: "read" | "lookup" | "write", selection?: DefaultSelection) {
     const signal = lifetime.current;
     if (!signal || signal.aborted || admission.current) return false;
     admission.current = true;
     setBusy(true);
     setError("");
     setMessage("");
+    setSaved(false);
     let sent: ModelDefaultsChange | undefined,
       confirmed = false;
     try {
@@ -154,8 +138,7 @@ export function usePersonalModelDefaults(
           { signal },
         ));
         if (!receipt) {
-          if (!signal.aborted)
-            setMessage("尚未找到原默认请求的回执，未重新提交。");
+          if (!signal.aborted) setMessage("尚未找到原默认请求的回执，未重新提交。");
           return false;
         }
       } else {
@@ -173,11 +156,7 @@ export function usePersonalModelDefaults(
         const reserved = claimPending(key, original, decodeModelDefaultsChange);
         setPending(reserved);
         personalSlots.dispatchEvent(new Event(key));
-        if (
-          reserved === "unreadable" ||
-          reserved.requestId !== original.requestId
-        )
-          return false;
+        if (reserved === "unreadable" || reserved.requestId !== original.requestId) return false;
         sent = original;
         ({ receipt } = await connection.services.request(
           { op: "model-defaults.write", change: original },
@@ -196,23 +175,18 @@ export function usePersonalModelDefaults(
       );
       // Even a genuine receipt can be historical. Only a separate read supplies the current marker/version.
       const now = await read(signal);
-      if (now.version !== receipt.defaults.version)
+      if (now.version === receipt.defaults.version) setSaved(true);
+      else
         setMessage(
           `原请求已确认，个人默认随后已有更新。已读取当前设置：${describeDefaults(now)}。`,
         );
       return true;
     } catch (e) {
-      if (
-        sent &&
-        !confirmed &&
-        e instanceof PocketRemoteError &&
-        e.outcome === "denied"
-      ) {
+      if (sent && !confirmed && e instanceof PocketRemoteError && e.outcome === "denied") {
         try {
           release(sent.requestId, signal);
         } catch {
-          if (!signal.aborted)
-            setError("请求已被拒绝，本地原请求未能清除。请保留记录。");
+          if (!signal.aborted) setError("请求已被拒绝，本地原请求未能清除。请保留记录。");
           return false;
         }
         if (e.code === "CONFLICT" && !signal.aborted) {
@@ -249,6 +223,12 @@ export function usePersonalModelDefaults(
     busy,
     error,
     message,
+    saved,
+    dismissSaved() {
+      if (!saved) return;
+      setSaved(false);
+      setMessage("");
+    },
     read: () => run("read"),
     save: (choice: DefaultSelection) => run("write", choice),
     lookup: () => run("lookup"),

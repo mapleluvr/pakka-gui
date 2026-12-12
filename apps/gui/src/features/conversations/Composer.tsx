@@ -117,7 +117,17 @@ function ScopedComposer({
     error ?? config.error ?? (delivery.pending ? null : delivery.error) ?? extensionCommand.error;
   function closePicker() {
     setPicker(null);
-    input.current?.focus();
+    // Wait for the modal to release focus before returning to the draft.
+    requestAnimationFrame(() => {
+      const box = input.current;
+      if (
+        box?.getClientRects().length &&
+        !composerSignal.aborted &&
+        (document.activeElement === document.body ||
+          document.activeElement?.matches(".composer-model-control"))
+      )
+        box.focus({ preventScroll: true });
+    });
   }
   async function choose(item: ModelCatalogItem, command = false) {
     const problem = modelSelectionProblem(item);
@@ -126,7 +136,7 @@ function ScopedComposer({
       return;
     }
     if (await config.configure({ model: modelKey(item) })) {
-      if (command) setDraft("");
+      if (command) setDraft((current) => (current === draft ? "" : current));
       closePicker();
     }
   }
@@ -322,7 +332,7 @@ function ScopedComposer({
           />,
           settingsTarget,
         )}
-      {config.unconfirmed && (
+      {config.unconfirmed && !config.busy && (
         <div role="status" className="flow compact">
           <p className="identifier">
             {config.pending === "unreadable"
@@ -625,6 +635,14 @@ function ScopedComposer({
         <ConversationModelPicker
           key={JSON.stringify(target)}
           currentModel={config.configuration?.current?.model}
+          changing={config.busy}
+          currentIssue={
+            config.pending === "unreadable"
+              ? "本地配置原请求不可读，请保留记录。当前对话已暂停配置更改。"
+              : config.unconfirmed
+                ? "配置结果尚未确认。关闭后，在输入区点「核对配置原请求」。"
+                : (config.error ?? (running ? "对话运行中，结束后可切换模型。" : null))
+          }
           connection={connection}
           ui={ui}
           close={closePicker}

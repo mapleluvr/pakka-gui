@@ -2,7 +2,7 @@
 identifier = "host-commands"
 description = "Use the native node relay and consume local shares."
 commands.allow = ["gui_ping_node", "gui_approve_endpoint", "gui_pair_uri_parse", "gui_exchange_and_vault_token",
- "gui_native_request", "gui_native_fetch_asset", "gui_native_stream", "gui_stream_cancel",
+ "gui_native_request", "gui_open_provider_link", "gui_native_fetch_asset", "gui_native_stream", "gui_stream_cancel",
  "gui_share_drain", "gui_share_ack", "gui_vault_revoke", "gui_tofu_approve_rotation",
  "gui_local_env_inspect", "gui_local_env_configure", "gui_local_profiles_list",
  "gui_local_profile_save", "gui_local_profile_remove", "gui_local_start_and_pair",

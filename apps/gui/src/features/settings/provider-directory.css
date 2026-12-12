@@ -41,7 +41,52 @@
 }
 .provider-account {
   padding: 16px 0;
+  scroll-margin-block: 64px;
   border-block: 1px solid var(--app-line);
+}
+.provider-login-link,
+.provider-callback {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 72px;
+}
+.provider-login-link .actions {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.provider-login-link :is(a, button),
+.provider-callback summary {
+  min-height: 44px;
+}
+.provider-login-link a {
+  display: inline-flex;
+  align-items: center;
+}
+.provider-login-link small:not(:empty) {
+  display: block;
+  font-size: 14px;
+}
+.provider-login-link > small:not(:empty) {
+  margin-top: 8px;
+}
+.provider-login-link input {
+  width: 100%;
+}
+.provider-callback summary {
+  align-content: center;
+  cursor: pointer;
+}
+.provider-callback .callback-form {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.provider-callback button {
+  justify-self: start;
+}
+.provider-callback [role="alert"] {
+  color: var(--color-text-danger);
 }
 .provider-models h3 small {
   font-weight: 400;
@@ -114,9 +159,7 @@
 @media (max-width: 700px) {
   /* Directory-level controls stay on the provider list. Keep pending/error feedback visible in detail. */
   .model-settings:has(.connection-layout[data-list="false"]) > .feature-heading,
-  .model-settings:has(.connection-layout[data-list="false"])
-    > .feature-heading
-    + .muted {
+  .model-settings:has(.connection-layout[data-list="false"]) > .feature-heading + .muted {
     display: none;
   }
   .model-settings .provider-overview > .directory-heading {

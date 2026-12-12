@@ -190,7 +190,7 @@ export function useCollaboration(
       } catch (error) {
         if (current() && requestRevision === revision) {
           setView(null);
-          setReadError(describeFailure(error));
+          setReadError(describeFailure(error, "read"));
         }
         throw error;
       }

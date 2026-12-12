@@ -1,4 +1,5 @@
-//! Desktop supervisor. No SQLite access, recovery, credential IPC or process termination.
+//! Desktop supervisor. No SQLite access, credential IPC or process termination.
+mod launch_failure;
 mod maintenance;
 pub use maintenance::*;
 mod private;
@@ -783,11 +784,8 @@ impl LocalSupervisor {
         private_dir(&home.join("logs"))?;
         let log_path = home.join("logs/gui-host.log");
         validate_path(&log_path)?;
-        let log = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .map_err(|_| HostError::LocalSpawnFailed)?;
+        let attempt = launch_failure::LaunchLog::begin(&log_path)?;
+        let log = &attempt.output;
         let mut cmd = tokio::process::Command::new(node);
         cmd.arg(entry.path)
             .arg("--no-open")
@@ -796,7 +794,7 @@ impl LocalSupervisor {
             .env_remove("PAKKA_RELEASE_ID")
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(|_| HostError::LocalSpawnFailed)?)
-            .stderr(log)
+            .stderr(log.try_clone().map_err(|_| HostError::LocalSpawnFailed)?)
             .current_dir(cwd.as_deref().unwrap_or(home));
         if let Some(id) = entry.release_id {
             cmd.env("PAKKA_RELEASE_ID", id);
@@ -835,7 +833,7 @@ impl LocalSupervisor {
                     .map_err(|_| HostError::LocalSpawnFailed)?
                     .is_some()
                 {
-                    return Err(HostError::LocalSpawnFailed);
+                    return Err(attempt.classify());
                 }
                 // During child bootstrap on Windows, writeExclusive creates 0-byte files before
                 // applying private ACLs and flushing JSON; poll pair-control/active.json directly

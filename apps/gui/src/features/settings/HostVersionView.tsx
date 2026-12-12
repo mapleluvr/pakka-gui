@@ -3,7 +3,7 @@ import { Button } from "@astryxdesign/core/Button";
 import type { UiViewProps } from "@pakka/webui-sdk";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { useFleet } from "../fleet/FleetContext.js";
-import { describeLocalError } from "../fleet/LocalHostModal.js";
+import { describeLocalError } from "../fleet/connection-feedback.js";
 import { useFleetUi } from "../fleet/FleetUiContext.js";
 import { LocalUpgradePanel } from "../fleet/LocalUpgradePanel.js";
 import { HostEnrollmentHelp } from "../fleet/HostEnrollmentHelp.js";

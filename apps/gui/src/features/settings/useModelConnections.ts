@@ -55,7 +55,7 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
   useEffect(() => {
     const controller = new AbortController();
     void read(AbortSignal.any([controller.signal, signal()])).catch((reason) => {
-      if (!controller.signal.aborted && alive()) setError(describeFailure(reason));
+      if (!controller.signal.aborted && alive()) setError(describeFailure(reason, "read"));
     });
     return () => controller.abort();
   }, [ui, connection]);
@@ -79,7 +79,7 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       try {
         await read();
       } catch (reason) {
-        if (alive()) setError(`保存已确认，读取当前配置失败。${describeFailure(reason)}`);
+        if (alive()) setError(`保存已确认，读取当前配置失败。${describeFailure(reason, "read")}`);
       }
     }
   }
@@ -139,7 +139,9 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
           /* Preserve uncertainty if browser storage is unavailable. */
         }
       }
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError(sent
+        ? describeFailure(reason)
+        : "尚未提交保存。" + describeFailure(reason, "read"));
     } finally {
       admission.current = false;
       if (alive()) setBusy(false);
@@ -163,7 +165,7 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       if (result.receipt) await accept(result.receipt, original);
       else if (alive()) setMessage(null);
     } catch (reason) {
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError("仍需核对原保存请求。" + describeFailure(reason, "read"));
     } finally {
       admission.current = false;
       if (alive()) setBusy(false);
@@ -196,7 +198,7 @@ export function useModelConnections(ui: UiContext, connection: PakkaConnection) 
       if (alive())
         setError(
           (loading ? "重载失败，已保存的配置仍保留。" : "读取当前配置失败。") +
-            describeFailure(reason),
+            describeFailure(reason, loading ? "change" : "read"),
         );
     } finally {
       admission.current = false;

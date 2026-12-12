@@ -1,6 +1,8 @@
 //! Fixed-release CLI adapter. Core backup/health/publication remain owned by Pakka.
 use super::*;
 use sha2::{Digest, Sha256};
+mod writer;
+pub use writer::{WriterPlan, WriterTarget};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +24,16 @@ fn digest(path: &Path) -> Result<[u8; 32]> {
     Ok(Sha256::digest(bytes(path, 64 * 1024 * 1024)?).into())
 }
 async fn cli(home: &Path, node: &Path, entry: &Path, args: &[&str]) -> Result<Value> {
+    cli_selected(home, node, entry, args, None).await
+}
+
+async fn cli_selected(
+    home: &Path,
+    node: &Path,
+    entry: &Path,
+    args: &[&str],
+    release: Option<&str>,
+) -> Result<Value> {
     use tokio::io::AsyncReadExt;
     let mut command = tokio::process::Command::new(node);
     command
@@ -34,6 +46,9 @@ async fn cli(home: &Path, node: &Path, entry: &Path, args: &[&str]) -> Result<Va
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(id) = release {
+        command.env("PAKKA_RELEASE_ID", id);
+    }
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = command.spawn().map_err(|_| HostError::LocalSpawnFailed)?;

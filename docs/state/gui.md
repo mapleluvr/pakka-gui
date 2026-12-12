@@ -6,6 +6,8 @@ Pakka GUI native 应用和前端应用共用 [apps/gui/package.json](../../apps/
 
 Fleet 入口为 `apps/gui/src/features/fleet/FleetContext.tsx` 的 `FleetProvider` 和 `useFleet()`。节点名册使用 `pakka.gui.fleet.v1` 保存显示信息、端点和 TOFU 指纹。工作区草稿与待核对回执分开管理。消息、Profile、模型连接、通知和 Session 预算的未确认写入，可在绑定有效时按原请求有界自动查询。查询不重发写操作；未获确认时保留原请求及写入锁，提供手动查询。历史回执只说明原操作结果，当前设置另行读取。节点连接使用公开客户端的 `externalAuth` 和宿主管道传输 RPC、SSE、模组资源与原文下载。浏览器同源模式继续通过 Cookie 连接。
 
+启动时优先检查已批准的连接路径。唯一端点的瞬时连通性错误允许一次只读 ping 重试；配对、停机、发送和设置写入保持原请求身份。原生实例启动和 Fleet 工作台握手分别结算，失败后自动复读本机状态，旧快照标明时效。进程号在用时提示可能复用，依据实例状态引导连接或等待核对。异常退出后的写入占用通过[本机维护契约](../architecture/NATIVE-HOST.md#42-启动失败与原会话恢复)逐份核对并独立确认。真实窗口和故障回归见[启动与恢复验证](../verification/CONNECTION-RECOVERY.md)。
+
 跨层资源预算分别为 JSON 8 MiB、原生资产 relay 64 MiB、Fleet 单资源缓存准入 32 MiB；进入 Fleet 缓存的资源须满足其准入条件。权威实现见 [原生传输](../../apps/tauri/crates/host-core/src/transport.rs) 与 [资源缓存](../../packages/fleet/src/bundle-store.ts)。模型批量写入上限见下文。
 
 浏览器宿主在加载插件前捕获配对 URI 解析、字符码检查、响应属性读取、流读取、字节复制、UTF-8 解码、JSON 解析和私有 Map 操作，避免插件替换这些原型方法后观察配对码或会话令牌。配对码通过 ASCII base64url 校验后直接组成 JSON 字符串，不向 `toJSON` 钩子传递含令牌的对象；会话响应必须具有自身字段，会话令牌仍遵循 43 字符协议约束。原型攻击回归在独立 JS realm 中运行桥与插件，以保留浏览器原生 Web API 的边界，避免把 Node/Undici 内部对 Node 原型的依赖当作浏览器行为。浏览器与 Rust 宿主的 ping 响应体读取失败保留已有凭据，允许 Fleet 尝试其他已批准端点；签名或节点身份校验失败仍撤销会话。

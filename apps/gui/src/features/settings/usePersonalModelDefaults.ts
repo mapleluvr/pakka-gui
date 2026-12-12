@@ -94,7 +94,7 @@ export function usePersonalModelDefaults(
     );
     void read(signal)
       .catch((e) => {
-        if (!signal.aborted) setError(describeFailure(e));
+        if (!signal.aborted) setError(describeFailure(e, "read"));
       })
       .finally(() => {
         if (!signal.aborted) {
@@ -222,7 +222,7 @@ export function usePersonalModelDefaults(
               `个人默认已在别处更改。当前为 ${describeDefaults(now)}。请核对后再决定是否保存。`,
             );
           } catch (reason) {
-            if (!signal.aborted) setError(describeFailure(reason));
+            if (!signal.aborted) setError(describeFailure(reason, "read"));
           }
           return false;
         }
@@ -230,8 +230,10 @@ export function usePersonalModelDefaults(
       if (!signal.aborted)
         setError(
           confirmed
-            ? `保存已确认，当前个人默认读取失败。${describeFailure(e)}`
-            : describeFailure(e),
+            ? `保存已确认，当前个人默认读取失败。${describeFailure(e, "read")}`
+            : mode === "lookup"
+              ? "仍需核对原保存请求。" + describeFailure(e, "read")
+              : describeFailure(e, mode === "read" ? "read" : "change"),
         );
       return confirmed;
     } finally {

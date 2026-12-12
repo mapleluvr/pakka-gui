@@ -165,7 +165,7 @@ export function useFacetControl(
       if (alive())
         setError(
           confirmed
-            ? `服务已确认原控制，当前显示尚未同步。${describeFailure(reason)}`
+            ? `服务已确认原控制，当前显示尚未同步。${describeFailure(reason, "read")}`
             : describeFailure(reason),
         );
       return confirmed && alive();

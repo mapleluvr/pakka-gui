@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import type { LocalProfileSnapshot, UpgradeOffer } from "@pakka/gui-tauri-bridge";
 import { useFleet } from "./FleetContext.js";
-import { describeLocalError } from "./LocalHostModal.js";
+import { describeLocalError } from "./connection-feedback.js";
 import "../settings/host-version.css";
 
 const phases: Record<string, { title: string; detail: string }> = {

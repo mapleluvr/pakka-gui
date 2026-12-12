@@ -209,7 +209,7 @@ export function useConversationInput(
         } else if (alive()) setError("暂时没查到这条消息的回执，可以稍后再查看发送状态。");
       }
     } catch (reason) {
-      if (alive()) setError(`没能读取这条消息的发送状态。${describeFailure(reason)}`);
+      if (alive()) setError(`没能读取这条消息的发送状态。${describeFailure(reason, "read")}`);
     } finally {
       admission.current = false;
       if (alive()) setActivity(null);

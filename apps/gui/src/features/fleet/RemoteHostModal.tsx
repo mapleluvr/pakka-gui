@@ -8,7 +8,7 @@ import type {
 import { useFleet } from "./FleetContext.js";
 import { ModalShell } from "./ModalShell.js";
 import { HostEnrollmentHelp } from "./HostEnrollmentHelp.js";
-import { describeLocalError } from "./LocalHostModal.js";
+import { describeLocalError } from "./connection-feedback.js";
 import "../settings/host-version.css";
 export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose(): void }) {
   const fleet = useFleet();

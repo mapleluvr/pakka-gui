@@ -17,7 +17,9 @@ async function loadFleetModule() {
       contents: `
         export * from "./features/fleet/fleet-store.ts";
         export * from "./features/settings/hostRecovery.ts";
-        export * from "./features/fleet/LocalHostModal.tsx";
+        export { describeFailure } from "./integrations/pakka/connection.ts";
+        export { PocketRemoteError } from "@pakka/client/pocket";
+        export * from "./features/fleet/connection-feedback.ts";
         export * from "./integrations/pakka/extensions.ts";
       `,
       resolveDir: srcDir,
@@ -141,8 +143,165 @@ test("local upgrade retains original receipt across window reopen and refuses re
   reopened.dispose();
 });
 
+test("startup separates an unreachable host, a late start, and a failed post-pair handshake", async () => {
+  const { FleetStore } = await loadFleetModule();
+  const { identity } = await import("../../../packages/fleet/test/fixtures.ts");
+  const ping = identity().ping();
+  const ep = "http://127.0.0.1:7940";
+  const profile = {
+    id: "a",
+    name: "本机",
+    state: "stopped",
+    pakkaHome: "D:/a",
+    sessionId: "session-a",
+  };
+  let writes = 0,
+    reads = 0,
+    pings = 0;
+  const host = {
+    local: {
+      envInspect: async () => ({ supported: true }),
+      profilesList: async () => {
+        reads++;
+        return [writes ? { ...profile, state: "running", nodeId: ping.nodeId } : profile];
+      },
+      startAndPair: async () => {
+        if (++writes === 1) throw "TRANSPORT_OUTCOME_UNKNOWN";
+        return {
+          nodeId: ping.nodeId,
+          fingerprint: ping.fingerprint,
+          displayName: "本机",
+          endpoints: [ep],
+          activeEndpoint: ep,
+          profile: { ...profile, state: "running", nodeId: ping.nodeId },
+        };
+      },
+    },
+    ping: async () => {
+      pings++;
+      throw "TRANSPORT_OUTCOME_UNKNOWN";
+    },
+  };
+  const store = new FleetStore({ kind: "tauri", host }, createMemoryStorage(), async () => ({}));
+  const profilesList = host.local.profilesList;
+  host.local.profilesList = async () => {
+    throw Error("INVALID_INPUT");
+  };
+  await assert.rejects(store.refreshLocalHost());
+  assert.equal(store.snapshot().localSupported, true);
+  assert.match(store.snapshot().localReadError, /刷新状态/);
+  host.local.profilesList = profilesList;
+  await store.refreshLocalHost();
+  await assert.rejects(store.startLocalProfile("a"), /TRANSPORT/);
+  assert.equal(writes, 1);
+  assert.ok(reads >= 2);
+  assert.equal(store.snapshot().localProfiles[0].state, "running");
+  assert.match(store.snapshot().localIssue.text, /运行.*连接/);
+  await assert.rejects(store.startLocalProfile("a"), /LOCAL_HANDSHAKE_FAILED/);
+  assert.equal(writes, 2);
+  assert.equal(store.snapshot().activeConnection, null);
+  assert.match(store.snapshot().connectionError, /本机/);
+  assert.doesNotMatch(store.snapshot().connectionError, /TRANSPORT|提交/);
+  pings = 0;
+  host.ping = async () => {
+    if (++pings === 1) throw Error("TRANSPORT_OUTCOME_UNKNOWN");
+    return [ping, "VerifiedMatch"];
+  };
+  assert.equal(await store.selectNode(ping.nodeId), true);
+  assert.equal(pings, 2);
+  assert.equal(writes, 2);
+  assert.equal(store.snapshot().localIssue, null);
+  host.parsePairUri = async () => ({
+    id: "once",
+    endpoints: [ep],
+    fingerprint: ping.fingerprint,
+    nodeId: ping.nodeId,
+  });
+  host.exchange = async () => {
+    writes++;
+  };
+  host.ping = async () => {
+    throw Error("UNAUTHENTICATED");
+  };
+  await store.parsePairUri("ignored");
+  await assert.rejects(store.confirmPair("once", ep), /PAIR_HANDSHAKE_FAILED/);
+  assert.equal(store.snapshot().pendingPair, null);
+  assert.equal(writes, 3);
+  assert.match(store.snapshot().connectionError, /授权/);
+  await assert.rejects(store.startLocalProfile("a"), /UNAUTHENTICATED/);
+  assert.match(store.snapshot().localIssue.text, /运行.*连接并接管.*授权/);
+  host.ping = async () => {
+    throw Error("leaked-credential");
+  };
+  await store.selectNode(ping.nodeId);
+  assert.doesNotMatch(store.snapshot().connectionError, /leaked/);
+  store.dispose();
+});
+
 test("native failure presentation never publishes arbitrary messages or matches embedded codes", async () => {
-  const { describeLocalError } = await loadFleetModule();
+  const {
+    describeLocalError,
+    describeFailure,
+    pairMessage,
+    connectionMessage,
+    splitLaunchLog,
+    PocketRemoteError,
+  } = await loadFleetModule();
+  const lost = new PocketRemoteError("FORBIDDEN", "unknown", "unverified");
+  assert.match(describeFailure(lost), /核对原操作.*重复/);
+  assert.doesNotMatch(describeFailure(lost, "read"), /重复/);
+  assert.match(
+    describeFailure(new PocketRemoteError("UNSUPPORTED", "denied", "read")),
+    /Pakka 版本与运行/,
+  );
+  const old = "Pakka WebUI\nWebUI 已启动。\n";
+  const latest = "=== Pakka GUI · 本次启动 333-123456 ===\nPAKKA_STARTUP_UNCONFIRMED: 未启动";
+  assert.equal(splitLaunchLog(old).attempt, null);
+  assert.equal(splitLaunchLog(old + latest).attempt, "PAKKA_STARTUP_UNCONFIRMED: 未启动");
+  assert.equal(splitLaunchLog(old + latest).startedAt.valueOf(), 123456);
+  assert.equal(splitLaunchLog(old + "=== Pakka GUI · 本次启动 12-34 ===\n").attempt, "");
+  assert.equal(splitLaunchLog(old + latest + "\n" + latest).history, old + latest + "\n");
+  for (const raw of ["TRANSPORT_OUTCOME_UNKNOWN", Error("TRANSPORT_OUTCOME_UNKNOWN")]) {
+    assert.match(describeFailure(raw, "read"), /重新读取/);
+    assert.doesNotMatch(describeFailure(raw, "read"), /提交/);
+    assert.match(describeFailure(raw), /核对.*重复/);
+    assert.match(pairMessage(raw), /新链接/);
+    assert.match(connectionMessage(raw, "https://private.example"), /地址和网络/);
+  }
+  assert.match(connectionMessage("HTTP_401"), /授权/);
+  assert.match(
+    describeFailure(Error("图片原文不完整或超过展开上限，请下载核对。"), "read"),
+    /下载/,
+  );
+  assert.match(
+    describeFailure(
+      Error("此原 Conversation 当前不可用于通知设置，请先核对读取权限与加载状态。"),
+      "read",
+    ),
+    /读取权限/,
+  );
+  assert.doesNotMatch(describeFailure(Error("配置值 sk-proj-private-value 无效")), /private-value/);
+  const abort = new DOMException("cancelled", "AbortError");
+  assert.match(describeFailure(abort), /核对/);
+  assert.doesNotMatch(describeFailure(abort, "read"), /核对/);
+  assert.match(describeFailure("HTTP_403", "read"), /权限/);
+  assert.match(describeFailure(Error("HTTP_429"), "read"), /稍后/);
+  assert.doesNotMatch(describeFailure(Error("错误: Bearer private-value")), /private-value/);
+  assert.match(connectionMessage("VERSION_MISMATCH"), /版本/);
+  assert.match(connectionMessage("登录身份已变化，请重新连接。"), /身份已变化.*重新连接/);
+  assert.match(connectionMessage("Pakka 身份握手未得到确认。"), /握手.*核对/);
+  assert.match(describeLocalError("LOCAL_RELEASE_INVALID"), /程序更新/);
+  assert.match(
+    describeFailure(Error("Pakka 服务身份已变化，原请求仍需核对。")),
+    /重新连接.*原请求/,
+  );
+  assert.match(pairMessage("PAIR_HANDSHAKE_FAILED"), /已配对.*重新连接/);
+  assert.doesNotMatch(describeFailure(Error("private-key-unknown"), "read"), /private-key/);
+  assert.match(connectionMessage("FINGERPRINT_MISMATCH"), /核对指纹/);
+  assert.doesNotMatch(
+    connectionMessage("TRANSPORT_OUTCOME_UNKNOWN", "http://127.0.0.1:7940", false),
+    /本机实例托管/,
+  );
   const secret = "Bearer secret-value https://host/?token=secret";
   for (const value of [secret, new Error(secret), `LOCAL_ACTION_DECLINED ${secret}`]) {
     const shown = describeLocalError(value);
@@ -162,6 +321,13 @@ test("native failure presentation never publishes arbitrary messages or matches 
   }
   assert.match(describeLocalError("TRANSPORT_OUTCOME_UNKNOWN"), /核对/);
   assert.match(describeLocalError("HTTP_503"), /503/);
+  assert.match(describeLocalError("LOCAL_WRITER_LEGACY_39532"), /39532.*pakka recover writer/);
+  const busy = describeLocalError("LOCAL_WRITER_ACTIVE_39532");
+  assert.match(busy, /39532.*复用/);
+  assert.match(busy, /运行中.*连接/);
+  assert.match(busy, /停止.*退出.*核对/);
+  assert.doesNotMatch(busy, /--confirm/);
+  assert.equal(describeLocalError("LOCAL_WRITER_LEGACY_39532 secret"), fallback);
   assert.ok(!describeLocalError("HTTP_503 arbitrary-secret").includes("arbitrary-secret"));
 });
 
@@ -355,9 +521,11 @@ test("FleetStore local supervision: start, auto-select, declined stop preserves 
   assert.equal(store.snapshot().localProfiles.length, 1, "failed read preserves previous observation");
   assert.equal(store.snapshot().localProfilesObservedAt, observed);
   assert.equal(store.snapshot().localProfilesStale, true);
+  assert.match(store.snapshot().localReadError, /刷新状态/);
   host.local.profilesList = listProfiles;
   await store.refreshLocalHost();
   assert.equal(store.snapshot().localProfilesStale, false);
+  assert.equal(store.snapshot().localReadError, null);
 
   await assert.rejects(() => store.startLocalProfile("default"), /LOCAL_NEEDS_INITIAL_CWD/);
 
@@ -621,8 +789,9 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
         }
         if (cmd === "gui_local_profiles_list") return profiles();
         if (cmd === "gui_local_pick_directory") return "D:/Projects/demo-workspace";
-        if (cmd === "gui_local_read_logs") return "Pakka WebUI ready on 127.0.0.1:18854\\n";
+        if (cmd === "gui_local_read_logs") return "WebUI 已启动。\\n=== Pakka GUI · 本次启动 114-1797070000000 ===\\nPAKKA_WRITER_EXITED: 进程 41532 已退出。";
         if (cmd === "gui_local_start_and_pair") {
+          if (state.defaultState === "stopped") throw "LOCAL_WRITER_EXITED_41532";
           state.defaultState = "running";
           state.startedCwd = args.initialCwd || "D:/Projects/demo-workspace";
           return {
@@ -729,6 +898,11 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
   `);
   assert.equal(homeReady, true);
 
+  await send(
+    "Emulation.setDeviceMetricsOverride",
+    { width: 1130, height: 692, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
   const modalCheck = await evalJs(`
     (async () => {
       const btn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("在本机启动 Pakka"));
@@ -742,6 +916,8 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
       if (!text.includes("99999999-8888-7777-6666-555555555555")) throw new Error("Missing blocked sessionId");
 
       const startBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("选工作目录并启动"));
+      const rect = startBtn.getBoundingClientRect();
+      const startReachable = startBtn.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       startBtn.click();
       await new Promise((r) => setTimeout(r, 80));
       const pickBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("浏览文件夹"));
@@ -752,6 +928,7 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
       await new Promise((r) => setTimeout(r, 200));
 
       return {
+        startReachable,
         startedCwd: window.__E2E_LOCAL__.startedCwd,
         runningBadge: dialog.innerText.includes("运行中 · PID 9090"),
         overflowDesktop: document.documentElement.scrollWidth > window.innerWidth,
@@ -761,6 +938,60 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
   assert.equal(modalCheck.startedCwd, "D:/Projects/demo-workspace");
   assert.equal(modalCheck.runningBadge, true);
   assert.equal(modalCheck.overflowDesktop, false);
+  assert.equal(modalCheck.startReachable, true, "start is reachable in the initial desktop view");
+  await send(
+    "Emulation.setDeviceMetricsOverride",
+    { width: 390, height: 650, deviceScaleFactor: 1, mobile: true },
+    sessionId,
+  );
+  const feedback = await evalJs(`
+    (async () => {
+      const dialog = document.querySelector("dialog[open]");
+      const waitFor = async find => {
+        for (let i = 0; i < 80; i++) {
+          const item = find();
+          if (item) return item;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        throw Error("Missing local action: " + dialog.innerText.slice(0, 400));
+      };
+      for (const action of ["优雅停止", "启动并连接"]) {
+        const button = await waitFor(() => [...dialog.querySelectorAll("button")].find(b => b.textContent === action && !b.disabled));
+        button.scrollIntoView({ block: "center" });
+        button.click();
+      }
+      const alert = await waitFor(() => [...dialog.querySelectorAll('[role="alert"]')].find(a => a.innerText.includes("41532")));
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const visible = el => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      };
+      const button = label => [...dialog.querySelectorAll("button")].find(b => b.textContent === label);
+      const result = {
+        visible: visible(alert),
+        canContinue: visible(button("启动并连接")),
+        text: dialog.innerText,
+      };
+      button("运行日志").click();
+      await waitFor(() => dialog.innerText.includes("进程 41532 已退出。"));
+      result.log = dialog.innerText;
+      button("启动并连接").click();
+      await waitFor(() => [...dialog.querySelectorAll('[role="alert"]')].find(a => a.innerText.includes("41532")));
+      result.afterRetry = dialog.innerText;
+      return result;
+    })()
+  `);
+  assert.match(feedback.text, /启动并连接/);
+  assert.equal(feedback.visible, true, "the user sees the next step after declining recovery");
+  assert.equal(feedback.canContinue, true);
+  assert.doesNotMatch(feedback.text, /初始工作区/);
+  assert.match(feedback.log, /最近一次启动/);
+  assert.doesNotMatch(feedback.log, /WebUI 已启动|114-1797070000000/);
+  assert.doesNotMatch(
+    feedback.afterRetry,
+    /最近一次启动/,
+    "an old log must not describe the new attempt",
+  );
 
   for (const width of [390, 320]) {
     await send(

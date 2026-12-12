@@ -184,7 +184,7 @@ export function NotebookTool({
       if (!s.aborted) {
         setPage(null);
         setServer(undefined);
-        setError(describeFailure(e));
+        setError(describeFailure(e, "read"));
       }
     });
     return () => c.abort();

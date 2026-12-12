@@ -86,7 +86,7 @@ export function useConversationConfiguration(
     setView(null);
     setModel(null);
     void read(target, signal).catch((reason) => {
-      if (!signal.aborted) setError(describeFailure(reason));
+      if (!signal.aborted) setError(describeFailure(reason, "read"));
     });
     return () => controller.abort();
   }, [target, connection, ui]);
@@ -181,7 +181,7 @@ export function useConversationConfiguration(
       if (alive())
         setError(
           confirmed
-            ? `配置已确认保存，当前显示尚未刷新。${describeFailure(reason)}`
+            ? `配置已确认保存，当前显示尚未刷新。${describeFailure(reason, "read")}`
             : describeFailure(reason),
         );
       return confirmed && !signal.aborted;

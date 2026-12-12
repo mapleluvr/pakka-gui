@@ -95,7 +95,7 @@ export function NotificationSettingsView({
       ui.close();
     } catch (reason) {
       if (alive()) {
-        setReadError(describeFailure(reason));
+        setReadError(describeFailure(reason, "read"));
         setOpening(false);
       }
     }
@@ -138,7 +138,7 @@ export function NotificationSettingsView({
       if (current.kind !== "notification") throw new Error("通知当前设置未得到确认。");
       if (!signal.aborted) setStatus(current.status);
     })().catch((reason) => {
-      if (!signal.aborted) setReadError(describeFailure(reason));
+      if (!signal.aborted) setReadError(describeFailure(reason, "read"));
     });
     return () => controller.abort();
   }, [ui, connection, revision]);

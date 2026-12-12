@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import { UiIcon } from "../../sdk/icons.js";
+import { connectionMessage, pairMessage } from "./connection-feedback.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 import { endpointKindLabel, nodeHealthTone, useFleetUi } from "./FleetUiContext.js";
 import { endpointKind } from "./roster.js";
 import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
-import { executeShareDelivery } from "./share-delivery.js";
+import { executeShareDelivery, ShareDeliveryError } from "./share-delivery.js";
 import { LocalHostModal } from "./LocalHostModal.js";
 import { RemoteHostModal } from "./RemoteHostModal.js";
 import { ModalShell } from "./ModalShell.js";
@@ -62,7 +63,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
       setAddingForNode(null);
       setFeedback("已验签并批准新的候选连接端点。");
     } catch (error) {
-      setFeedback(error instanceof Error ? error.message : "候选端点验签未通过。");
+      setFeedback(connectionMessage(error));
     } finally {
       setActionBusy(false);
     }
@@ -169,6 +170,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                   );
                 })}
               </div>
+              {node.lastError && <p className="fleet-local-blocker" role="status">{node.lastError}</p>}
               {addingForNode === node.nodeId && (
                 <div className="fleet-inline-form">
                   <input
@@ -209,14 +211,14 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                       onClose();
                     }}
                   >
-                    {selected ? "当前聚焦主机" : "切换到此主机"}
+                    {node.lastError ? "重新连接" : selected ? "当前聚焦主机" : "切换到此主机"}
                   </button>
                   <button
                     type="button"
                     className="fleet-btn"
                     onClick={() => {
-                      void fleet.selectNode(node.nodeId).then(() => {
-                        fleetUi.openOverlay("modpack");
+                      void fleet.selectNode(node.nodeId).then(connected => {
+                        if (connected) fleetUi.openOverlay("modpack");
                       });
                     }}
                   >
@@ -272,8 +274,8 @@ function PairModal({ onClose }: { onClose: () => void }) {
     }
   }, []);
 
-  const handleSecretError = useCallback((msg: string) => {
-    setError(msg);
+  const handleSecretError = useCallback(() => {
+    setError("配对链接不可用。请确认粘贴的是完整的 pakka://pair 链接，必要时重新生成。");
   }, []);
 
   async function handleReadClipboard() {
@@ -285,7 +287,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
         setChosenEndpoint(res.preview.endpoints[0]);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "读取剪贴板配对链接未成功。");
+      setError("无法读取配对链接。请检查剪贴板权限或手动粘贴完整链接。");
     }
   }
 
@@ -297,11 +299,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
       await fleet.confirmPair(preview.id, chosenEndpoint);
       onClose();
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : "验签或换取设备会话令牌未成功，请确认主机在线且配对码未过期。",
-      );
+      setError(pairMessage(reason));
     } finally {
       setBusy(false);
     }
@@ -406,7 +404,7 @@ function PairModal({ onClose }: { onClose: () => void }) {
       )}
 
       {error && (
-        <p className="fleet-pill" data-tone="err" role="alert">
+        <p className="fleet-local-blocker" role="alert">
           {error}
         </p>
       )}
@@ -424,7 +422,7 @@ function TofuAlertModal() {
 
   return (
     <ModalShell
-      label={`节点「${label}」公钥指纹不匹配`}
+      label={`主机「${label}」身份核验失败`}
       alert
       footer={
         <>
@@ -444,7 +442,7 @@ function TofuAlertModal() {
                   .finally(() => setBusy(false));
               }}
             >
-              确认我重装了该机器（清除旧锁）
+              已核实更换身份，移除旧配对
             </button>
           </div>
         </>
@@ -456,9 +454,7 @@ function TofuAlertModal() {
         </span>
       </div>
       <p style={{ fontSize: "0.86rem", color: "var(--app-muted)", lineHeight: 1.6 }}>
-        连接端点 <code className="fleet-mono">{alert.endpoint}</code> 返回的 Ed25519
-        身份签名与首次配对锁定的公钥指纹不一致（{alert.message}
-        ）。为防止中间人或错配端口窃取凭据，客户端已拒绝发送任何令牌。
+        连接地址 <code className="fleet-mono">{alert.endpoint}</code> 未通过身份核验。{alert.message}
       </p>
       <div
         className="fleet-node-card fleet-mono"
@@ -719,8 +715,11 @@ function InboxAndShareModal({
       if (outcome.acknowledged) {
         setActiveShareId(null);
       }
+      if (!outcome.navigated)
+        setDeliverStatus("已写入目标对话的草稿。请在原主机打开该对话查看，避免重复投递。");
     } catch (reason) {
-      setDeliverStatus(reason instanceof Error ? reason.message : "投递未完成，请重试。");
+      setDeliverStatus(reason instanceof ShareDeliveryError
+        ? reason.message : "请先核对目标对话草稿，再决定是否投递。");
     } finally {
       setDeliverBusy(false);
     }
@@ -917,7 +916,7 @@ function InboxAndShareModal({
           )}
 
           {deliverStatus && (
-            <p className="fleet-pill" data-tone="warn" role="alert">
+            <p className="fleet-local-blocker" role="alert">
               {deliverStatus}
             </p>
           )}

@@ -70,7 +70,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
           setResources([]);
           setEditing(null);
           setConfirm(null);
-          setError(describeFailure(reason));
+          setError(describeFailure(reason, "read"));
         }
       })
       .finally(() => {

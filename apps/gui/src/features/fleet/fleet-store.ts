@@ -29,6 +29,12 @@ import {
   type RosterNode,
 } from "./roster.js";
 
+import {
+  connectionMessage,
+  describeLocalError,
+  extractErrorCode as code,
+} from "./connection-feedback.js";
+
 type Status =
   | "connected"
   | "connecting"
@@ -67,10 +73,6 @@ function view(row: RosterNode): FleetNodeView {
     lastError: null,
   };
 }
-function code(error: unknown) {
-  if (!(error instanceof Error)) return String(error);
-  return "code" in error ? String(error.code) : error.message;
-}
 function failureStatus(error: string): Status {
   if (["FINGERPRINT_MISMATCH", "INVALID_PING"].includes(error)) return "tofu-mismatch";
   if (["UNAUTHORIZED", "UNAUTHENTICATED", "HTTP_401"].includes(error)) return "auth-expired";
@@ -96,6 +98,15 @@ export class FleetStore {
   private localProfilesObservedAt: number | null = null;
   private localProfilesStale = true;
   private localBusyProfileId: string | null = null;
+  private localIssue: {
+    profileId: string;
+    home: string;
+    sessionId: string | null;
+    state: string;
+    text: string;
+    legacyWriter: boolean;
+  } | null = null;
+  private localReadError: string | null = null;
   private localStoppingNodeId: string | null = null;
   private localRefreshing = false;
   private localVersion = 0;
@@ -143,6 +154,8 @@ export class FleetStore {
       localProfilesObservedAt: this.localProfilesObservedAt,
       localProfilesStale: this.localProfilesStale,
       localBusyProfileId: this.localBusyProfileId,
+      localReadError: this.localReadError,
+      localIssue: this.localIssue,
       localRefreshing: this.localRefreshing,
       workspaces: this.workspaces,
       bundles: this.bundles,
@@ -199,7 +212,12 @@ export class FleetStore {
       if (life.signal.aborted) return;
       this.stop(id);
       row.status = failureStatus(reason);
-      row.lastError = reason;
+      row.lastError = connectionMessage(
+        reason,
+        endpoint,
+        !!this.host.local && this.localEnv?.supported !== false,
+      );
+      row.rttMs = null;
       row.activeEndpoint = null;
       row.endpointKind = null;
       if (row.status === "tofu-mismatch") {
@@ -207,7 +225,7 @@ export class FleetStore {
           nodeId: id,
           endpoint,
           oldFingerprint: row.pinnedFingerprint,
-          message: reason,
+          message: row.lastError,
         };
         void this.host.revoke(id).catch(() => {});
       }
@@ -228,7 +246,19 @@ export class FleetStore {
         const start = performance.now();
         let ping: Ping, rttMs: number, connection: PakkaConnection;
         try {
-          [ping] = await this.host.ping(ep, id);
+          try {
+            [ping] = await this.host.ping(ep, id);
+          } catch (error) {
+            // Only retry a transient signed ping on the sole route. Never replay exchange or writes.
+            if (
+              row.endpoints.length !== 1 ||
+              !["TRANSPORT_OUTCOME_UNKNOWN", "HTTP_503", "NETWORK_ERROR"].includes(code(error))
+            )
+              throw error;
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            life.signal.throwIfAborted();
+            [ping] = await this.host.ping(ep, id);
+          }
           life.signal.throwIfAborted();
           if (ping.nodeId !== id || ping.fingerprint !== row.pinnedFingerprint)
             throw Error("FINGERPRINT_MISMATCH");
@@ -256,7 +286,7 @@ export class FleetStore {
           life.signal.throwIfAborted();
         } catch (error) {
           life.signal.throwIfAborted();
-          if (failureStatus(code(error)) === "tofu-mismatch") throw error;
+          if (failureStatus(code(error)) !== "offline") throw error;
           last = error;
           continue;
         }
@@ -279,6 +309,8 @@ export class FleetStore {
         });
         this.save();
         this.connections.set(id, connection);
+        if (this.localProfiles.some((p) => p.id === this.localIssue?.profileId && p.nodeId === id))
+          this.localIssue = null;
         row.status = "connected";
         this.emit();
         return true;
@@ -336,8 +368,11 @@ export class FleetStore {
         if (this.captureVersion === capture) ++this.captureVersion;
         this.pair = null;
       }
-      if (selection === this.selectionVersion) await this.selectNode(preview.nodeId);
-      else await this.probeNode(preview.nodeId);
+      const connected =
+        selection === this.selectionVersion
+          ? await this.selectNode(preview.nodeId)
+          : await this.probeNode(preview.nodeId);
+      if (!connected) throw Error("PAIR_HANDSHAKE_FAILED");
     } finally {
       this.pairing = false;
     }
@@ -465,18 +500,42 @@ export class FleetStore {
         this.localEnv?.supported === true &&
         Boolean(this.localEnv.resolvedNodePath) &&
         Boolean(this.localEnv.resolvedGlobalCliPath);
-      const [env, rawProfiles] = canReuseEnv
-        ? [this.localEnv!, await local.profilesList()]
-        : await Promise.all([local.envInspect(), local.profilesList()]);
+      // Keep the desktop recovery entry reachable even when the profile scan fails first.
+      const [environment, scan] = await Promise.allSettled([
+        canReuseEnv ? this.localEnv! : local.envInspect(),
+        local.profilesList(),
+      ] as const);
+      if (environment.status === "rejected") throw environment.reason;
+      const env = environment.value;
+      if (ver === this.localVersion) this.localEnv = env;
+      if (scan.status === "rejected") throw scan.reason;
+      const rawProfiles = scan.value;
       const profiles = env.supported ? rawProfiles : [];
       if (ver === this.localVersion) {
         this.localEnv = env;
         this.localProfiles = profiles;
         this.localProfilesObservedAt = Date.now();
         this.localProfilesStale = false;
+        this.localReadError = null;
+        const issue = this.localIssue;
+        if (
+          issue &&
+          !profiles.some(
+            (p) =>
+              p.id === issue.profileId &&
+              p.pakkaHome === issue.home &&
+              p.sessionId === issue.sessionId &&
+              p.state === issue.state,
+          )
+        )
+          this.localIssue = null;
       }
     } catch (error) {
-      if (ver === this.localVersion) this.localProfilesStale = true;
+      if (ver === this.localVersion) {
+        this.localProfilesStale = true;
+        this.localReadError =
+          "未能读取最新本机状态。请检查已登记目录的访问权限，再点「刷新状态」。";
+      }
       throw error;
     } finally {
       if (ver === this.localVersion) {
@@ -485,14 +544,67 @@ export class FleetStore {
       this.emit();
     }
   };
+  private invalidateLocalRead() {
+    ++this.localVersion;
+    this.localRefreshing = false;
+  }
+  private async reconcileLocalFailure(
+    before: LocalProfileSnapshot | null,
+    error: unknown,
+    action: "start" | "stop",
+  ) {
+    const raw = code(error);
+    const message = describeLocalError(error);
+    if (!before || !message) return;
+    await this.refreshLocalHost({ reuseEnv: true }).catch(() => {});
+    const current = this.localProfiles.find(
+      (p) => p.id === before.id && p.pakkaHome === before.pakkaHome,
+    );
+    if (!current || (before.sessionId && current.sessionId !== before.sessionId)) return;
+    let text = message;
+    if (
+      [
+        "TRANSPORT_OUTCOME_UNKNOWN",
+        "LOCAL_STATE_CHANGED",
+        "LOCAL_HANDSHAKE_FAILED",
+        "UNAUTHENTICATED",
+      ].includes(raw)
+    ) {
+      if (action === "stop")
+        text = "未收到完整的停机确认。请查看最新状态和原终端，勿强制结束进程。";
+      else if (
+        !this.localProfilesStale &&
+        current.state === "running" &&
+        current.nodeId &&
+        (raw === "UNAUTHENTICATED" || this.rows.get(current.nodeId)?.status === "auth-expired")
+      )
+        text = "主机在运行，原登录已失效。请点「连接并接管」重新授权。";
+      else if (!this.localProfilesStale && current.state === "running")
+        text = "本机实例正在运行，工作台连接还未确认。请点「连接并接管」，无需重新启动。";
+      else if (!this.localProfilesStale && current.state === "opening")
+        text = "主机仍在启动。请点「等待就绪并连接」，无需再次启动。";
+      else text = "本次启动或连接未获确认。请点「刷新状态」，确认已停止后再查看本次运行日志。";
+    }
+    this.localIssue = {
+      profileId: current.id,
+      home: current.pakkaHome,
+      sessionId: current.sessionId,
+      state: current.state,
+      text,
+      legacyWriter: /^LOCAL_WRITER_LEGACY_[1-9]\d{0,9}$/.test(raw),
+    };
+  }
   configureLocalEnv = async (config: LocalHostEnvConfig) => {
     const local = this.host.local;
     if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
     const env = await local.envConfigure(config);
     const profiles = env.supported ? await local.profilesList() : [];
-    ++this.localVersion;
+    this.invalidateLocalRead();
     this.localEnv = env;
     this.localProfiles = profiles;
+    this.localProfilesStale = false;
+    this.localReadError = null;
+    this.localIssue = null;
     this.emit();
     return env;
   };
@@ -500,7 +612,7 @@ export class FleetStore {
     const local = this.host.local;
     if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
     const snap = await local.profileSave(input);
-    ++this.localVersion;
+    this.invalidateLocalRead();
     const idx = this.localProfiles.findIndex((p) => p.id === snap.id);
     if (idx >= 0) {
       const next = [...this.localProfiles];
@@ -516,7 +628,7 @@ export class FleetStore {
     const local = this.host.local;
     if (!local) throw Error("LOCAL_HOST_UNSUPPORTED");
     await local.profileRemove(id);
-    ++this.localVersion;
+    this.invalidateLocalRead();
     this.localProfiles = this.localProfiles.filter((p) => p.id !== id);
     this.emit();
   };
@@ -528,13 +640,14 @@ export class FleetStore {
     const originalUpgrade = this.localUpgradeReference(id);
     const selection = this.selectionVersion;
     const known = this.localProfiles.find((p) => p.id === id) ?? null;
+    this.localIssue = null;
     this.localBusyProfileId = id;
     this.emit();
     try {
       const result = await local.startAndPair(id, initialCwd);
       if (originalUpgrade && result.profile.sessionId !== originalUpgrade.sessionId)
         throw Error("LOCAL_STATE_CHANGED");
-      ++this.localVersion;
+      this.invalidateLocalRead();
       this.localProfiles = this.localProfiles.some((p) => p.id === result.profile.id)
         ? this.localProfiles.map((p) => (p.id === result.profile.id ? result.profile : p))
         : [...this.localProfiles, result.profile];
@@ -558,13 +671,23 @@ export class FleetStore {
         }),
       );
       this.save();
-      if (selection === this.selectionVersion) {
-        await this.selectNode(result.nodeId);
-      } else {
-        await this.probeNode(result.nodeId);
+      const connected =
+        selection === this.selectionVersion
+          ? await this.selectNode(result.nodeId)
+          : await this.probeNode(result.nodeId);
+      if (!connected) {
+        const status = this.rows.get(result.nodeId)?.status;
+        throw Error(
+          status === "auth-expired"
+            ? "UNAUTHENTICATED"
+            : status === "tofu-mismatch"
+              ? "FINGERPRINT_MISMATCH"
+              : "LOCAL_HANDSHAKE_FAILED",
+        );
       }
       return result;
     } catch (error) {
+      await this.reconcileLocalFailure(known, error, "start");
       const errCode = code(error);
       if (errCode === "FINGERPRINT_MISMATCH" && known?.nodeId) {
         const row = this.rows.get(known.nodeId);
@@ -573,7 +696,7 @@ export class FleetStore {
             nodeId: known.nodeId,
             endpoint: known.origin ?? row.lastEndpoint ?? row.endpoints[0] ?? "http://127.0.0.1",
             oldFingerprint: row.pinnedFingerprint,
-            message: errCode,
+            message: connectionMessage(errCode),
           };
         }
       }
@@ -589,11 +712,12 @@ export class FleetStore {
     if (this.localBusyProfileId) throw Error("另一个本机实例操作正在执行中。");
     const before = this.localProfiles.find((p) => p.id === id) ?? null;
     this.localBusyProfileId = id;
+    this.localIssue = null;
     this.localStoppingNodeId = before?.nodeId ?? null;
     this.emit();
     try {
       const snap = await local.stop(id);
-      ++this.localVersion;
+      this.invalidateLocalRead();
       this.localProfiles = this.localProfiles.map((p) => (p.id === snap.id ? snap : p));
       const stoppedNodeId = before?.nodeId ?? snap.nodeId;
       if (stoppedNodeId) {
@@ -608,6 +732,9 @@ export class FleetStore {
         }
       }
       return snap;
+    } catch (error) {
+      await this.reconcileLocalFailure(before, error, "stop");
+      throw error;
     } finally {
       this.localStoppingNodeId = null;
       this.localBusyProfileId = null;
@@ -687,7 +814,7 @@ export class FleetStore {
     )
       throw Error("LOCAL_STATE_CHANGED");
     this.storage.setItem(`pakka.local-upgrade.${id}`, "null");
-    ++this.localVersion;
+    this.invalidateLocalRead();
     this.localProfiles = profiles;
     this.emit();
   };
@@ -711,7 +838,7 @@ export class FleetStore {
   };
   dispose = () => {
     ++this.captureVersion;
-    ++this.localVersion;
+    this.invalidateLocalRead();
     for (const id of this.lives.keys()) this.stop(id);
     this.listeners.clear();
   };

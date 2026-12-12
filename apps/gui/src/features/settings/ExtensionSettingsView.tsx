@@ -309,7 +309,7 @@ export function ExtensionSettingsView(
       }
     } catch (reason) {
       if (!signal.aborted && read === revision.current)
-        setError(describeFailure(reason));
+        setError(describeFailure(reason, "read"));
     } finally {
       if (!signal.aborted && read === revision.current) setLoading(false);
     }

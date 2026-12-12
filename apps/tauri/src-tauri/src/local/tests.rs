@@ -2,6 +2,80 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::fs;
 #[tokio::test]
+async fn writer_recovery_checks_the_original_preview_and_never_replays_a_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let data = home.join("data");
+    let session = "11111111-1111-4111-8111-111111111111";
+    let storage = data.join("sessions").join(session);
+    fs::create_dir_all(&storage).unwrap();
+    fs::write(storage.join("main.sqlite"), "fixture").unwrap();
+    fs::write(data.join("launcher-state.json"),serde_json::json!({"version":1,"sessionId":session,"sessionFile":storage.join("main.sqlite"),"phase":"ready"}).to_string()).unwrap();
+    fs::write(home.join("digest"), "a".repeat(64)).unwrap();
+    let entry = dir.path().join("writer.mjs");
+    fs::write(&entry, r#"
+      import fs from 'node:fs'; import path from 'node:path';
+      const sessionId = "11111111-1111-4111-8111-111111111111";
+      const storageDir = path.resolve("data", "sessions", sessionId);
+      const confirmDigest = fs.readFileSync("digest","utf8");
+      if(process.argv[2] !== "recover" || process.argv[3] !== "writer") process.exit(1);
+      if(process.argv.length === 4) console.log(JSON.stringify({operation:"writer",sessionId,storageDir,pid:2147483646,writerState:"exited",confirmDigest,nonce:sessionId,relatedSessions:["22222222-2222-4222-8222-222222222222"]}));
+      else {
+        fs.appendFileSync("writes", "1");
+        if(process.argv.slice(4).join(" ") !== "--confirm "+sessionId+" --expect-claim "+confirmDigest) process.exit(1);
+        fs.writeFileSync("digest","c".repeat(64));
+        console.log(JSON.stringify({status:"released",sessionId,pid:2147483646,storageFile:path.join(storageDir,"main.sqlite"),preservedClaim:path.resolve("maintenance", "claim.json")}));
+      }
+    "#).unwrap();
+    let local = LocalState::open(dir.path().join("app"), vec![]).unwrap();
+    local
+        .registry
+        .lock()
+        .configure(LocalHostEnvConfig {
+            node_path: None,
+            cli_entry_path: Some(entry.to_string_lossy().into()),
+        })
+        .unwrap();
+    let p = local
+        .registry
+        .lock()
+        .save_profile(None, "Test".into(), home.to_string_lossy().into())
+        .unwrap();
+    let config = local.registry.lock().config();
+    let target = WriterTarget::capture(&p, &config, session).await.unwrap();
+    let plan = local.preview_writer(&p.id, &target).await.unwrap();
+    assert!(plan
+        .prompt()
+        .contains("22222222-2222-4222-8222-222222222222"));
+    assert!(plan.prompt().contains("仅处理"));
+    fs::rename(storage.join("main.sqlite"), storage.join("moved.sqlite")).unwrap();
+    assert_eq!(
+        local.release_writer(&p.id, &plan).await,
+        Err(HostError::LocalStateChanged)
+    );
+    fs::rename(storage.join("moved.sqlite"), storage.join("main.sqlite")).unwrap();
+    assert!(!home.join("writes").exists());
+    fs::write(home.join("digest"), "b".repeat(64)).unwrap();
+    assert_eq!(
+        local.release_writer(&p.id, &plan).await,
+        Err(HostError::LocalStateChanged)
+    );
+    assert!(!home.join("writes").exists());
+    let current = local.preview_writer(&p.id, &target).await.unwrap();
+    local.release_writer(&p.id, &current).await.unwrap();
+    assert_eq!(
+        local.release_writer(&p.id, &current).await,
+        Err(HostError::LocalStateChanged)
+    );
+    assert_eq!(fs::read_to_string(home.join("writes")).unwrap(), "1");
+    fs::write(&entry, "process.exit(1)").unwrap();
+    assert!(matches!(
+        local.preview_writer(&p.id, &target).await,
+        Err(HostError::LocalStateChanged)
+    ));
+}
+
+#[tokio::test]
 async fn upgrade_confirmation_cannot_follow_a_profile_to_another_home_or_replay() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

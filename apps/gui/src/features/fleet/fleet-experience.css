@@ -92,7 +92,7 @@
 .fleet-modal-inner {
   display: flex;
   flex-direction: column;
-  max-height: min(86dvh, 760px);
+  max-height: calc(min(86dvh, 760px) - 2px);
   min-width: 0;
 }
 .fleet-modal-header {
@@ -501,6 +501,8 @@
   font-size: 0.8rem;
 }
 .fleet-local-notice {
+  margin: 0;
+  line-height: 1.5;
   white-space: normal;
   padding: 8px 12px;
   border-radius: 9px;
@@ -512,6 +514,7 @@
   color: var(--app-muted);
 }
 .fleet-local-blocker {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -522,6 +525,16 @@
   color: var(--color-text-error, #b42318);
   font-size: 0.78rem;
   line-height: 1.45;
+}
+.fleet-local-blocker > svg {
+  flex-shrink: 0;
+}
+.fleet-node-card summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: underline;
 }
 .fleet-local-init-box {
   display: flex;

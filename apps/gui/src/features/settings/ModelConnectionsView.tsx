@@ -5,12 +5,7 @@ import type { ModelConfigurationView } from "@pakka/protocol/webui";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { useModelConnections } from "./useModelConnections.js";
 import { useConnectionCatalog } from "./useConnectionCatalog.js";
-import {
-  Compatibility,
-  ModelParameters,
-  TextField,
-  type ModelForm,
-} from "./ModelParameters.js";
+import { Compatibility, ModelParameters, TextField, type ModelForm } from "./ModelParameters.js";
 import { ProtocolField, protocolLabel } from "./ProtocolField.js";
 import {
   applyFields,
@@ -37,20 +32,16 @@ import { regularLeaf } from "./nativeRows.js";
 import { checkNativeText } from "./nativeFieldValues.js";
 import { AdvancedModelFields } from "./AdvancedModelFields.js";
 import { ModelReferenceSearch } from "./ModelReferenceSearch.js";
-import {
-  applyReference,
-  undoReference,
-  type ReferenceUndo,
-} from "./modelReferenceDraft.js";
+import { applyReference, undoReference, type ReferenceUndo } from "./modelReferenceDraft.js";
 import { ModelDefaults, ProviderOverview } from "./ProviderOverview.js";
 import { useAccounts, accountLabel } from "./providerAccounts.js";
 import { ProviderAuthentication } from "./ProviderAuthentication.js";
+import { FormField } from "../../ui/FormField.js";
 import "./model-connections.css";
 import "./provider-directory.css";
 
 const retained = new WeakMap<PakkaConnection, Draft>();
-const describe = (e: unknown) =>
-  e instanceof Error ? e.message : "请检查输入。";
+const describe = (e: unknown) => (e instanceof Error ? e.message : "请检查输入。");
 type Control = ReturnType<typeof useModelConnections>;
 export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
   const state = useModelConnections(props.ui, props.bindings);
@@ -62,11 +53,7 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
           <h1>提供商与模型</h1>
         </div>
         <div className="actions">
-          <button
-            type="button"
-            disabled={state.busy}
-            onClick={() => void state.refresh(false)}
-          >
+          <button type="button" disabled={state.busy} onClick={() => void state.refresh(false)}>
             重新读取配置
           </button>
           <button
@@ -86,9 +73,7 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
           {state.error}
         </p>
       )}
-      {(!state.view || state.pageFeedback) && state.message && (
-        <p role="status">{state.message}</p>
-      )}
+      {(!state.view || state.pageFeedback) && state.message && <p role="status">{state.message}</p>}
       {state.pending && (
         <section className="surface flow compact">
           <p>
@@ -137,18 +122,14 @@ function ConnectionEditor({
         model: "",
       },
   );
-  const [draft, setDraft] = useState<Draft | null>(
-    () => retained.get(bindings) ?? null,
-  );
+  const [draft, setDraft] = useState<Draft | null>(() => retained.get(bindings) ?? null);
   const [search, setSearch] = useState(""),
     [compatFilter, setCompatFilter] = useState(""),
     [mobileList, setMobileList] = useState(!draft),
     [error, setError] = useState(""),
     [next, setNext] = useState<Target | null>(null),
     [reset, setReset] = useState(0);
-  const [referenceUndo, setReferenceUndo] = useState<ReferenceUndo | null>(
-    null,
-  );
+  const [referenceUndo, setReferenceUndo] = useState<ReferenceUndo | null>(null);
   const [referenceMessage, setReferenceMessage] = useState("");
   const panel = useRef<HTMLHeadingElement>(null),
     nav = useRef<HTMLInputElement>(null);
@@ -165,18 +146,14 @@ function ConnectionEditor({
     isOverride = layer === "override" || layer === "new-override";
   const currentDraft: Draft = draft ?? { target, base, changes };
   const readBase =
-    layer === "new-definition" || layer === "new-override" || create
-      ? undefined
-      : ctx.base;
+    layer === "new-definition" || layer === "new-override" || create ? undefined : ctx.base;
   const data = applyFields(readBase, changes);
   const stale = base.version !== view.version,
     locked = state.busy || !!state.pending,
     missing =
       !create &&
       ((!Object.hasOwn(ctx.providers, provider) &&
-        !(
-          builtin && ["provider", "connection", "new-override"].includes(layer)
-        )) ||
+        !(builtin && ["provider", "connection", "new-override"].includes(layer))) ||
         (layer === "definition" && ctx.matches.length !== 1) ||
         (layer === "override" && ctx.base === undefined));
   const catalog = useConnectionCatalog(
@@ -186,20 +163,15 @@ function ConnectionEditor({
     "",
     state.epoch + directoryEpoch,
   );
-  const rows =
-      catalog?.models.filter((m) => m.provider === provider.trim()) ?? [],
+  const rows = catalog?.models.filter((m) => m.provider === provider.trim()) ?? [],
     matches = rows.filter((m) => m.id === model.trim()),
     item = matches.find((m) => m.type === "chat");
   const nonChat =
-    isModel &&
-    ((matches.length > 0 && !item) ||
-      (data.type !== undefined && data.type !== "chat"));
+    isModel && ((matches.length > 0 && !item) || (data.type !== undefined && data.type !== "chat"));
   const apis = rows.filter((m) => m.type === "chat").map((m) => m.api);
   const api = isOverride
     ? (item?.api ?? "")
-    : String(
-        data.api ?? (isModel ? ctx.config.api : undefined) ?? item?.api ?? "",
-      );
+    : String(data.api ?? (isModel ? ctx.config.api : undefined) ?? item?.api ?? "");
   const overrides = record(ctx.config.modelOverrides);
   function retain(value: Draft | null) {
     setDraft(value);
@@ -253,30 +225,18 @@ function ConnectionEditor({
   const compatApi = !isModel && compatFilter ? compatFilter : api;
   const form: ModelForm = {
     regular: (p) => {
-      const c = controls.find(
-        (c) => JSON.stringify(c.path) === JSON.stringify(p),
-      );
-      return regularLeaf(
-        { provider: !isModel, nonChat, compatApi },
-        p,
-        valueAt(data, p),
-        c,
-      );
+      const c = controls.find((c) => JSON.stringify(c.path) === JSON.stringify(p));
+      return regularLeaf({ provider: !isModel, nonChat, compatApi }, p, valueAt(data, p), c);
     },
     value: (p) => valueAt(data, p),
-    change: (p) =>
-      controls.find((c) => JSON.stringify(c.path) === JSON.stringify(p)),
+    change: (p) => controls.find((c) => JSON.stringify(c.path) === JSON.stringify(p)),
     protected: (p) => managed(base, [...ctx.path, ...p]),
     set: (p, v, text, problem) => {
       state.clearFeedback();
       try {
         const full = [...ctx.path, ...p];
         if (text !== undefined)
-          checkNativeText(
-            full,
-            v && typeof v === "object" ? "json" : "text",
-            text,
-          );
+          checkNativeText(full, v && typeof v === "object" ? "json" : "text", text);
         try {
           if (create || layer.startsWith("new-")) {
             if (managed(base, full)) throw Error("此字段或其子项由宿主管理。");
@@ -284,16 +244,11 @@ function ConnectionEditor({
           } else {
             publicEdit(
               base,
-              v === undefined
-                ? { path: full, remove: true }
-                : { path: full, value: v },
+              v === undefined ? { path: full, remove: true } : { path: full, value: v },
             );
           }
         } catch (e) {
-          if (
-            p.at(-1) === "baseUrl" &&
-            String(describe(e)).startsWith("请输入")
-          )
+          if (p.at(-1) === "baseUrl" && String(describe(e)).startsWith("请输入"))
             problem = describe(e);
           else throw e;
         }
@@ -303,10 +258,7 @@ function ConnectionEditor({
           valueAt(readBase, p),
         );
         retain(
-          fields.changes.length ||
-            fields.inputs?.length ||
-            create ||
-            layer.startsWith("new-")
+          fields.changes.length || fields.inputs?.length || create || layer.startsWith("new-")
             ? { ...currentDraft, ...fields }
             : null,
         );
@@ -327,18 +279,34 @@ function ConnectionEditor({
   const save = (validateOnly: boolean) => {
     try {
       if (stale || !draft) return;
-      void state.save(
-        base.version,
-        prepareDraft(draft, catalog, builtin),
-        validateOnly,
-        (id) => retain({ ...draft, requestId: id }),
+      void state.save(base.version, prepareDraft(draft, catalog, builtin), validateOnly, (id) =>
+        retain({ ...draft, requestId: id }),
       );
     } catch (e) {
       setError(describe(e));
     }
   };
-  const collision =
-    create && provider.trim() && Object.hasOwn(providers, provider.trim());
+  const collision = create && provider.trim() && Object.hasOwn(providers, provider.trim());
+  const providerIssue =
+    create && draft
+      ? !provider.trim()
+        ? "请填写提供商 ID。"
+        : collision
+          ? "此提供商已配置，请打开原对象。"
+          : layer === "new-provider" && (builtin || rows.length > 0)
+            ? "目录已有此提供商，请从提供商列表打开；自定义代理请使用独立 ID。"
+            : undefined
+      : undefined;
+  const modelIssue =
+    draft && (layer === "new-provider" || layer === "new-definition")
+      ? !model.trim()
+        ? "请填写完整模型 ID。"
+        : layer === "new-definition" &&
+            (ctx.matches.length > 0 ||
+              catalog?.models.some((m) => m.provider === provider.trim() && m.id === model.trim()))
+          ? "已有同名模型，请编辑原定义或覆盖目录模型。"
+          : undefined
+      : undefined;
   const overrideChoices = rows.filter(
     (m) =>
       m.type === "chat" &&
@@ -350,9 +318,7 @@ function ConnectionEditor({
     model: id,
     layer,
   });
-  const allIds = [
-    ...new Set([...Object.keys(providers), ...accounts.rows.map((p) => p.id)]),
-  ];
+  const allIds = [...new Set([...Object.keys(providers), ...accounts.rows.map((p) => p.id)])];
   const accountsById = new Map(accounts.rows.map((p) => [p.id, p]));
   const visibleProviders = allIds.filter((id) =>
     `${id} ${record(providers[id]).name ?? ""} ${accountsById.get(id)?.name ?? ""}`
@@ -373,10 +339,7 @@ function ConnectionEditor({
     );
   return (
     <div className="connection-layout" data-list={mobileList}>
-      <aside
-        className="connection-nav surface flow compact"
-        aria-label="提供商列表"
-      >
+      <aside className="connection-nav surface flow compact" aria-label="提供商列表">
         <h2>提供商</h2>
         {mobileList && draft && (
           <button
@@ -394,9 +357,7 @@ function ConnectionEditor({
           type="button"
           className="primary-action"
           disabled={locked}
-          onClick={() =>
-            navigate({ layer: "new-provider", provider: "", model: "" })
-          }
+          onClick={() => navigate({ layer: "new-provider", provider: "", model: "" })}
         >
           新建自定义提供商
         </button>
@@ -438,9 +399,7 @@ function ConnectionEditor({
                               })
                         }
                       >
-                        <strong>
-                          {String(record(providers[id]).name ?? p?.name ?? id)}
-                        </strong>
+                        <strong>{String(record(providers[id]).name ?? p?.name ?? id)}</strong>
                         {p?.builtin && <small>{accountLabel(p)}</small>}
                       </button>
                     );
@@ -451,9 +410,7 @@ function ConnectionEditor({
           })}
         </div>
         {!visibleProviders.length && (
-          <small className="muted">
-            {search ? "未找到匹配的提供商。" : "尚未配置提供商。"}
-          </small>
+          <small className="muted">{search ? "未找到匹配的提供商。" : "尚未配置提供商。"}</small>
         )}
         {view.load !== "ready" && <small>配置尚未加载。</small>}
       </aside>
@@ -494,9 +451,7 @@ function ConnectionEditor({
             locked={locked}
             select={(l, id = "") =>
               navigate(
-                l === "new-provider"
-                  ? { layer: l, provider: "", model: "" }
-                  : targetFor(l, id),
+                l === "new-provider" ? { layer: l, provider: "", model: "" } : targetFor(l, id),
               )
             }
             changed={() => tickAccounts((n) => n + 1)}
@@ -504,17 +459,11 @@ function ConnectionEditor({
           />
         ) : (
           <>
-            <div
-              className="connection-savebar"
-              role="group"
-              aria-label="配置保存"
-            >
+            <div className="connection-savebar" role="group" aria-label="配置保存">
               <div className="connection-save-status">
                 <strong>
                   {isModel ? "模型配置" : "提供商配置"} ·{" "}
-                  {isModel
-                    ? `${provider} / ${model || "新模型"}`
-                    : provider || "新提供商"}
+                  {isModel ? `${provider} / ${model || "新模型"}` : provider || "新提供商"}
                 </strong>
                 <small role="status">
                   {state.busy
@@ -537,7 +486,11 @@ function ConnectionEditor({
                     {(!state.pageFeedback && state.error) || error}
                   </small>
                 )}
-                {issue && <small>{issue}</small>}
+                {issue && (
+                  <small role="alert" className="error-text">
+                    {issue}
+                  </small>
+                )}
                 {stale && <small>配置版本已变化，请复核当前修改。</small>}
                 {missing && <small>此对象已不可编辑，请重新选择。</small>}
               </div>
@@ -591,43 +544,33 @@ function ConnectionEditor({
                   </h2>
                   {isModel && model && <strong>{model}</strong>}
                 </div>
-                {isModel &&
-                  !nonChat &&
-                  bindings.serviceFeatures.includes("model-reference") && (
-                    <ModelReferenceSearch
-                      key={JSON.stringify(target)}
-                      ui={ui}
-                      connection={bindings}
-                      draft={currentDraft}
-                      api={api}
-                      disabled={
-                        locked ||
-                        !!next ||
-                        stale ||
-                        missing ||
-                        (layer === "new-override" && !model)
+                {isModel && !nonChat && bindings.serviceFeatures.includes("model-reference") && (
+                  <ModelReferenceSearch
+                    key={JSON.stringify(target)}
+                    ui={ui}
+                    connection={bindings}
+                    draft={currentDraft}
+                    api={api}
+                    disabled={
+                      locked || !!next || stale || missing || (layer === "new-override" && !model)
+                    }
+                    onApply={(source, fields) => {
+                      try {
+                        const result = applyReference(currentDraft, source, fields);
+                        retain(result.draft);
+                        setReferenceUndo(result.undo);
+                        setReferenceMessage(
+                          `已应用 ${fields.length} 项，尚未保存 · ${source.provider} / ${source.id}`,
+                        );
+                        state.clearFeedback();
+                        setError("");
+                        setReset((n) => n + 1);
+                      } catch (reason) {
+                        setError(describe(reason));
                       }
-                      onApply={(source, fields) => {
-                        try {
-                          const result = applyReference(
-                            currentDraft,
-                            source,
-                            fields,
-                          );
-                          retain(result.draft);
-                          setReferenceUndo(result.undo);
-                          setReferenceMessage(
-                            `已应用 ${fields.length} 项，尚未保存 · ${source.provider} / ${source.id}`,
-                          );
-                          state.clearFeedback();
-                          setError("");
-                          setReset((n) => n + 1);
-                        } catch (reason) {
-                          setError(describe(reason));
-                        }
-                      }}
-                    />
-                  )}
+                    }}
+                  />
+                )}
               </header>
               <p className="muted connection-purpose">
                 {layer === "new-provider"
@@ -686,10 +629,7 @@ function ConnectionEditor({
                       disabled={locked || stale || missing || !!next}
                       onClick={() => {
                         try {
-                          const result = undoReference(
-                            currentDraft,
-                            referenceUndo,
-                          );
+                          const result = undoReference(currentDraft, referenceUndo);
                           retain(result.draft);
                           setReferenceUndo(null);
                           setReferenceMessage(
@@ -712,9 +652,7 @@ function ConnectionEditor({
                 <div className="draft-guard" role="alert">
                   <p>当前对象有未保存草稿。切换前请选择：</p>
                   <div className="actions">
-                    <button onClick={() => setNext(null)}>
-                      保留草稿，继续编辑
-                    </button>
+                    <button onClick={() => setNext(null)}>保留草稿，继续编辑</button>
                     <button onClick={() => open(next)}>放弃草稿并切换</button>
                   </div>
                 </div>
@@ -724,11 +662,7 @@ function ConnectionEditor({
                   配置版本已变化。草稿仍是原版本，不能直接保存；请复核后放弃旧草稿并按完整身份重新编辑。
                 </p>
               )}
-              {missing && (
-                <p role="alert">
-                  当前文档中目标缺失或身份不唯一，不能按旧位置编辑。
-                </p>
-              )}
+              {missing && <p role="alert">当前文档中目标缺失或身份不唯一，不能按旧位置编辑。</p>}
               <fieldset
                 className="flow editor-fields"
                 disabled={locked || !!next || stale || missing}
@@ -737,26 +671,27 @@ function ConnectionEditor({
                 {create && (
                   <>
                     <h3>连接信息</h3>
-                    <label className="field">
-                      提供商 ID
-                      <input
-                        aria-label="提供商 ID"
-                        placeholder={
-                          layer === "new-provider"
-                            ? "例如 my-provider"
-                            : "目录中的提供商 ID"
-                        }
-                        value={provider}
-                        onChange={(e) =>
-                          changeTarget("provider", e.target.value)
-                        }
-                      />
-                    </label>
-                    <small className="muted">
-                      {layer === "new-provider"
-                        ? "在 Pakka 中标识这个连接；模型会以此 ID 分组。"
-                        : "使用目录中原有的完整 ID。"}
-                    </small>
+                    <FormField
+                      label="提供商 ID"
+                      required
+                      hint={
+                        layer === "new-provider"
+                          ? "在 Pakka 中标识这个连接；模型会以此 ID 分组。"
+                          : "使用目录中原有的完整 ID。"
+                      }
+                      error={providerIssue}
+                    >
+                      {(control) => (
+                        <input
+                          {...control}
+                          placeholder={
+                            layer === "new-provider" ? "例如 my-provider" : "目录中的提供商 ID"
+                          }
+                          value={provider}
+                          onChange={(e) => changeTarget("provider", e.target.value)}
+                        />
+                      )}
+                    </FormField>
                     {layer === "new-provider" && (
                       <TextField
                         form={form}
@@ -777,8 +712,7 @@ function ConnectionEditor({
                       >
                         打开已配置提供商 {provider.trim()}
                       </button>
-                    ) : layer === "new-provider" &&
-                      (builtin || rows.length > 0) ? (
+                    ) : layer === "new-provider" && (builtin || rows.length > 0) ? (
                       <button
                         onClick={() =>
                           navigate({
@@ -793,8 +727,7 @@ function ConnectionEditor({
                     ) : (
                       provider.trim() &&
                       catalog &&
-                      (!catalog.ready ||
-                        (layer === "provider-override" && !rows.length)) && (
+                      (!catalog.ready || (layer === "provider-override" && !rows.length)) && (
                         <small className="muted">
                           {catalog.ready
                             ? "当前目录未找到该提供商。"
@@ -806,14 +739,8 @@ function ConnectionEditor({
                 )}
                 {layer === "connection" && (
                   <>
-                    <button onClick={() => navigate(targetFor("provider"))}>
-                      返回模型列表
-                    </button>
-                    {builtin && (
-                      <p>
-                        编辑内置连接可能产生意外影响。代理连接请新建独立提供商。
-                      </p>
-                    )}
+                    <button onClick={() => navigate(targetFor("provider"))}>返回模型列表</button>
+                    {builtin && <p>编辑内置连接可能产生意外影响。代理连接请新建独立提供商。</p>}
                     {!builtin && account && (
                       <ProviderAuthentication
                         c={bindings}
@@ -832,13 +759,15 @@ function ConnectionEditor({
                   </button>
                 )}
                 {layer === "new-definition" ? (
-                  <label className="field">
-                    新增模型 ID
-                    <input
-                      value={model}
-                      onChange={(e) => changeTarget("model", e.target.value)}
-                    />
-                  </label>
+                  <FormField label="新增模型 ID" required error={modelIssue}>
+                    {(control) => (
+                      <input
+                        {...control}
+                        value={model}
+                        onChange={(e) => changeTarget("model", e.target.value)}
+                      />
+                    )}
+                  </FormField>
                 ) : layer === "new-override" && !model ? (
                   <Selector
                     label="选择目录模型（完整 ID）"
@@ -868,20 +797,12 @@ function ConnectionEditor({
                   (layer === "definition" ||
                     layer === "override" ||
                     (layer === "new-override" && model)) &&
-                  !matches.length && (
-                    <small className="muted">当前目录未找到该模型。</small>
-                  )}
-                {layer === "new-override" &&
-                  catalog?.ready &&
-                  !overrideChoices.length && (
-                    <small className="muted">
-                      此提供商没有可添加覆盖的聊天模型。
-                    </small>
-                  )}
+                  !matches.length && <small className="muted">当前目录未找到该模型。</small>}
+                {layer === "new-override" && catalog?.ready && !overrideChoices.length && (
+                  <small className="muted">此提供商没有可添加覆盖的聊天模型。</small>
+                )}
                 {isOverride && item && (
-                  <small className="muted">
-                    目录模型协议：{protocolLabel(item.api)}
-                  </small>
+                  <small className="muted">目录模型协议：{protocolLabel(item.api)}</small>
                 )}
                 {nonChat ? (
                   <p>非 chat 或未知类型，保留原配置，不使用聊天参数表单。</p>
@@ -898,45 +819,37 @@ function ConnectionEditor({
                       <>
                         {layer !== "provider-override" &&
                           protos(
-                            isModel
-                              ? "模型级 API"
-                              : create
-                                ? "聊天协议"
-                                : "新增模型的默认协议",
+                            isModel ? "模型级 API" : create ? "聊天协议" : "新增模型的默认协议",
                           )}
                         <TextField
                           form={form}
                           path={["baseUrl"]}
                           label={isModel ? "模型 Base URL" : "Base URL"}
-                          placeholder={
-                            create ? "https://api.example.com/v1" : undefined
-                          }
+                          placeholder={create ? "https://api.example.com/v1" : undefined}
                         />
                         <small className="muted">
-                          使用服务方提供的 API 基础地址；localhost 指 Pakka
-                          所在机器。
+                          使用服务方提供的 API 基础地址；localhost 指 Pakka 所在机器。
                         </small>
                       </>
                     )}
                     {layer === "new-provider" && (
                       <section className="flow compact connection-first-model">
                         <h3>首个模型</h3>
-                        <label className="field">
-                          模型 ID
-                          <input
-                            aria-label="模型 ID"
-                            placeholder="服务方提供的完整模型 ID"
-                            value={model}
-                            onChange={(e) =>
-                              changeTarget("model", e.target.value)
-                            }
-                          />
-                        </label>
-                        <small className="muted">
-                          与提供商一起保存，使用上方的协议和 Base
-                          URL。创建后可查找模型配置、设置 Thinking
-                          和上下文长度。
-                        </small>
+                        <FormField
+                          label="模型 ID"
+                          required
+                          hint="与提供商一起保存，使用上方的协议和 Base URL。创建后可查找模型配置、设置 Thinking 和上下文长度。"
+                          error={modelIssue}
+                        >
+                          {(control) => (
+                            <input
+                              {...control}
+                              placeholder="服务方提供的完整模型 ID"
+                              value={model}
+                              onChange={(e) => changeTarget("model", e.target.value)}
+                            />
+                          )}
+                        </FormField>
                       </section>
                     )}
                     {(!create || layer === "new-provider") && (
@@ -986,11 +899,7 @@ function ConnectionEditor({
                   {controls.map((c) => (
                     <li key={JSON.stringify(c.path)}>
                       <code>
-                        {c.path
-                          .map((part) =>
-                            part === "baseUrl" ? "Base URL" : part,
-                          )
-                          .join(" / ")}{" "}
+                        {c.path.map((part) => (part === "baseUrl" ? "Base URL" : part)).join(" / ")}{" "}
                         ·{" "}
                         {c.error
                           ? "待修正"
@@ -1006,11 +915,7 @@ function ConnectionEditor({
                         type="button"
                         disabled={locked}
                         onClick={() => {
-                          const left = discardField(
-                            draft,
-                            c.path,
-                            valueAt(readBase, c.path),
-                          );
+                          const left = discardField(draft, c.path, valueAt(readBase, c.path));
                           retain(
                             left.changes.length ||
                               left.inputs?.length ||
@@ -1030,9 +935,7 @@ function ConnectionEditor({
                 <div className="actions">
                   <button
                     type="button"
-                    disabled={
-                      locked || !editCount || stale || missing || !!next
-                    }
+                    disabled={locked || !editCount || stale || missing || !!next}
                     onClick={() => save(true)}
                   >
                     校验配置

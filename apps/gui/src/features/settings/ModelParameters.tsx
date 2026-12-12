@@ -1,18 +1,8 @@
 import { Selector } from "@astryxdesign/core/Selector";
 import { useId, useState } from "react";
-import {
-  compatFor,
-  LEVELS,
-  ProtocolField,
-  usesSampling,
-} from "./ProtocolField.js";
-import {
-  jsonValue,
-  record,
-  type FieldControl,
-  type Json,
-  type Path,
-} from "./modelFields.js";
+import { FormField } from "../../ui/FormField.js";
+import { compatFor, LEVELS, ProtocolField, usesSampling } from "./ProtocolField.js";
+import { jsonValue, record, type FieldControl, type Json, type Path } from "./modelFields.js";
 
 export interface ModelForm {
   regular(path: Path): boolean;
@@ -41,11 +31,21 @@ export function TextField({
     managed = form.protected(path);
   if (!form.regular(path)) return <small>{label}：见原生参数</small>;
   return (
-    <div className="field">
-      <label className="field">
-        {label}
+    <FormField
+      label={label}
+      error={change?.error}
+      action={
+        restore &&
+        value !== undefined && (
+          <button type="button" disabled={managed} onClick={() => form.set(path, undefined)}>
+            恢复「{label}」默认值
+          </button>
+        )
+      }
+    >
+      {(control) => (
         <input
-          aria-label={label}
+          {...control}
           disabled={managed}
           value={change?.text ?? String(value ?? "")}
           placeholder={managed ? "由宿主管理" : (placeholder ?? "使用原生规则")}
@@ -54,23 +54,12 @@ export function TextField({
               v = text.trim();
             if (!v) form.set(path, undefined, text);
             else if (!numeric) form.set(path, v, text);
-            else if (Number.isFinite(Number(v)) && Number(v) >= 0)
-              form.set(path, Number(v), text);
+            else if (Number.isFinite(Number(v)) && Number(v) >= 0) form.set(path, Number(v), text);
             else form.set(path, undefined, text, "请输入非负有限数值。");
           }}
         />
-      </label>
-      {restore && value !== undefined && (
-        <button
-          type="button"
-          disabled={managed}
-          onClick={() => form.set(path, undefined)}
-        >
-          恢复「{label}」默认值
-        </button>
       )}
-      {change?.error && <small role="alert">{change.error}</small>}
-    </div>
+    </FormField>
   );
 }
 function Choice({
@@ -98,16 +87,9 @@ function Choice({
     />
   );
 }
-function boolField(
-  form: ModelForm,
-  path: Path,
-  label: string,
-  yes = "开",
-  no = "关",
-) {
+function boolField(form: ModelForm, path: Path, label: string, yes = "开", no = "关") {
   const value = form.value(path);
-  if (!form.regular(path))
-    return <small key={label}>{label}：见原生参数</small>;
+  if (!form.regular(path)) return <small key={label}>{label}：见原生参数</small>;
   return (
     <Choice
       key={label}
@@ -145,12 +127,7 @@ export function Compatibility({
       <summary>{provider ? "提供商兼容性设置" : "模型兼容性设置"}</summary>
       <div className="flow compact">
         {provider && (
-          <ProtocolField
-            label="按协议查看"
-            value={protocol}
-            onChange={setFilter}
-            apis={apis}
-          />
+          <ProtocolField label="按协议查看" value={protocol} onChange={setFilter} apis={apis} />
         )}
         {Object.keys(fields).length === 0 && (
           <p>{protocol ? "此协议暂无可编辑的常用兼容项。" : "未指定协议。"}</p>
@@ -159,8 +136,7 @@ export function Compatibility({
           {Object.entries(fields).map(([key, options]) => {
             const path = ["compat", key],
               v = form.value(path);
-            if (!form.regular(path))
-              return <p key={key}>{key}：其他已配置值，见原生参数</p>;
+            if (!form.regular(path)) return <p key={key}>{key}：其他已配置值，见原生参数</p>;
             return options === true ? (
               boolField(form, path, key)
             ) : (
@@ -175,48 +151,22 @@ export function Compatibility({
             );
           })}
         </div>
-        {!!other.length && (
-          <p>其他已配置项：{other.join("、")}（原生参数可查看）</p>
-        )}
+        {!!other.length && <p>其他已配置项：{other.join("、")}（原生参数可查看）</p>}
       </div>
     </details>
   );
 }
-export function ModelParameters({
-  form,
-  api,
-}: {
-  form: ModelForm;
-  api: string;
-}) {
+export function ModelParameters({ form, api }: { form: ModelForm; api: string }) {
   const input = form.value(["input"]),
     reasoning = form.value(["reasoning"]);
   return (
     <>
       <div className="form-grid">
-        <TextField
-          form={form}
-          path={["contextWindow"]}
-          label="上下文窗口"
-          restore
-          numeric
-        />
-        <TextField
-          form={form}
-          path={["maxTokens"]}
-          label="最大输出 token"
-          restore
-          numeric
-        />
+        <TextField form={form} path={["contextWindow"]} label="上下文窗口" restore numeric />
+        <TextField form={form} path={["maxTokens"]} label="最大输出 token" restore numeric />
         <Choice
           label="输入能力"
-          value={
-            Array.isArray(input)
-              ? input.includes("image")
-                ? "image"
-                : "text"
-              : ""
-          }
+          value={Array.isArray(input) ? (input.includes("image") ? "image" : "text") : ""}
           disabled={!form.regular(["input"]) || form.protected(["input"])}
           choices={[
             ["", "继承"],
@@ -226,11 +176,7 @@ export function ModelParameters({
           onChange={(v) =>
             form.set(
               ["input"],
-              v === "image"
-                ? ["text", "image"]
-                : v === "text"
-                  ? ["text"]
-                  : undefined,
+              v === "image" ? ["text", "image"] : v === "text" ? ["text"] : undefined,
             )
           }
         />
@@ -239,9 +185,7 @@ export function ModelParameters({
         <summary>Thinking Levels</summary>
         <div className="flow compact">
           {boolField(form, ["reasoning"], "支持 Thinking", "支持", "不支持")}
-          {reasoning === false && (
-            <p>已关闭 Thinking，映射保留但当前不生效。</p>
-          )}
+          {reasoning === false && <p>已关闭 Thinking，映射保留但当前不生效。</p>}
           <ThinkingLevelMap form={form} />
         </div>
       </details>
@@ -255,13 +199,7 @@ export function ModelParameters({
             ["cacheRead", "缓存读取"],
             ["cacheWrite", "缓存写入"],
           ].map(([k, label]) => (
-            <TextField
-              key={k}
-              form={form}
-              path={["cost", k!]}
-              label={label!}
-              numeric
-            />
+            <TextField key={k} form={form} path={["cost", k!]} label={label!} numeric />
           ))}
         </div>
       </details>
@@ -272,9 +210,7 @@ function ThinkingLevelMap({ form }: { form: ModelForm }) {
   const id = useId();
   return (
     <>
-      <p className="muted">
-        留空使用原生规则。取消禁用后恢复继承，也可直接输入新的请求值。
-      </p>
+      <p className="muted">留空使用原生规则。取消禁用后恢复继承，也可直接输入新的请求值。</p>
       <table className="thinking-map" aria-label="Thinking 级别映射">
         <thead>
           <tr>
@@ -313,11 +249,7 @@ function ThinkingLevelMap({ form }: { form: ModelForm }) {
                         aria-describedby={error ? `${row}-error` : undefined}
                         disabled={managed}
                         placeholder={
-                          managed
-                            ? "由宿主管理"
-                            : value === null
-                              ? "此级别已禁用"
-                              : "使用原生规则"
+                          managed ? "由宿主管理" : value === null ? "此级别已禁用" : "使用原生规则"
                         }
                         value={typeof value === "string" ? value : ""}
                         onChange={(e) => {
@@ -326,9 +258,7 @@ function ThinkingLevelMap({ form }: { form: ModelForm }) {
                             path,
                             text || undefined,
                             undefined,
-                            text && !text.trim()
-                              ? "请求值不能全为空白。"
-                              : undefined,
+                            text && !text.trim() ? "请求值不能全为空白。" : undefined,
                           );
                         }}
                       />
@@ -344,9 +274,7 @@ function ThinkingLevelMap({ form }: { form: ModelForm }) {
                         aria-label={`禁用 ${level} 级别`}
                         disabled={managed}
                         checked={value === null}
-                        onChange={(e) =>
-                          form.set(path, e.target.checked ? null : undefined)
-                        }
+                        onChange={(e) => form.set(path, e.target.checked ? null : undefined)}
                       />
                       禁用此级别
                     </label>
@@ -395,15 +323,7 @@ function Sampling({ form, api }: { form: ModelForm; api: string }) {
     </details>
   );
 }
-function SamplingRows({
-  form,
-  path,
-  label,
-}: {
-  form: ModelForm;
-  path: Path;
-  label: string;
-}) {
+function SamplingRows({ form, path, label }: { form: ModelForm; path: Path; label: string }) {
   const [name, setName] = useState(""),
     [error, setError] = useState(""),
     list = useId();
@@ -415,16 +335,12 @@ function SamplingRows({
         const leaf = [...path, key],
           v = values[key],
           change = form.change(leaf),
-          type =
-            v === null ? "null" : typeof v === "object" ? "json" : typeof v;
+          type = v === null ? "null" : typeof v === "object" ? "json" : typeof v;
         if (!form.regular(leaf)) return <p key={key}>{key} · 见原生参数</p>;
         if (form.protected(leaf)) return <p key={key}>{key} · 由宿主管理</p>;
         function update(type: string, text: string) {
           try {
-            if (
-              type === "number" &&
-              (!text.trim() || !Number.isFinite(Number(text)))
-            )
+            if (type === "number" && (!text.trim() || !Number.isFinite(Number(text))))
               throw Error("请输入有限数值，可为负数。");
             const next =
               type === "string"
@@ -481,46 +397,41 @@ function SamplingRows({
               />
             ) : (
               type !== "null" && (
-                <label className="field">
-                  {key} 值
-                  <input
-                    value={
-                      change?.text ??
-                      (type === "json" ? JSON.stringify(v) : String(v))
-                    }
-                    onChange={(e) => update(type, e.target.value)}
-                  />
-                </label>
+                <FormField label={`${key} 值`} error={change?.error}>
+                  {(control) => (
+                    <input
+                      {...control}
+                      value={change?.text ?? (type === "json" ? JSON.stringify(v) : String(v))}
+                      onChange={(e) => update(type, e.target.value)}
+                    />
+                  )}
+                </FormField>
               )
             )}
-            {change?.error && <small role="alert">{change.error}</small>}
-            <button onClick={() => form.set(leaf, undefined)}>
-              恢复 {key} 继承
-            </button>
+            {(type === "boolean" || type === "null") && change?.error && (
+              <small role="alert">{change.error}</small>
+            )}
+            <button onClick={() => form.set(leaf, undefined)}>恢复 {key} 继承</button>
           </div>
         );
       })}
       <div className="actions">
-        <label className="field">
-          {label}参数键
-          <input
-            list={list}
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              setError("");
-            }}
-            placeholder="例如 temperature"
-          />
-        </label>
+        <FormField label={`${label}参数键`} error={error} alertError>
+          {(control) => (
+            <input
+              {...control}
+              list={list}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              placeholder="例如 temperature"
+            />
+          )}
+        </FormField>
         <datalist id={list}>
-          {[
-            "temperature",
-            "top_p",
-            "frequency_penalty",
-            "presence_penalty",
-            "seed",
-          ].map((k) => (
+          {["temperature", "top_p", "frequency_penalty", "presence_penalty", "seed"].map((k) => (
             <option key={k}>{k}</option>
           ))}
         </datalist>
@@ -539,7 +450,6 @@ function SamplingRows({
           添加{label}参数
         </button>
       </div>
-      {error && <small role="alert">{error}</small>}
     </section>
   );
 }

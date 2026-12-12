@@ -885,6 +885,7 @@ function ConnectionEditor({
                 auth={
                   account ? (
                     <ProviderAuthentication
+                      key={JSON.stringify([bindings.identity, account.id])}
                       c={bindings}
                       p={account}
                       changed={() => tickAccounts((n) => n + 1)}

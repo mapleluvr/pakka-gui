@@ -8,6 +8,7 @@ mod local_commands;
 mod management_commands;
 use management_commands::*;
 mod os_interaction;
+mod provider_link;
 mod state;
 use local_commands::*;
 use pakka_gui_host_core::{
@@ -264,6 +265,13 @@ pub fn run() {
             }
         }))
     };
+    // Only gui_open_provider_link may hand off a provider notice.
+    #[cfg(not(all(windows, debug_assertions, feature = "dev-driver")))]
+    let builder = builder.plugin(
+        tauri_plugin_opener::Builder::new()
+            .open_js_links_on_click(false)
+            .build(),
+    );
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
@@ -323,6 +331,7 @@ pub fn run() {
             gui_pair_uri_parse,
             gui_exchange_and_vault_token,
             gui_native_request,
+            provider_link::gui_open_provider_link,
             gui_native_fetch_asset,
             gui_native_stream,
             gui_stream_cancel,

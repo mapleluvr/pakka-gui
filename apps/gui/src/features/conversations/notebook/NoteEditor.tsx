@@ -1,7 +1,8 @@
 import { ContentPreview } from "../TextContent.js";
 import { UiIcon } from "@pakka/webui-sdk/icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ContentRef, ConversationNote } from "@pakka/protocol/webui";
+import { FormErrorSummary, FormField } from "../../../ui/FormField.js";
 import {
   ContentRefPreview,
   dirty,
@@ -9,6 +10,38 @@ import {
   type NoteDraft,
   type NotebookBindings,
 } from "./ContentRefPreview.js";
+
+export interface NoteErrors {
+  title?: string;
+  body?: string;
+}
+
+export function validateNoteDraft(draft: Pick<NoteDraft, "title" | "body">): {
+  errors: NoteErrors;
+  summary?: string;
+} {
+  const errors: NoteErrors = {};
+  const failing: string[] = [];
+  if (draft.title.length > 240) {
+    errors.title = "笔记标题不能超过 240 个字符。";
+    failing.push("笔记标题");
+  }
+  if (!draft.body.trim()) {
+    errors.body = "请填写笔记正文。";
+    failing.push("笔记正文");
+  } else if (draft.body.length > 32768) {
+    errors.body = "笔记正文不能超过 32768 个字符。";
+    failing.push("笔记正文");
+  }
+  if (failing.length > 0) {
+    return {
+      errors,
+      summary: `无法保存笔记，请修正以下字段：${failing.join("、")}。`,
+    };
+  }
+  return { errors };
+}
+
 export function NoteEditor({
   draft,
   reading,
@@ -41,10 +74,25 @@ export function NoteEditor({
   open: (r: ContentRef) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
-  const conflict =
-    !!draft.base &&
-    server !== undefined &&
-    draft.base.version !== server?.version;
+  const [fieldErrors, setFieldErrors] = useState<NoteErrors>({});
+  const [submitSummary, setSubmitSummary] = useState<string | null>(null);
+  useEffect(() => {
+    setFieldErrors({});
+    setSubmitSummary(null);
+  }, [draft.id]);
+  const conflict = !!draft.base && server !== undefined && draft.base.version !== server?.version;
+  const handleSave = () => {
+    const result = validateNoteDraft(draft);
+    if (result.summary) {
+      setFieldErrors(result.errors);
+      setSubmitSummary(result.summary);
+      if (reading && result.errors.body) setReading(false);
+      return;
+    }
+    setFieldErrors({});
+    setSubmitSummary(null);
+    save();
+  };
   return (
     <div className="note-editor">
       <nav>
@@ -52,9 +100,7 @@ export function NoteEditor({
           <UiIcon name="chevron" className="note-back" />
           全部笔记
         </button>
-        <button onClick={() => setReading(!reading)}>
-          {reading ? "编辑正文" : "预览"}
-        </button>
+        <button onClick={() => setReading(!reading)}>{reading ? "编辑正文" : "预览"}</button>
         {server && edit && (
           <button onClick={pin}>
             <UiIcon name="pin" />
@@ -63,37 +109,64 @@ export function NoteEditor({
         )}
       </nav>
       <div className="note-editor-content">
-        <input
-          className="note-title"
-          aria-label="笔记标题"
-          placeholder="标题（可选）"
-          maxLength={240}
-          readOnly={!edit || locked}
-          value={draft.title}
-          onChange={(e) => change({ ...draft, title: e.target.value })}
-        />
+        <FormErrorSummary message={submitSummary} />
+        <FormField
+          label="笔记标题"
+          hint="可选，最多 240 个字符。"
+          error={fieldErrors.title}
+          className="note-field"
+        >
+          {(control) => (
+            <input
+              {...control}
+              className="note-title"
+              placeholder="标题（可选）"
+              maxLength={240}
+              readOnly={!edit || locked}
+              value={draft.title}
+              onChange={(e) => {
+                change({ ...draft, title: e.target.value });
+                if (fieldErrors.title) {
+                  setFieldErrors((prev) => ({ ...prev, title: undefined }));
+                }
+                if (submitSummary) setSubmitSummary(null);
+              }}
+            />
+          )}
+        </FormField>
         {reading ? (
           <ContentPreview text={draft.body} format="markdown" />
         ) : (
-          <textarea
-            className="note-body"
-            aria-label="笔记正文"
-            placeholder="写下值得留下的想法…"
-            maxLength={32768}
-            value={draft.body}
-            readOnly={!edit || locked}
-            onChange={(e) => change({ ...draft, body: e.target.value })}
-          />
+          <FormField
+            label="笔记正文"
+            required
+            hint="必填，最多 32768 个字符。"
+            error={fieldErrors.body}
+            className="note-field"
+          >
+            {(control) => (
+              <textarea
+                {...control}
+                className="note-body"
+                placeholder="写下值得留下的想法…"
+                maxLength={32768}
+                value={draft.body}
+                readOnly={!edit || locked}
+                onChange={(e) => {
+                  change({ ...draft, body: e.target.value });
+                  if (fieldErrors.body) {
+                    setFieldErrors((prev) => ({ ...prev, body: undefined }));
+                  }
+                  if (submitSummary) setSubmitSummary(null);
+                }}
+              />
+            )}
+          </FormField>
         )}
         {draft.sources.map((r, i) => (
           <aside className="note-source" key={i}>
             <small>来源 · 可见片段摘录</small>
-            <ContentRefPreview
-              source={r}
-              bindings={bindings}
-              open={open}
-              revision={revision}
-            />
+            <ContentRefPreview source={r} bindings={bindings} open={open} revision={revision} />
           </aside>
         ))}
         {conflict && (
@@ -110,9 +183,7 @@ export function NoteEditor({
               <pre>{server?.body ?? "原笔记已删除"}</pre>
             </details>
             {server && (
-              <button onClick={() => change({ ...draft, base: server })}>
-                以当前版本继续编辑
-              </button>
+              <button onClick={() => change({ ...draft, base: server })}>以当前版本继续编辑</button>
             )}
           </section>
         )}
@@ -124,22 +195,13 @@ export function NoteEditor({
         </small>
         {edit && (
           <>
-            <button
-              disabled={locked}
-              onClick={() => (draft.base ? setConfirm(true) : remove())}
-            >
+            <button disabled={locked} onClick={() => (draft.base ? setConfirm(true) : remove())}>
               {draft.base ? "删除" : "丢弃草稿"}
             </button>
             <button
               className="note-primary"
-              disabled={
-                locked ||
-                conflict ||
-                !dirty(draft) ||
-                !draft.body.trim() ||
-                server === undefined
-              }
-              onClick={save}
+              disabled={locked || conflict || !dirty(draft) || server === undefined}
+              onClick={handleSave}
             >
               保存笔记
             </button>

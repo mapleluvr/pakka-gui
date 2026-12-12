@@ -35,9 +35,7 @@ const basename = (path: string) =>
     .split(/[\\/]/u)
     .at(-1) || path;
 function breadcrumbs(path: string) {
-  const root = path.match(
-    /^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|\/)/u,
-  )?.[0];
+  const root = path.match(/^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|\/)/u)?.[0];
   if (!root) return [{ label: path, path }];
   const separator = path.includes("\\") ? "\\" : "/";
   let current = root.replace(/[\\/]+$/u, "");
@@ -62,6 +60,9 @@ export function DirectoryField({
   value,
   onChange,
   disabled,
+  required = false,
+  description,
+  error: fieldError,
 }: {
   ui: UiContext;
   connection: PakkaConnection;
@@ -69,6 +70,9 @@ export function DirectoryField({
   value: string;
   onChange(path: string): void;
   disabled: boolean;
+  required?: boolean;
+  description?: string;
+  error?: string | null;
 }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<PocketDirectoryView | null>(null);
@@ -93,12 +97,7 @@ export function DirectoryField({
   }, [view?.path, open]);
   useEffect(
     () => () => pending.current?.abort(),
-    [
-      connection,
-      target?.sessionId,
-      target?.conversationId,
-      target?.incarnation,
-    ],
+    [connection, target?.sessionId, target?.conversationId, target?.incarnation],
   );
   const close = () => {
     pending.current?.abort();
@@ -112,10 +111,7 @@ export function DirectoryField({
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    const signal = AbortSignal.any([
-      requestSignal(ui.signal, connection),
-      controller.signal,
-    ]);
+    const signal = AbortSignal.any([requestSignal(ui.signal, connection), controller.signal]);
     setBusy(true);
     setError(null);
     try {
@@ -125,10 +121,7 @@ export function DirectoryField({
           : { op: "creation.directories", ...(path ? { path } : {}) },
         { signal },
       );
-      if (
-        result.kind !== "directories" &&
-        result.kind !== "creation.directories"
-      )
+      if (result.kind !== "directories" && result.kind !== "creation.directories")
         throw new Error("未收到目录列表。");
       if (signal.aborted || pending.current !== controller) return;
       if (back) setHistory((rows) => rows.slice(0, -1));
@@ -138,8 +131,7 @@ export function DirectoryField({
       setAddress(result.view.path);
       setFilter("");
     } catch (reason) {
-      if (!signal.aborted && pending.current === controller)
-        setError(describeFailure(reason));
+      if (!signal.aborted && pending.current === controller) setError(describeFailure(reason));
     } finally {
       if (pending.current === controller) {
         setBusy(false);
@@ -157,6 +149,9 @@ export function DirectoryField({
         value={value}
         onChange={onChange}
         isDisabled={disabled}
+        isRequired={required}
+        description={description}
+        status={fieldError ? { type: "error", message: fieldError } : undefined}
         autoComplete="off"
         controlClassName="touch-control"
       />
@@ -255,20 +250,14 @@ export function DirectoryField({
             </button>
           </div>
           {view && (
-            <nav
-              ref={trail}
-              className="directory-breadcrumbs"
-              aria-label="当前位置"
-            >
+            <nav ref={trail} className="directory-breadcrumbs" aria-label="当前位置">
               {breadcrumbs(view.path).map((part, index) => (
                 <span key={part.path}>
                   {index > 0 && <UiIcon name="chevron" />}
                   <button
                     type="button"
                     disabled={busy}
-                    aria-current={
-                      part.path === view.path ? "location" : undefined
-                    }
+                    aria-current={part.path === view.path ? "location" : undefined}
                     title={part.path}
                     onClick={() => void browse(part.path)}
                   >
@@ -281,11 +270,7 @@ export function DirectoryField({
           <div className="directory-picker-body">
             <aside className="directory-locations" aria-label="常用位置">
               <p>位置</p>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void browse("")}
-              >
+              <button type="button" disabled={busy} onClick={() => void browse("")}>
                 <FolderIcon />
                 <span>获准位置</span>
               </button>
@@ -300,9 +285,7 @@ export function DirectoryField({
                 >
                   <FolderIcon />
                   <span>
-                    {/^[a-z]:[\\/]?$/iu.test(path) || path === "/"
-                      ? path
-                      : basename(path)}
+                    {/^[a-z]:[\\/]?$/iu.test(path) || path === "/" ? path : basename(path)}
                   </span>
                 </button>
               ))}
@@ -316,11 +299,7 @@ export function DirectoryField({
                   onChange={(event) => setFilter(event.target.value)}
                   placeholder="筛选当前目录"
                 />
-                <span>
-                  {view
-                    ? `${directories.length}${view.truncated ? "+" : ""} 个`
-                    : ""}
-                </span>
+                <span>{view ? `${directories.length}${view.truncated ? "+" : ""} 个` : ""}</span>
               </div>
               {error && (
                 <div className="directory-error" role="alert">
@@ -335,12 +314,7 @@ export function DirectoryField({
                   </div>
                 </div>
               )}
-              <div
-                className="directory-list"
-                role="region"
-                aria-label="子目录"
-                aria-busy={busy}
-              >
+              <div className="directory-list" role="region" aria-label="子目录" aria-busy={busy}>
                 {busy ? (
                   <p className="directory-empty" role="status">
                     <UiIcon name="spinner" />
@@ -368,27 +342,21 @@ export function DirectoryField({
                 )}
               </div>
               {view?.truncated && (
-                <p className="directory-limit">
-                  仅显示部分目录。可在上方输入完整路径继续定位。
-                </p>
+                <p className="directory-limit">仅显示部分目录。可在上方输入完整路径继续定位。</p>
               )}
             </div>
           </div>
           <footer className="directory-picker-footer">
             <div className="directory-selection">
               <span>将选择</span>
-              <strong title={view?.path}>
-                {view?.path ?? "请选择一个可访问的目录"}
-              </strong>
+              <strong title={view?.path}>{view?.path ?? "请选择一个可访问的目录"}</strong>
               <small>确认后回到表单，保存时生效</small>
             </div>
             <div className="directory-picker-actions">
               <Button label="取消" variant="ghost" onClick={close} />
               <Button
                 label="选择此目录"
-                isDisabled={
-                  disabled || busy || !view || !!error || address !== view.path
-                }
+                isDisabled={disabled || busy || !view || !!error || address !== view.path}
                 onClick={() => {
                   if (view) {
                     onChange(view.path);

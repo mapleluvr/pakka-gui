@@ -1,10 +1,10 @@
 import { Selector } from "@astryxdesign/core/Selector";
+import { FormField } from "../../ui/FormField.js";
 import { nativeText, nativeValueType } from "./nativeFieldValues.js";
 import { nativeRemoved, nativeSummary, type NativeRow } from "./nativeRows.js";
 import type { NativeValueType } from "./modelFields.js";
 
-const focusValue = (node: HTMLButtonElement | null) =>
-  node?.focus({ preventScroll: true });
+const focusValue = (node: HTMLButtonElement | null) => node?.focus({ preventScroll: true });
 
 export const initialText: Record<NativeValueType, string> = {
   text: "",
@@ -38,17 +38,19 @@ export function NativeCreate({
   const { name: key, type } = entry;
   return (
     <>
-      <label className="field">
-        参数键
-        <input
-          autoFocus
-          data-native-input
-          value={key}
-          onChange={(e) => {
-            change({ ...entry, name: e.target.value });
-          }}
-        />
-      </label>
+      <FormField label="参数键">
+        {(control) => (
+          <input
+            {...control}
+            autoFocus
+            data-native-input
+            value={key}
+            onChange={(e) => {
+              change({ ...entry, name: e.target.value });
+            }}
+          />
+        )}
+      </FormField>
       <Selector
         label="参数类型"
         value={type}
@@ -60,11 +62,7 @@ export function NativeCreate({
         presentation="adaptive"
         controlClassName="touch-control"
       />
-      <button
-        type="button"
-        disabled={!key.trim()}
-        onClick={() => add(key, type)}
-      >
+      <button type="button" disabled={!key.trim()} onClick={() => add(key, type)}>
         创建参数
       </button>
     </>
@@ -85,8 +83,7 @@ export function NativeValueEditor({
     type = change?.nativeType ?? nativeValueType(value),
     text = change?.text ?? nativeText(value),
     removed = nativeRemoved(row);
-  const imageLimit =
-    path.length === 3 && path[0] === "inputLimits" && path[1] === "images";
+  const imageLimit = path.length === 3 && path[0] === "inputLimits" && path[1] === "images";
   const description = !imageLimit
     ? null
     : path[2] === "maxPerMessage"
@@ -113,33 +110,39 @@ export function NativeValueEditor({
               presentation="adaptive"
               controlClassName="touch-control"
             />
+          ) : type === "null" ? (
+            <div className="field">
+              <span className="field-label">{names[type]}</span>
+              <output>null</output>
+            </div>
           ) : (
-            <label className="field">
-              {names[type]}
-              {type === "null" ? (
-                <output>null</output>
-              ) : type === "json" || type === "text" ? (
-                <textarea
-                  autoFocus
-                  data-native-input
-                  aria-label="本层值"
-                  aria-invalid={!!change?.error}
-                  rows={type === "json" ? 4 : 2}
-                  value={text}
-                  onChange={(e) => input(type, e.target.value)}
-                />
-              ) : (
-                <input
-                  autoFocus
-                  data-native-input
-                  aria-label="本层值"
-                  inputMode="decimal"
-                  aria-invalid={!!change?.error}
-                  value={text}
-                  onChange={(e) => input(type, e.target.value)}
-                />
-              )}
-            </label>
+            <FormField
+              label={`${names[type]}（本层值）`}
+              hint={description ?? undefined}
+              error={change?.error}
+            >
+              {(control) =>
+                type === "json" || type === "text" ? (
+                  <textarea
+                    {...control}
+                    autoFocus
+                    data-native-input
+                    rows={type === "json" ? 4 : 2}
+                    value={text}
+                    onChange={(e) => input(type, e.target.value)}
+                  />
+                ) : (
+                  <input
+                    {...control}
+                    autoFocus
+                    data-native-input
+                    inputMode="decimal"
+                    value={text}
+                    onChange={(e) => input(type, e.target.value)}
+                  />
+                )
+              }
+            </FormField>
           )}
           <details>
             <summary>更改值类型</summary>
@@ -164,7 +167,7 @@ export function NativeValueEditor({
           </details>
         </>
       )}
-      {change?.error && (
+      {(removed || type === "boolean" || type === "null") && change?.error && (
         <p className="error-text" role="alert">
           {change.error}
         </p>
@@ -173,9 +176,7 @@ export function NativeValueEditor({
         <div className="native-original">
           <p>
             原值：
-            {Array.isArray(original)
-              ? nativeText(original)
-              : nativeSummary(original)}
+            {Array.isArray(original) ? nativeText(original) : nativeSummary(original)}
           </p>
           <button type="button" onClick={undo}>
             撤销此项修改

@@ -308,12 +308,34 @@
   }
 }
 @media (max-width: 420px) {
-  .shell-top-bar .conversation-top-actions {
-    justify-content: flex-start;
-    scroll-behavior: smooth;
+  /* Keep the menu reachable without horizontal scrolling. Its first two
+     entries duplicate the standalone usage and refresh controls. */
+  .shell-top-bar .conversation-top-actions > .usage-desktop-entry,
+  .shell-top-bar .conversation-top-actions > button[aria-label="刷新对话记录"] {
+    display: none !important;
   }
-  .shell-top-bar .conversation-top-actions > * {
-    flex-shrink: 0;
+  .shell-top-bar .conversation-reference .usage-mobile-entry {
+    display: inline-flex !important;
+  }
+  /* Six 44px reading actions fit on the second row. Keep the node's
+     Mods control next to the node and title in the first row. */
+  .shell-top-bar[data-reading="true"] {
+    grid-template-columns: 44px auto minmax(0, 1fr) auto;
+  }
+  .shell-top-bar[data-reading="true"] .shell-reading-tools {
+    display: contents;
+  }
+  .shell-reading-tools .shell-mods {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .shell-reading-tools .shell-top-actions {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .shell-top-bar .conversation-top-actions {
+    min-width: 100%;
+    justify-content: space-between;
   }
   .shell-top-bar .conversation-reference[open] .reference-content {
     position: fixed;

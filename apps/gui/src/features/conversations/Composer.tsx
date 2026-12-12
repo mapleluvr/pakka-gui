@@ -47,9 +47,11 @@ function ScopedComposer({
   onSubmitted,
   disabled,
   running,
+  feedbackTarget,
   settingsTarget,
   stopTarget,
 }: {
+  feedbackTarget: HTMLElement | null;
   settingsTarget: HTMLElement | null;
   stopTarget(element: HTMLDivElement | null): void;
   ui: UiContext;
@@ -234,9 +236,8 @@ function ScopedComposer({
     if (!element) return;
     // Measure wrapping at the compact width so expanding cannot make the
     // same text collapse again on the next ResizeObserver callback.
-    const probe = element.cloneNode() as HTMLTextAreaElement;
-    probe.removeAttribute("id");
-    probe.removeAttribute("placeholder");
+    const probe = document.createElement("textarea");
+    probe.rows = 1;
     probe.setAttribute("aria-hidden", "true");
     probe.tabIndex = -1;
     probe.disabled = true;
@@ -262,9 +263,10 @@ function ScopedComposer({
       const actionWidth =
         controls.reduce((sum, width) => sum + width, 0) +
         Math.max(0, controls.length - 1) * (parseFloat(getComputedStyle(actions).columnGap) || 0);
-      const compactWidth = matchMedia("(max-width: 700px)").matches
-        ? width
-        : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
+      const compactWidth =
+        form.getBoundingClientRect().width <= 700
+          ? width
+          : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
       probe.style.width = `${compactWidth}px`;
       probe.value = draft;
       const style = getComputedStyle(element);
@@ -275,9 +277,12 @@ function ScopedComposer({
       setMultiline(
         draft.length > 0 && (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
       );
+      const limit = Math.min(240, innerHeight * 0.28);
+      element.style.overflowY = "hidden";
       element.style.height = "0px";
-      element.style.height =
-        Math.min(element.scrollHeight, Math.min(240, innerHeight * 0.28)) + "px";
+      const needed = Math.max(singleLine, element.scrollHeight) + 1;
+      element.style.height = Math.min(Math.ceil(needed), limit) + "px";
+      if (needed > limit) element.style.overflowY = "auto";
     };
     update();
     let lastWidth = element.clientWidth;
@@ -304,6 +309,7 @@ function ScopedComposer({
   const modelLabel = config.configuration?.current?.model ?? "选择模型";
   return (
     <section className="composer flow" aria-label="Conversation 输入">
+      {feedbackTarget && delivery.feedback && createPortal(delivery.feedback, feedbackTarget)}
       {settingsTarget &&
         createPortal(
           <ConversationSettings
@@ -333,6 +339,28 @@ function ScopedComposer({
           />
         </div>
       )}
+      {running &&
+        !!draft.trim() &&
+        !draft.trimStart().startsWith("/") &&
+        !delivery.pending &&
+        !extensionCommand.pending && (
+          <div className="active-draft">
+            {(["steer", "followUp"] as const).map((value) => (
+              <button
+                type="button"
+                key={value}
+                disabled={cannotSend}
+                title={inputModeDescription[value]}
+                onClick={() => {
+                  input.current?.focus({ preventScroll: true });
+                  void submit(value);
+                }}
+              >
+                {inputModeLabel[value]}
+              </button>
+            ))}
+          </div>
+        )}
       <form
         className="floating-composer"
         data-multiline={multiline || undefined}
@@ -390,7 +418,7 @@ function ScopedComposer({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             rows={1}
-            placeholder="Where all miracles begin."
+            placeholder={running ? "写下补充或后续任务…" : "输入消息或命令…"}
             autoComplete="off"
             onKeyDown={(event) => {
               if (
@@ -403,8 +431,11 @@ function ScopedComposer({
                 !event.nativeEvent.isComposing &&
                 event.nativeEvent.keyCode !== 229
               ) {
+                // While busy, keep ordinary drafts editable. Only an explicit
+                // mode or a dedicated button can submit a second message.
+                if (running && mode === "prompt") return;
                 event.preventDefault();
-                if (!running || mode !== "prompt") void submit();
+                void submit();
               }
             }}
           />
@@ -496,8 +527,8 @@ function ScopedComposer({
             isLabelHidden
             value={draft}
             onChange={setDraft}
-            rows={14}
-            placeholder="Where all miracles begin."
+            rows={6}
+            placeholder="输入消息或命令…"
           />
           <div className="actions">
             <Button

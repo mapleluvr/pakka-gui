@@ -76,6 +76,7 @@
   flex: none;
 }
 .message-input-status {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -240,7 +241,9 @@
     gap: 2px;
   }
 }
-.conversation-reading-controls:has(> .conversation-follow-controls:empty) {
+.conversation-reading-controls:has(> .conversation-follow-controls:empty):has(
+    > .composer-feedback:empty
+  ) {
   display: none;
 }
 .conversation-reading-controls {
@@ -667,6 +670,7 @@ details[open] > summary > .activity-chevron {
 }
 .message-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -688,6 +692,9 @@ details[open] > summary > .activity-chevron {
 .original-search-controls > :first-child {
   flex: 1;
   min-width: 0;
+}
+.message-actions {
+  margin-inline-start: auto;
 }
 .message-actions,
 .entry-actions {
@@ -783,6 +790,7 @@ details[open] > summary > .activity-chevron {
 }
 .conversation-reading .message-label {
   display: flex;
+  margin-bottom: 0;
   align-items: center;
   gap: 10px;
   font-size: 0.9rem;

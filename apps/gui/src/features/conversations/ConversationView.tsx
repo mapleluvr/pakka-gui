@@ -53,11 +53,18 @@ export function ConversationView({
   const [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLElement>(null);
   function closeUsage() {
     setUsageOpen(false);
-    requestAnimationFrame(() => usageTrigger.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const trigger = usageTrigger.current?.getClientRects().length
+        ? usageTrigger.current
+        : menuTrigger.current;
+      trigger?.focus({ preventScroll: true });
+    });
   }
   const [settingsTarget, setSettingsTarget] = useState<HTMLDivElement | null>(null);
+  const [feedbackTarget, setFeedbackTarget] = useState<HTMLDivElement | null>(null);
   const [stopTarget, setStopTarget] = useState<HTMLDivElement | null>(null);
   const [searchTarget, setSearchTarget] = useState<HTMLDivElement | null>(null);
   const personal = usePeopleSettings(bindings).mode === "personal";
@@ -220,7 +227,12 @@ export function ConversationView({
           )}
           <div ref={setSettingsTarget} className="conversation-settings-control" />
           <details className="conversation-reference">
-            <summary className="reader-action" aria-label="对话操作" title="对话操作">
+            <summary
+              ref={menuTrigger}
+              className="reader-action"
+              aria-label="对话操作"
+              title="对话操作"
+            >
               <MoreIcon />
             </summary>
             <div className="reference-content">
@@ -238,7 +250,11 @@ export function ConversationView({
               <button
                 className="reader-action"
                 type="button"
-                onClick={() => setRefresh((value) => value + 1)}
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  menuTrigger.current?.focus({ preventScroll: true });
+                  setRefresh((value) => value + 1);
+                }}
               >
                 <ReadingIcon name="refresh" />
                 刷新对话记录
@@ -340,6 +356,14 @@ export function ConversationView({
                   }
                   located={located}
                   clearLocated={() => setLocated(null)}
+                  canStart={
+                    history?.status === "loaded" &&
+                    !before &&
+                    !page.entriesTruncated &&
+                    !running &&
+                    !error &&
+                    !loading
+                  }
                   entries={page.entries}
                   inputs={resolution?.status === "loaded" ? inputs : null}
                   processingLive={
@@ -355,34 +379,37 @@ export function ConversationView({
                   connection={bindings}
                   conversation={reference}
                 />
-                <div className="history-footer">
-                  <span className="muted">
-                    {before ? "较早历史" : "最近保存的历史"} · {page.entries.length} 条
-                  </span>
-                  <div className="actions">
-                    <Button
-                      label="返回最新"
-                      variant="ghost"
-                      isDisabled={!before}
-                      onClick={() => {
-                        setBefore(undefined);
-                        setRefresh((value) => value + 1);
-                      }}
-                    />
-                    <Button
-                      label="更早历史"
-                      variant="ghost"
-                      isDisabled={!page.entriesTruncated || !page.olderBeforeId}
-                      onClick={() => setBefore(page.olderBeforeId)}
-                    />
+                {(before || (page.entriesTruncated && page.olderBeforeId)) && (
+                  <div className="history-footer">
+                    <span className="muted">{before ? "较早历史" : "最近保存的历史"}</span>
+                    <div className="actions">
+                      {before && (
+                        <Button
+                          label="返回最新"
+                          variant="ghost"
+                          onClick={() => {
+                            setBefore(undefined);
+                            setRefresh((value) => value + 1);
+                          }}
+                        />
+                      )}
+                      {page.entriesTruncated && page.olderBeforeId && (
+                        <Button
+                          label="更早历史"
+                          variant="ghost"
+                          onClick={() => setBefore(page.olderBeforeId)}
+                        />
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
           </ReadingState>
         </div>
       </section>
       <div className="conversation-reading-controls">
+        <div className="composer-feedback" role="status" ref={setFeedbackTarget} />
         <nav
           ref={setReadingControls}
           className="conversation-follow-controls"
@@ -393,6 +420,7 @@ export function ConversationView({
         <footer className="compose-pane">
           <div className="conversation-compose">
             <Composer
+              feedbackTarget={feedbackTarget}
               settingsTarget={settingsTarget}
               stopTarget={setStopTarget}
               ui={ui}

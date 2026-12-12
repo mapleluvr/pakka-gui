@@ -68,7 +68,7 @@ export function PickerDefaultAction({
             <Button label="保留原默认" variant="ghost" onClick={onCancel} />
           </div>
         </>
-      ) : (
+      ) : choices.length > 0 && canSet ? (
         <>
           <div className="actions">
             {model && (
@@ -106,7 +106,7 @@ export function PickerDefaultAction({
             只切换当前对话。
           </p>
         </>
-      )}
+      ) : null}
       {message && <p role="status">{message}</p>}
       {error && (
         <p className="error-text" role="alert">

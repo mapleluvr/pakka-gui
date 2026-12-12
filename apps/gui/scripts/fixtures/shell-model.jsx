@@ -166,16 +166,45 @@ const registry = {
   onClose: () => () => {},
   hasInstance: (id) => state.instances.some((v) => v.id === id),
 };
-function RetainedTool() {
+function RetainedTools() {
   const [count, setCount] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  function action(handler) {
+    return (event) => {
+      event.currentTarget.closest("details")?.removeAttribute("open");
+      handler((v) => v + 1);
+    };
+  }
   return (
-    <IconButton
-      label="用量与调用"
-      data-count={count}
-      onClick={() => setCount((v) => v + 1)}
-      variant="ghost"
-      icon={<UiIcon name="menu" />}
-    />
+    <div className="conversation-top-actions" data-count={count} data-refresh={refresh}>
+      <IconButton
+        className="reader-action usage-desktop-entry"
+        label="用量与调用"
+        onClick={action(setCount)}
+        variant="ghost"
+        icon={<UiIcon name="menu" />}
+      />
+      {["阅读宽度", "搜索对话", "刷新对话记录", "我的输入", "笔记与置顶", "目录与 preset"].map((label) => (
+        <IconButton
+          key={label}
+          label={label}
+          variant="ghost"
+          onClick={label === "刷新对话记录" ? action(setRefresh) : undefined}
+          icon={<UiIcon name="menu" />}
+        />
+      ))}
+      <details className="conversation-reference">
+        <summary className="reader-action" aria-label="对话操作">
+          <UiIcon name="menu" />
+        </summary>
+        <div className="reference-content">
+          <button className="reader-action usage-mobile-entry" onClick={action(setCount)}>
+            用量与调用
+          </button>
+          <button className="reader-action" onClick={action(setRefresh)}>刷新对话记录</button>
+        </div>
+      </details>
+    </div>
   );
 }
 function Fixture() {
@@ -230,25 +259,7 @@ function Fixture() {
                   ui={readingUi}
                   title={<h1 title={readingView.title}>{readingView.title}</h1>}
                 >
-                  <div className="conversation-top-actions">
-                    <RetainedTool />
-                    {[
-                      "阅读宽度",
-                      "搜索对话",
-                      "刷新对话记录",
-                      "我的输入",
-                      "笔记与置顶",
-                      "目录与 preset",
-                      "更多操作",
-                    ].map((label) => (
-                      <IconButton
-                        key={label}
-                        label={label}
-                        variant="ghost"
-                        icon={<UiIcon name="menu" />}
-                      />
-                    ))}
-                  </div>
+                  <RetainedTools />
                 </ShellConversationSlots>
                 <p>阅读正文</p>
               </div>

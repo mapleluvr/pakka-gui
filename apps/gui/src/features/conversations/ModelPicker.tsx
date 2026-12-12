@@ -291,6 +291,7 @@ export function ModelPicker({
                   {error && (
                     <div className="flow compact">
                       <p role="alert" className="error-text">
+                        {!page && currentModel && <>当前对话模型为 {currentModel}。 </>}
                         {error}
                       </p>
                       <Button
@@ -386,26 +387,24 @@ export function ModelPicker({
                   />
                 )}
                 <div className="actions">
-                  <Button
+                  {offset > 0 && <Button
                     label="上一页"
                     variant="ghost"
-                    isDisabled={offset === 0}
                     onClick={() => {
                       setPage(null);
                       setOffset((value) => Math.max(0, value - 40));
                       setRevision(page?.revision);
                     }}
-                  />
-                  <Button
+                  />}
+                  {page && page.nextOffset !== null && <Button
                     label="下一页"
                     variant="ghost"
-                    isDisabled={!page || page.nextOffset === null}
                     onClick={() => {
                       setPage(null);
                       setOffset(page?.nextOffset ?? 0);
                       setRevision(page?.revision);
                     }}
-                  />
+                  />}
                   <Button label="取消" variant="ghost" onClick={close} />
                 </div>
               </LayoutFooter>

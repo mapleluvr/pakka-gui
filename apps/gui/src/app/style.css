@@ -11,6 +11,7 @@
   --app-muted: var(--color-text-secondary);
   --app-line: var(--color-border);
   --app-accent: var(--color-text-accent);
+  --app-focus-ring: var(--color-focus-ring, var(--color-text-accent));
   font-family: var(--reading-font, var(--font-family-body));
   color: var(--app-text);
   background: var(--app-background);
@@ -86,7 +87,7 @@ button,
     summary,
     [role="separator"]
   ):focus-visible {
-    outline: 2px solid var(--app-accent, Highlight);
+    outline: 2px solid var(--app-focus-ring, var(--app-accent, Highlight));
     outline-offset: 2px;
   }
 }
@@ -569,7 +570,10 @@ summary {
   left: 16px;
   padding: 12px;
   z-index: 200;
-  background: white;
+  background: var(--color-background-surface);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
 }
 .skip-link:focus {
   top: 12px;

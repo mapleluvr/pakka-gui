@@ -17,6 +17,14 @@
   --palette-pine: #ffc44f;
   --palette-mugwort: #5ecd8c;
 }
+:root:where(:not([data-pakka-palette]), [data-pakka-palette="neutral"]),
+:root:where(:not([data-pakka-palette]), [data-pakka-palette="neutral"])
+  [data-astryx-theme="neutral"] {
+  --color-background-muted: light-dark(#e2e2e2, #303030);
+  --color-border: light-dark(#767676, #858585);
+  --color-border-emphasized: light-dark(#525252, #a3a3a3);
+  --color-focus-ring: var(--color-text-accent);
+}
 :root:where([data-pakka-palette]:not([data-pakka-palette="neutral"])),
 :root:where([data-pakka-palette]:not([data-pakka-palette="neutral"]))
   [data-astryx-theme="neutral"] {
@@ -39,7 +47,7 @@
   --color-text-primary: var(--palette-text);
   --color-text-secondary: color-mix(
     in srgb,
-    var(--palette-text) 85%,
+    var(--palette-text) 94%,
     var(--palette-background)
   );
   --color-text-disabled: color-mix(
@@ -66,14 +74,15 @@
   --color-icon-accent: var(--color-text-accent);
   --color-border: color-mix(
     in srgb,
-    var(--palette-text) 22%,
+    var(--palette-text) 68%,
     var(--palette-background)
   );
   --color-border-emphasized: color-mix(
     in srgb,
-    var(--palette-text) 45%,
+    var(--palette-text) 80%,
     var(--palette-background)
   );
+  --color-focus-ring: var(--color-text-accent);
   --color-track: var(--color-border-emphasized);
   --color-skeleton: var(--color-neutral);
   --color-tint-hover: var(--palette-text);
@@ -153,16 +162,17 @@
   --color-accent-muted: #264d73;
   --color-text-secondary: color-mix(
     in srgb,
-    var(--palette-paper) 90%,
+    var(--palette-paper) 94%,
     var(--palette-ink)
   );
 }
 :root[data-pakka-palette="pine"],
 :root[data-pakka-palette="pine"] [data-astryx-theme="neutral"] {
-  --color-text-accent: var(--palette-pine);
-  --color-icon-accent: var(--palette-pine);
+  --color-text-accent: light-dark(var(--color-accent), var(--palette-pine));
+  --color-icon-accent: light-dark(var(--color-accent), var(--palette-pine));
   --color-accent: #326749;
   --color-on-accent: #fff;
+  --color-focus-ring: var(--color-text-accent);
   --color-accent-muted: color-mix(
     in srgb,
     var(--palette-mugwort) 18%,

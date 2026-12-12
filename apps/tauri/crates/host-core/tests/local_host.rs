@@ -131,6 +131,30 @@ async fn explicit_environment_persists_and_early_exit_preserves_logs() {
     ));
     assert!(read_logs(&p, 4096).unwrap().contains("early-exit"));
     assert!(read_logs(&p, 4).unwrap().len() <= 4);
+    let cases = [
+        ("PAKKA_PORT_IN_USE: details", HostError::PortInUse),
+        (
+            "PAKKA_PROFILE_MISMATCH: private",
+            HostError::ProfileMismatch,
+        ),
+        ("PAKKA_CONFIG_MISSING: details", HostError::ConfigMissing),
+        (
+            "other: PAKKA_PORT_IN_USE: private",
+            HostError::LocalSpawnFailed,
+        ),
+    ];
+    for (line, expected) in cases {
+        fs::write(&entry, format!("console.error('{line}'); process.exit(1)")).unwrap();
+        let result = supervisor.start(&p, &config, dir.path().to_str()).await;
+        assert_eq!(result.err().unwrap(), expected);
+    }
+    assert_eq!(
+        read_logs(&p, 4096)
+            .unwrap()
+            .matches("=== Pakka GUI")
+            .count(),
+        1 + cases.len()
+    );
     assert!(matches!(
         resolve_node(&LocalHostEnvConfig {
             node_path: Some(dir.path().join("missing-node").to_string_lossy().into()),

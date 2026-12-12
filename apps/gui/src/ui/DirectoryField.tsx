@@ -135,7 +135,7 @@ export function DirectoryField({
       setAddress(result.view.path);
       setFilter("");
     } catch (reason) {
-      if (!signal.aborted && pending.current === controller) setError(describeFailure(reason));
+      if (!signal.aborted && pending.current === controller) setError(describeFailure(reason, "read"));
     } finally {
       if (pending.current === controller) {
         setBusy(false);

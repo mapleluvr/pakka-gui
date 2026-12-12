@@ -257,6 +257,36 @@ test("P2-A regression: switching from Node A to Node B (or A->B->A) while awaiti
     }).draft,
     "shared-for-node-A",
   );
+  const deliver = (selectedConvKey) =>
+    executeShareDelivery(
+      {
+        workspaces: store.workspaces,
+        getSnapshot: store.snapshot,
+        selectionEpoch: store.selectionEpoch,
+        selectNode: store.selectNode,
+        ackShareItem: async () => {
+          throw "TRANSPORT_OUTCOME_UNKNOWN";
+        },
+        jumpToNodeConversation: async () => {
+          throw Error("should not navigate");
+        },
+      },
+      { text: "ticket", targetNodeId: nodeB, selectedConvKey, activeShareId: "share-2" },
+    );
+  await assert.rejects(deliver("sess_B::conv_B"), /已写入.*草稿.*未确认.*重复/);
+  assert.equal(
+    store.workspaces.get({
+      nodeId: nodeB,
+      personId: "person-b",
+      sessionId: "sess_B",
+      conversationId: "conv_B",
+    }).draft,
+    "ticket",
+  );
+  store.snapshot().activeConnection.workbench.request = async () => {
+    throw "TRANSPORT_OUTCOME_UNKNOWN";
+  };
+  await assert.rejects(deliver(""), /未写入.*重新读取/);
   store.dispose();
 });
 

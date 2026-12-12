@@ -195,7 +195,7 @@ export function ModelPicker({
         if (!signal.aborted) setPage(result.page);
       })
       .catch((reason) => {
-        if (!signal.aborted) setError(describeFailure(reason));
+        if (!signal.aborted) setError(describeFailure(reason, "read"));
       });
     return () => controller.abort();
   }, [connection, ui, query, offset, revision, refresh]);

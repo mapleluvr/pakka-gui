@@ -156,7 +156,7 @@ export function ModelReferenceSearch({
         q.offset ? [...old, ...result.models] : [...result.models],
       );
     } catch (reason) {
-      if (!signal.aborted) setError(describeFailure(reason));
+      if (!signal.aborted) setError(describeFailure(reason, "read"));
     } finally {
       if (request.current === controller) {
         setBusy(false);

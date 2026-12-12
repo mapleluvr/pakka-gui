@@ -61,7 +61,7 @@ export function OriginalContent({
       await action(signal);
     } catch (reason) {
       if (!signal.aborted) {
-        setError(describeFailure(reason));
+        setError(describeFailure(reason, "read"));
         setMatch(null);
         setChunk(null);
       }

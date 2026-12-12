@@ -140,7 +140,7 @@ export function InputActivity({
       } catch (reason) {
         if (!signal.aborted) {
           setPage(null);
-          setReadError(describeFailure(reason));
+          setReadError(describeFailure(reason, "read"));
         }
       } finally {
         if (!signal.aborted) setReading(false);
@@ -270,7 +270,7 @@ export function InputActivity({
         );
       if (alive()) setRefresh((value) => value + 1);
     } catch (reason) {
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError(describeFailure(reason, "read"));
     } finally {
       admission.current = false;
       if (alive()) setBusy(false);

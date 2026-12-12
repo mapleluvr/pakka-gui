@@ -110,7 +110,7 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
           setListing(null);
           setSessions(null);
           setNavigation(null);
-          setError(describeFailure(reason));
+          setError(describeFailure(reason, "read"));
         }
       })
       .finally(() => {
@@ -755,7 +755,7 @@ export function WorkspaceView({ ui, bindings }: UiViewProps<PakkaConnection>) {
                     }
                   })
                   .catch((reason) => {
-                    if (alive()) setError(describeFailure(reason));
+                    if (alive()) setError(describeFailure(reason, "read"));
                   })
                   .finally(() => {
                     if (alive()) setResolving(false);

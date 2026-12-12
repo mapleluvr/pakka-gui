@@ -180,14 +180,30 @@ impl LocalState {
             Some(cwd) => format!("\n工作目录：{cwd}"),
             None => String::new(),
         };
+        let writer_target =
+            if let ("stopped", Some(session)) = (snap.state.as_str(), snap.session_id.as_deref()) {
+                let config = self.registry.lock().config();
+                WriterTarget::capture(&p, &config, session)
+                    .await
+                    .ok()
+                    .map(Box::new)
+            } else {
+                None
+            };
+        let check_note = if writer_target.is_some() {
+            "\n若启动失败，将用同一 CLI 只读核对原会话的写入占用。释放占用需另行确认。"
+        } else {
+            ""
+        };
         Ok(StartPlan::ConfirmSpawn {
             title: "启动本机 Pakka 实例".into(),
             message: format!(
-                "允许在本机后台启动并连接 Pakka 实例「{}」？\n\n数据目录：{}{cwd_note}",
+                "允许在本机后台启动并连接 Pakka 实例「{}」？\n\n数据目录：{}{cwd_note}{check_note}",
                 p.name, p.pakka_home
             ),
             pakka_home: p.pakka_home,
             expected_needs_init,
+            writer_target,
             allow_stopping_drain: snap.state == "stopping",
             initial_cwd: bound_cwd,
         })
@@ -207,6 +223,34 @@ impl LocalState {
     }
     fn lock(&self, id: &str) -> Arc<AsyncMutex<()>> {
         self.locks.lock().entry(id.into()).or_default().clone()
+    }
+    async fn stopped_target(
+        &self,
+        id: &str,
+        target: &WriterTarget,
+    ) -> Result<(LocalProfile, LocalHostEnvConfig)> {
+        let (p, config) = {
+            let r = self.registry.lock();
+            (r.profile(id)?, r.config())
+        };
+        let snap = self.supervisor.probe(&p).await?;
+        if snap.state != "stopped" || snap.session_id.as_deref() != Some(target.session()) {
+            return Err(HostError::LocalStateChanged);
+        }
+        target.check(&p, &config).await?;
+        Ok((p, config))
+    }
+    pub async fn preview_writer(&self, id: &str, target: &WriterTarget) -> Result<WriterPlan> {
+        let lock = self.lock(id);
+        let _guard = lock.lock().await;
+        self.stopped_target(id, target).await?;
+        target.preview().await
+    }
+    pub async fn release_writer(&self, id: &str, plan: &WriterPlan) -> Result<()> {
+        let lock = self.lock(id);
+        let _guard = lock.lock().await;
+        let (p, config) = self.stopped_target(id, &plan.target).await?;
+        plan.apply(&p, &config).await
     }
     pub async fn execute_start(
         &self,
@@ -249,8 +293,12 @@ impl LocalState {
                 expected_needs_init,
                 allow_stopping_drain,
                 initial_cwd,
+                writer_target,
                 ..
             } => {
+                if let Some(target) = writer_target {
+                    target.check(&p, &config).await?;
+                }
                 self.supervisor
                     .spawn_expected(
                         &p,
@@ -459,6 +507,7 @@ pub enum StartPlan {
         message: String,
         pakka_home: String,
         expected_needs_init: bool,
+        writer_target: Option<Box<WriterTarget>>,
         allow_stopping_drain: bool,
         initial_cwd: Option<String>,
     },

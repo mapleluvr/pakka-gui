@@ -55,7 +55,7 @@ export function useConversationHistory(
       clear();
       setHistory(null);
       setResolution(null);
-      setError(describeFailure(reason));
+      setError(describeFailure(reason, "read"));
       setLoading(false);
       setObservation("stopped");
     };

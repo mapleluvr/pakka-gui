@@ -15,6 +15,40 @@ pub enum HostError {
     MaintenanceBlocked,
     #[error("LOCAL_SPAWN_FAILED")]
     LocalSpawnFailed,
+    #[error("LOCAL_START_UNCONFIRMED")]
+    StartUnconfirmed,
+    #[error("LOCAL_WRITER_ACTIVE_{0}")]
+    WriterActive(u32),
+    #[error("LOCAL_WRITER_EXITED_{0}")]
+    WriterExited(u32),
+    #[error("LOCAL_WRITER_LEGACY_{0}")]
+    WriterLegacy(u32),
+    #[error("LOCAL_WRITER_UNKNOWN")]
+    WriterUnknown,
+    #[error("LOCAL_RELEASE_UNCONFIRMED")]
+    ReleaseUnconfirmed,
+    #[error("LOCAL_STORAGE_MISSING")]
+    StorageMissing,
+    #[error("LOCAL_STORAGE_UNVERIFIED")]
+    StorageUnverified,
+    #[error("LOCAL_CONFIG_INVALID")]
+    ConfigInvalid,
+    #[error("LOCAL_CONFIG_MISSING")]
+    ConfigMissing,
+    #[error("LOCAL_WORKSPACE_MISMATCH")]
+    WorkspaceMismatch,
+    #[error("LOCAL_PROFILE_MISMATCH")]
+    ProfileMismatch,
+    #[error("LOCAL_ACCESS_DENIED")]
+    AccessDenied,
+    #[error("LOCAL_DISK_FULL")]
+    DiskFull,
+    #[error("LOCAL_PORT_IN_USE")]
+    PortInUse,
+    #[error("LOCAL_PORT_UNSAFE")]
+    PortUnsafe,
+    #[error("LOCAL_PUBLICATION_UNCONFIRMED")]
+    PublicationUnconfirmed,
     #[error("LOCAL_STOP_UNSUPPORTED")]
     LocalStopUnsupported,
     #[error("LOCAL_ACTION_DECLINED")]

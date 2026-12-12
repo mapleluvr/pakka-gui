@@ -1,9 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LocalProfileSnapshot, LocalProfileState } from "@pakka/gui-tauri-bridge";
 import { UiIcon } from "../../sdk/icons.js";
 import { viewHref } from "../../host/links.js";
 import { useFleet } from "./FleetContext.js";
 import { ModalShell } from "./ModalShell.js";
+import {
+  blockerHint,
+  describeLocalError,
+  extractErrorCode,
+  splitLaunchLog,
+} from "./connection-feedback.js";
 import { LocalUpgradePanel } from "./LocalUpgradePanel.js";
 
 function profileBadge(profile: LocalProfileSnapshot): {
@@ -44,73 +50,27 @@ function profileBadge(profile: LocalProfileSnapshot): {
   return map[profile.state] ?? { dot: "idle", tone: "info", text: profile.state };
 }
 
-function extractErrorCode(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (
-    error &&
-    typeof error === "object" &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return "UNKNOWN";
-}
-
-export function describeLocalError(error: unknown): string | null {
-  const raw = extractErrorCode(error);
-  if (raw === "LOCAL_ACTION_DECLINED") return null;
-  if (raw === "LOCAL_NODE_NOT_FOUND") {
-    return "未检测到本机 Node.js，请确认系统已安装 Node.js 或在「运行环境路径」中指定可执行文件。";
-  }
-  if (raw === "LOCAL_CLI_NOT_FOUND") {
-    return "未找到可用的 Pakka CLI 入口（active-release.json 或全局 @pakka/cli），请在「运行环境路径」中配置 main.js。";
-  }
-  if (raw === "LOCAL_RELEASE_INVALID") {
-    return "当前目录的 active-release.json 哈希校验未通过，已拒绝启动以保护现场数据。";
-  }
-  if (raw === "LOCAL_NEEDS_INITIAL_CWD") {
-    return "首次初始化该本机目录，请先选择初始工作区文件夹（cwd）。";
-  }
-  if (raw === "LOCAL_MAINTENANCE_BLOCKED") {
-    return "该实例处于维护、恢复待核对或启动未确认门禁状态；GUI 不会清锁或附加 --recover，请在终端核对原 Session。";
-  }
-  if (raw === "LOCAL_STOP_UNSUPPORTED") {
-    return "该运行实例为外部启动的早期版本，当前已接管连接；如需停机请在原启动终端关闭，或升级该实例后由 GUI 优雅停机。";
-  }
-  if (raw === "LOCAL_SPAWN_FAILED") {
-    return "本机 Pakka 启动未完成，请查看下方运行日志排查原因。";
-  }
-  if (raw === "LOCAL_STATE_CHANGED") {
-    return "本机实例运行状态或目标目录在确认期间发生变化，请刷新后重新确认操作。";
-  }
-  if (raw === "FINGERPRINT_MISMATCH") {
-    return "本机节点公钥指纹发生变化，已触发 TOFU 安全拦截。";
-  }
-  const messages: Record<string, string> = {
-    LOCAL_HOST_UNSUPPORTED: "当前客户端未提供本机进程管理通道，请在目标主机使用 Pakka CLI。",
-    INVALID_INPUT: "操作参数未通过校验，请检查目标与输入。",
-    INVALID_PING: "无法验证目标节点的握手，请核对连接地址与节点身份。",
-    ENDPOINT_NOT_APPROVED: "该端点尚未获准接收登录凭据，请先确认目标端点。",
-    UNAUTHENTICATED: "当前登录已失效，请重新连接目标节点。",
-    VAULT_UNAVAILABLE: "无法访问本机安全凭据库，请检查当前系统用户及文件权限。",
-    PAYLOAD_TOO_LARGE: "响应超过客户端可处理的大小，请缩小读取范围。",
-    TRANSPORT_OUTCOME_UNKNOWN:
-      "连接中断，尚未确认操作结果。请刷新状态并核对原操作，勿重复提交更改。",
-    STREAM_CLOSED: "实时连接已关闭，请重新读取当前状态。",
-  };
-  if (Object.hasOwn(messages, raw)) return messages[raw]!;
-  if (/^HTTP_[1-5][0-9]{2}$/.test(raw))
-    return `目标服务返回 HTTP ${raw.slice(5)}，请核对连接与原操作状态。`;
-  return "操作未能确认，请核对目标主机状态；已提交的更改请按原操作查询。";
-}
-
-export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => void; focusProfileId?: string | null }) {
+export function LocalHostModal({
+  onClose,
+  focusProfileId,
+}: {
+  onClose: () => void;
+  focusProfileId?: string | null;
+}) {
   const fleet = useFleet();
   const [notice, setNotice] = useState<{
     tone: "ok" | "warn" | "err" | "info";
     text: string;
+    profile?: LocalProfileSnapshot;
   } | null>(null);
+  const issuePanel = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (fleet.localIssue) issuePanel.current?.scrollIntoView({ block: "center" });
+  }, [fleet.localIssue]);
+  useEffect(() => {
+    if (notice?.profile) feedback.current?.scrollIntoView({ block: "center" });
+  }, [notice]);
   const [envOpen, setEnvOpen] = useState(false);
   const [nodeDraft, setNodeDraft] = useState("");
   const [cliDraft, setCliDraft] = useState("");
@@ -127,6 +87,12 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
   const [logProfileId, setLogProfileId] = useState<string | null>(null);
   const [logText, setLogText] = useState<string>("");
   const [logLoading, setLogLoading] = useState(false);
+  const logRequest = useRef(0);
+  const logPanel = useRef<HTMLElement>(null);
+  const { history, attempt, startedAt } = splitLaunchLog(logText);
+  useEffect(() => {
+    if (logProfileId && !logLoading) logPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [logProfileId, logLoading]);
 
   useEffect(() => {
     void fleet.refreshLocalHost().catch(() => {});
@@ -139,16 +105,18 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
   }, [fleet.localEnv]);
 
   async function openLogs(profileId: string) {
+    const request = ++logRequest.current;
     setLogProfileId(profileId);
+    setLogText("");
     setLogLoading(true);
     try {
       const content = await fleet.readLocalLogs(profileId, 65536);
-      setLogText(content || "（暂无 gui-host.log 日志记录）");
-    } catch (error) {
-      const msg = describeLocalError(error);
-      setLogText(msg ?? "日志读取失败。");
+      if (request === logRequest.current) setLogText(content || "（暂无 gui-host.log 日志记录）");
+    } catch {
+      if (request === logRequest.current)
+        setLogText("未能读取本机日志，请检查下方日志路径的访问权限，再点「刷新」。");
     } finally {
-      setLogLoading(false);
+      if (request === logRequest.current) setLogLoading(false);
     }
   }
 
@@ -211,12 +179,19 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
       return;
     }
     setNotice(null);
+    if (profile.id === logProfileId) {
+      ++logRequest.current;
+      setLogProfileId(null);
+      setLogText("");
+      setLogLoading(false);
+    }
     try {
       const result = await fleet.startLocalProfile(profile.id, explicitCwd?.trim() || undefined);
       setInitProfileId(null);
       setInitCwd("");
       setNotice({
         tone: "ok",
+        profile: result.profile,
         text:
           result.action === "attached"
             ? `已接管并连接本机实例「${result.profile.name}」（${result.activeEndpoint}）。`
@@ -225,24 +200,25 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
     } catch (error) {
       const raw = extractErrorCode(error);
       const msg = describeLocalError(error);
-      if (raw.includes("LOCAL_NEEDS_INITIAL_CWD")) {
-        setInitProfileId(profile.id);
-      }
-      if (raw.includes("LOCAL_SPAWN_FAILED")) {
-        void openLogs(profile.id);
-      }
-      if (msg) setNotice({ tone: "err", text: msg });
+      if (raw === "LOCAL_NEEDS_INITIAL_CWD") setInitProfileId(profile.id);
+      if (msg && fleet.getSnapshot().localIssue?.profileId !== profile.id)
+        setNotice({ tone: "err", text: msg });
     }
   }
 
   async function handleStop(profile: LocalProfileSnapshot) {
     setNotice(null);
     try {
-      await fleet.stopLocalProfile(profile.id);
-      setNotice({ tone: "info", text: `本机实例「${profile.name}」已安全停止。` });
+      const stopped = await fleet.stopLocalProfile(profile.id);
+      setNotice({
+        tone: "info",
+        profile: stopped,
+        text: `本机实例「${profile.name}」已安全停止。`,
+      });
     } catch (error) {
       const msg = describeLocalError(error);
-      if (msg) setNotice({ tone: "warn", text: msg });
+      if (msg && fleet.getSnapshot().localIssue?.profileId !== profile.id)
+        setNotice({ tone: "warn", text: msg });
     }
   }
 
@@ -275,7 +251,7 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
               type="button"
               className="fleet-btn"
               disabled={fleet.localRefreshing || Boolean(fleet.localBusyProfileId)}
-              onClick={() => void fleet.refreshLocalHost()}
+              onClick={() => void fleet.refreshLocalHost().catch(() => {})}
             >
               {fleet.localRefreshing ? "探测中…" : "刷新状态"}
             </button>
@@ -404,209 +380,278 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
         </div>
       )}
 
-      {notice && (
+      {notice && !notice.profile && (
         <p className="fleet-pill fleet-local-notice" data-tone={notice.tone} role="status">
           {notice.text}
         </p>
       )}
 
-      {fleet.localProfiles.length === 0 ? (
-        <div className="fleet-node-card">
-          <p style={{ color: "var(--app-muted)", fontSize: "0.85rem", margin: 0 }}>
-            当前列表暂无本机实例目录，点击右下角「+ 登记本机目录」即可添加或创建本机 Pakka 环境。
-          </p>
-        </div>
-      ) : (
-        [...fleet.localProfiles].sort((a, b) => Number(b.id === focusProfileId) - Number(a.id === focusProfileId)).map((profile) => {
-          const badge = profileBadge(profile);
-          const busy = fleet.localBusyProfileId === profile.id;
-          const isConnectedActive =
-            Boolean(profile.nodeId) &&
-            fleet.activeNodeId === profile.nodeId &&
-            Boolean(fleet.activeConnection);
-          const blocked =
-            profile.state.startsWith("blocked_") ||
-            profile.state === "invalid_home" ||
-            profile.releaseValid === false;
+      {fleet.localReadError && (
+        <p role="alert" className="fleet-local-blocker">
+          {fleet.localReadError}
+          {fleet.localProfiles.length > 0 && "下方是上次读取的状态。"}
+        </p>
+      )}
+      {fleet.localProfiles.length === 0
+        ? !fleet.localReadError && (
+            <div className="fleet-node-card">
+              <p style={{ color: "var(--app-muted)", fontSize: "0.85rem", margin: 0 }}>
+                当前列表暂无本机实例目录，点击右下角「+ 登记本机目录」即可添加或创建本机 Pakka
+                环境。
+              </p>
+            </div>
+          )
+        : [...fleet.localProfiles]
+            .sort((a, b) => Number(b.id === focusProfileId) - Number(a.id === focusProfileId))
+            .map((profile) => {
+              const badge = profileBadge(profile);
+              const hint = blockerHint(profile);
+              const issue =
+                fleet.localIssue?.profileId === profile.id &&
+                fleet.localIssue.home === profile.pakkaHome &&
+                fleet.localIssue.sessionId === profile.sessionId &&
+                fleet.localIssue.state === profile.state
+                  ? fleet.localIssue
+                  : null;
+              const busy = fleet.localBusyProfileId === profile.id;
+              const isConnectedActive =
+                Boolean(profile.nodeId) &&
+                fleet.activeNodeId === profile.nodeId &&
+                Boolean(fleet.activeConnection);
+              const blocked =
+                profile.state.startsWith("blocked_") ||
+                profile.state === "invalid_home" ||
+                profile.releaseValid === false;
 
-          return (
-            <article key={profile.id} className="fleet-node-card" data-selected={isConnectedActive}>
-              <div className="fleet-node-top">
-                <div className="fleet-node-title">
-                  <span className="fleet-dot" data-tone={badge.dot} />
-                  <span>{profile.name}</span>
-                  {profile.builtin && <span className="fleet-pill">系统发现</span>}
-                  {isConnectedActive && (
-                    <span className="fleet-pill" data-tone="ok">
-                      当前聚焦
+              return (
+                <article
+                  key={profile.id}
+                  className="fleet-node-card"
+                  data-selected={isConnectedActive}
+                >
+                  <div className="fleet-node-top">
+                    <div className="fleet-node-title">
+                      <span className="fleet-dot" data-tone={badge.dot} />
+                      <span>{profile.name}</span>
+                      {profile.builtin && <span className="fleet-pill">系统发现</span>}
+                      {isConnectedActive && (
+                        <span className="fleet-pill" data-tone="ok">
+                          当前聚焦
+                        </span>
+                      )}
+                    </div>
+                    <span className="fleet-pill" data-tone={badge.tone}>
+                      {busy ? "正在处理…" : badge.text}
                     </span>
-                  )}
-                </div>
-                <span className="fleet-pill" data-tone={badge.tone}>
-                  {busy ? "正在处理…" : badge.text}
-                </span>
-              </div>
-
-              <div className="fleet-mono fleet-local-meta">
-                <div>PAKKA_HOME: {profile.pakkaHome}</div>
-                {profile.configuredTarget && <div>工作区 / 配置: {profile.configuredTarget}</div>}
-                <div className="fleet-route-list" style={{ marginTop: 4 }}>
-                  {profile.origin && (
-                    <span className="fleet-route-chip" data-elected="true">
-                      {profile.origin}
-                    </span>
-                  )}
-                  {profile.sessionId && (
-                    <span className="fleet-route-chip">
-                      Session {profile.sessionId.slice(0, 8)}
-                    </span>
-                  )}
-                  {profile.releaseId && (
-                    <span className="fleet-route-chip">
-                      Release {profile.releaseId}
-                      {profile.releaseValid === false ? " (SHA256 异常)" : ""}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <LocalUpgradePanel profile={profile} />
-              {profile.blockerDetail && (
-                <div className="fleet-local-blocker" role="alert">
-                  <UiIcon name="error" width={16} height={16} />
-                  <span>{profile.blockerDetail}</span>
-                </div>
-              )}
-
-              {initProfileId === profile.id && (
-                <div className="fleet-local-init-box">
-                  <div style={{ fontSize: "0.8rem", fontWeight: 550 }}>
-                    选择该实例的初始工作区目录（cwd）
                   </div>
-                  <div className="fleet-inline-form" style={{ marginTop: 0 }}>
-                    <input
-                      className="fleet-input fleet-mono"
-                      placeholder="选择 Agent 默认工作的项目文件夹…"
-                      value={initCwd}
-                      onChange={(e) => setInitCwd(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="fleet-btn"
-                      disabled={busy}
-                      onClick={() => void handlePickInto(setInitCwd, "选择初始工作区目录")}
-                    >
-                      浏览文件夹…
-                    </button>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="fleet-btn"
-                      disabled={busy}
-                      onClick={() => setInitProfileId(null)}
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="fleet-btn fleet-btn-primary"
-                      disabled={busy || !initCwd.trim()}
-                      onClick={() => void handleStart(profile, initCwd)}
-                    >
-                      {busy ? "正在启动并配对…" : "确认启动并连接"}
-                    </button>
-                  </div>
-                </div>
-              )}
 
-              <div className="fleet-node-actions">
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                  {profile.state === "running" ? (
-                    <>
-                      {isConnectedActive ? (
-                        <a
-                          className="fleet-btn fleet-btn-primary"
-                          href={viewHref({ plugin: "conversations", view: "workspace" })}
-                          onClick={onClose}
+                  <div className="fleet-mono fleet-local-meta">
+                    <div>PAKKA_HOME: {profile.pakkaHome}</div>
+                    {profile.configuredTarget && (
+                      <div>工作区 / 配置: {profile.configuredTarget}</div>
+                    )}
+                    <div className="fleet-route-list" style={{ marginTop: 4 }}>
+                      {profile.origin && (
+                        <span className="fleet-route-chip" data-elected="true">
+                          {profile.origin}
+                        </span>
+                      )}
+                      {profile.sessionId && (
+                        <span className="fleet-route-chip">
+                          Session {profile.sessionId.slice(0, 8)}
+                        </span>
+                      )}
+                      {profile.releaseId && (
+                        <span className="fleet-route-chip">
+                          Release {profile.releaseId}
+                          {profile.releaseValid === false ? " (SHA256 异常)" : ""}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {(hint || issue) && (
+                    <div
+                      ref={issue ? issuePanel : undefined}
+                      className="fleet-local-blocker"
+                      role="alert"
+                    >
+                      <UiIcon name="error" width={16} height={16} />
+                      <div>
+                        <div>{hint ?? issue?.text}</div>
+                        {!hint &&
+                          issue?.legacyWriter &&
+                          !fleet.localProfilesStale &&
+                          profile.state === "stopped" &&
+                          profile.sessionId &&
+                          /^[0-9a-f-]{36}$/.test(profile.sessionId) && (
+                            <details>
+                              <summary>在终端中核对并释放原占用</summary>
+                              <p>
+                                仅在同一系统账户和上方数据目录中操作。先核对预览的
+                                Session、目录和进程号。若进程仍在、记录已变或无法核实，请停止操作。
+                              </p>
+                              <p>
+                                先运行 <code>pakka recover writer</code>
+                                。原记录一致时，先原样保全对应的 pakka-writer.json，再执行：
+                              </p>
+                              <code>pakka recover writer --confirm {profile.sessionId}</code>
+                              <p>看到 released 后，再点「启动并连接」。历史任务结果仍需核对。</p>
+                            </details>
+                          )}
+                        {profile.blockerDetail && (
+                          <div className="fleet-local-meta">{profile.blockerDetail}</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {notice?.profile &&
+                    notice.profile.id === profile.id &&
+                    notice.profile.pakkaHome === profile.pakkaHome &&
+                    notice.profile.sessionId === profile.sessionId &&
+                    notice.profile.state === profile.state &&
+                    !fleet.localProfilesStale &&
+                    !issue &&
+                    !hint && (
+                      <p
+                        ref={feedback}
+                        role="status"
+                        className="fleet-pill fleet-local-notice"
+                        data-tone={notice.tone}
+                      >
+                        {notice.text}
+                      </p>
+                    )}
+
+                  {profile.state === "needs_init" && initProfileId === profile.id && (
+                    <div className="fleet-local-init-box">
+                      <div style={{ fontSize: "0.8rem", fontWeight: 550 }}>
+                        选择该实例的初始工作区目录（cwd）
+                      </div>
+                      <div className="fleet-inline-form" style={{ marginTop: 0 }}>
+                        <input
+                          className="fleet-input fleet-mono"
+                          placeholder="选择 Agent 默认工作的项目文件夹…"
+                          value={initCwd}
+                          onChange={(e) => setInitCwd(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="fleet-btn"
+                          disabled={busy}
+                          onClick={() => void handlePickInto(setInitCwd, "选择初始工作区目录")}
                         >
-                          进入工作台
-                        </a>
+                          浏览文件夹…
+                        </button>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                        <button
+                          type="button"
+                          className="fleet-btn"
+                          disabled={busy}
+                          onClick={() => setInitProfileId(null)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="fleet-btn fleet-btn-primary"
+                          disabled={busy || !initCwd.trim()}
+                          onClick={() => void handleStart(profile, initCwd)}
+                        >
+                          {busy ? "正在启动并配对…" : "确认启动并连接"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="fleet-node-actions">
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      {profile.state === "running" ? (
+                        <>
+                          {isConnectedActive ? (
+                            <a
+                              className="fleet-btn fleet-btn-primary"
+                              href={viewHref({ plugin: "conversations", view: "workspace" })}
+                              onClick={onClose}
+                            >
+                              进入工作台
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              className="fleet-btn fleet-btn-primary"
+                              disabled={Boolean(fleet.localBusyProfileId)}
+                              onClick={() => void handleStart(profile)}
+                            >
+                              {busy ? "正在配对连接…" : "连接并接管"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="fleet-btn fleet-btn-danger"
+                            disabled={Boolean(fleet.localBusyProfileId) || !profile.canGracefulStop}
+                            title={
+                              profile.canGracefulStop
+                                ? "通过私密控制面安全关闭本机实例"
+                                : "外部旧版实例不支持远程控制停机，请在原启动终端关闭"
+                            }
+                            onClick={() => void handleStop(profile)}
+                          >
+                            {profile.canGracefulStop ? "优雅停止" : "原终端停止"}
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
                           className="fleet-btn fleet-btn-primary"
-                          disabled={Boolean(fleet.localBusyProfileId)}
+                          disabled={
+                            Boolean(fleet.localBusyProfileId) ||
+                            blocked ||
+                            profile.state === "stopping" ||
+                            (profile.state !== "opening" && !nodeReady)
+                          }
                           onClick={() => void handleStart(profile)}
                         >
-                          {busy ? "正在配对连接…" : "连接并接管"}
+                          {busy
+                            ? "正在后台启动…"
+                            : profile.state === "stopping"
+                              ? "等待停止完成…"
+                              : profile.state === "opening"
+                                ? "等待就绪并连接"
+                                : profile.state === "needs_init"
+                                  ? "选工作目录并启动"
+                                  : "启动并连接"}
                         </button>
                       )}
+
                       <button
                         type="button"
-                        className="fleet-btn fleet-btn-danger"
-                        disabled={Boolean(fleet.localBusyProfileId) || !profile.canGracefulStop}
-                        title={
-                          profile.canGracefulStop
-                            ? "通过私密控制面安全关闭本机实例"
-                            : "外部旧版实例不支持远程控制停机，请在原启动终端关闭"
-                        }
-                        onClick={() => void handleStop(profile)}
+                        className="fleet-btn"
+                        onClick={() => void openLogs(profile.id)}
                       >
-                        {profile.canGracefulStop ? "优雅停止" : "原终端停止"}
+                        运行日志
                       </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="fleet-btn fleet-btn-primary"
-                      disabled={
-                        Boolean(fleet.localBusyProfileId) ||
-                        blocked ||
-                        profile.state === "stopping" ||
-                        (profile.state !== "opening" && !nodeReady)
-                      }
-                      onClick={() => void handleStart(profile)}
-                    >
-                      {busy
-                        ? "正在后台启动…"
-                        : profile.state === "stopping"
-                          ? "等待停止完成…"
-                          : profile.state === "opening"
-                            ? "等待就绪并连接"
-                            : profile.state === "needs_init"
-                              ? "选工作目录并启动"
-                              : "启动并连接"}
-                    </button>
-                  )}
+                    </div>
 
-                  <button
-                    type="button"
-                    className="fleet-btn"
-                    onClick={() => void openLogs(profile.id)}
-                  >
-                    运行日志
-                  </button>
-                </div>
-
-                {!["running", "opening", "stopping"].includes(profile.state) && (
-                  <button
-                    type="button"
-                    className="fleet-btn"
-                    disabled={Boolean(fleet.localBusyProfileId)}
-                    onClick={() => void handleRemove(profile)}
-                  >
-                    移除列表项
-                  </button>
-                )}
-              </div>
-            </article>
-          );
-        })
-      )}
+                    {!["running", "opening", "stopping"].includes(profile.state) && (
+                      <button
+                        type="button"
+                        className="fleet-btn"
+                        disabled={Boolean(fleet.localBusyProfileId)}
+                        onClick={() => void handleRemove(profile)}
+                      >
+                        移除列表项
+                      </button>
+                    )}
+                  </div>
+                  <LocalUpgradePanel profile={profile} secondary />
+                </article>
+              );
+            })}
 
       {logProfile && (
-        <section className="fleet-node-card" aria-label="本机运行日志">
+        <section ref={logPanel} className="fleet-node-card" aria-label="本机运行日志">
           <div className="fleet-node-top">
             <strong style={{ fontSize: "0.84rem" }}>运行日志 · {logProfile.name}</strong>
             <div style={{ display: "flex", gap: 6 }}>
@@ -623,10 +668,33 @@ export function LocalHostModal({ onClose, focusProfileId }: { onClose: () => voi
               </button>
             </div>
           </div>
+          {!logLoading &&
+            (attempt !== null ? (
+              <>
+                <strong>
+                  最近一次启动{startedAt && " · " + startedAt.toLocaleString()}
+                </strong>
+                <pre className="fleet-local-log">{attempt.trim() || "尚未收到本次启动输出。"}</pre>
+                {history.trim() && (
+                  <details key={logProfile.id}>
+                    <summary>查看更早的记录</summary>
+                    <pre className="fleet-local-log">{history}</pre>
+                  </details>
+                )}
+              </>
+            ) : (
+              <>
+                {history.includes("WebUI 已启动") && (
+                  <p>
+                    这段日志没有启动分隔线。「已启动」可能是历史记录，请刷新实例状态确认是否正在运行。
+                  </p>
+                )}
+                <pre className="fleet-local-log">{history}</pre>
+              </>
+            ))}
           <div className="fleet-mono" style={{ color: "var(--app-muted)", fontSize: "0.72rem" }}>
             {logProfile.logPath}
           </div>
-          <pre className="fleet-local-log">{logText}</pre>
         </section>
       )}
     </ModalShell>

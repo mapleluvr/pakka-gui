@@ -196,7 +196,7 @@ export function ConversationProfileView({
     } catch (reason) {
       if (active()) {
         setOffline(true);
-        setError(describeFailure(reason));
+        setError(describeFailure(reason, "read"));
       }
     } finally {
       if (active()) setLoading(false);

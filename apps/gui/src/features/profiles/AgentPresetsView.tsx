@@ -180,7 +180,7 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
       select((selected) => selected ?? updated.presets[0]?.id ?? null);
     } catch (reason) {
       if (!signal.aborted) {
-        setError(describeFailure(reason));
+        setError(describeFailure(reason, "read"));
         setOffline(true);
       }
     }

@@ -97,7 +97,7 @@ export function SessionBudgetPolicy({
   }
   useEffect(() => {
     void read().catch((reason) => {
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError(describeFailure(reason, "read"));
     });
     return () => lifetime.abort();
   }, [ui, connection, sessionId, lifetime]);
@@ -115,7 +115,7 @@ export function SessionBudgetPolicy({
     try {
       await read();
     } catch (reason) {
-      if (alive()) setError(`保存已确认，读取当前预算失败。${describeFailure(reason)}`);
+      if (alive()) setError(`保存已确认，读取当前预算失败。${describeFailure(reason, "read")}`);
     }
   }
   async function save() {
@@ -213,7 +213,7 @@ export function SessionBudgetPolicy({
         if (alive()) setPage(result.page);
       }
     } catch (reason) {
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError(describeFailure(reason, "read"));
     } finally {
       admission.current = false;
       if (alive()) setBusy(false);

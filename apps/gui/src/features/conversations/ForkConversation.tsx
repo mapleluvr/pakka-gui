@@ -64,7 +64,7 @@ export function ForkConversation({
           setPresets(result.defaults.presets);
       })
       .catch((reason) => {
-        if (!signal.aborted) setError(describeFailure(reason));
+        if (!signal.aborted) setError(describeFailure(reason, "read"));
       });
     return () => controller.abort();
   }, [entryId, target, ui, connection]);

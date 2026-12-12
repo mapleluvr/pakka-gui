@@ -47,3 +47,11 @@
 5. **可执行入口确定性解析**：使用本机已安装的 Node.js（支持显式覆盖 `nodePath`），按以下顺序解析目标 `PAKKA_HOME` 的启动入口：
    - 若 `PAKKA_HOME/active-release.json` 存在，启动执行路径（`resolve_entry`）每次都实时校验 `active-release.json`、入口普通路径及目标 `entry` 文件实际字节的 `sha256`，一致后直接以 `node <entry>` 启动并注入 `PAKKA_RELEASE_ID`；固定发行无效时失败关闭，不回退到全局 CLI。UI 列表展示路径（`LocalProfileSnapshot`）可短时复用带 `releaseVerification: "verified" | "cached"` 与 `releaseObservedAtMs` 标记的观察快照，且绝不作为执行凭据。入口校验范围限定于 `active-release.json` 与所选入口文件本身，不覆盖同级依赖文件或 OS open-to-exec TOCTOU。
    - 否则使用显式配置的 `cliEntryPath` 或自动探测的全局 `@pakka/cli/dist/main.js`。
+
+### 4.2 启动失败与原会话恢复
+
+每次创建进程前在追加日志写入分隔行，保留读取句柄、偏移和本次标记。子进程提前退出后仅识别本段末行的已知 CLI 代码；跨段、超长或无法核验时给出保守提示。日志只用于诊断，不能提供恢复身份或命令参数。列表状态和连接握手分别核实。
+
+1. 对已停止且可精确定位的原实例，启动确认同时告知失败时的只读检查。原生层绑定 HOME、Node 路径、所选 CLI 入口及摘要、发行 ID、启动定位文件摘要、Session 与存储目录。仅本次进程退出且报告启动未确认或 writer 占用时，复查实例仍停止，使用绑定的 CLI 执行 `recover writer`。GUI 不打开数据库。
+2. 进程活跃、无法确认退出、旧 CLI 缺少绑定摘要时，只给出处理路径。原进程已退出且预览可核对时，独立系统确认列出目标、进程号、保全及启动范围。同进程号的其他 Session 仅提示逐份核对，取消保留原记录。页面无法直接调用释放操作，预览中的 nonce 与摘要留在原生侧。
+3. 确认后在实例锁内重查停止状态、启动目标和完整预览，由同一 CLI 用原 Session ID 和 `--expect-claim` 保全并核对后释放。核对回执中的原存储、进程、Session 和保全路径，只再发起一次获准的原实例启动。结果未知先查状态，禁止递归恢复、重发中断的任务或切到其他 Session。

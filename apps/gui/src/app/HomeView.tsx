@@ -210,6 +210,8 @@ export function HomeView({
     (item) => item.state === "running",
   ).length;
   const localStarting = Boolean(fleet.localBusyProfileId);
+  const inspectLocal = fleet.localSupported && activeNode?.status === "offline" &&
+    !!activeNode.lastError && activeNode.endpoints.every(ep => endpointKind(ep) === "local");
 
   async function handlePrimaryLocalAction() {
     if (!primaryLocal) {
@@ -242,6 +244,12 @@ export function HomeView({
         >
           管理 Session 与对话 <ArrowIcon />
         </a>
+      );
+    if (inspectLocal)
+      return (
+        <button className="home-primary" type="button" onClick={() => fleetUi.openOverlay("local")}>
+          本机实例托管 <ArrowIcon />
+        </button>
       );
     if (fleet.nodes.length > 0 && activeNode)
       return (
@@ -326,6 +334,9 @@ export function HomeView({
           </div>
         )}
 
+        {!connection && !busy && activeNode?.lastError && (
+          <p className="home-unavailable" role="status">{activeNode.lastError}</p>
+        )}
         {unavailable && (
           <p className="home-unavailable" role="status">
             {unavailable}
@@ -335,7 +346,11 @@ export function HomeView({
         <div className="home-cta-row">
           {renderPrimaryAction()}
 
-          {fleet.localSupported && (
+          {inspectLocal && (
+            <button className="home-secondary" type="button"
+              onClick={() => void fleet.selectNode(activeNode.nodeId)}>重新连接当前主机</button>
+          )}
+          {fleet.localSupported && !inspectLocal && (
             <button
               className="home-secondary"
               type="button"
@@ -390,7 +405,7 @@ export function HomeView({
               if (node.rttMs != null)
                 latency = `${Math.max(1, Math.round(node.rttMs))}ms`;
               let pillTone: "ok" | "warn" | "err" | "info" = "info";
-              let pillLabel = "待连接";
+              let pillLabel = node.lastError ? "连接失败" : "待连接";
               if (tone === "healthy") {
                 pillTone = "ok";
                 pillLabel = "已对齐";

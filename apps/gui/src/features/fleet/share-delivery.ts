@@ -3,6 +3,8 @@ import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { deliverSharedDraft } from "./drafts.js";
 import type { FleetJumpOptions, FleetJumpTarget } from "./FleetUiContext.js";
 
+export class ShareDeliveryError extends Error {}
+
 export interface ShareDeliveryAuthority {
   readonly workspaces: WorkspaceStore;
   getSnapshot(): {
@@ -40,13 +42,13 @@ export async function executeShareDelivery(
 ): Promise<ShareDeliveryOutcome> {
   const text = input.text.trim();
   if (!text) {
-    throw new Error("投递内容不能为空。");
+    throw new ShareDeliveryError("投递内容不能为空。");
   }
 
   const initialSnap = authority.getSnapshot();
   const chosenNodeId = input.targetNodeId || initialSnap.activeNodeId || "";
   if (!chosenNodeId) {
-    throw new Error("请先配对并选择目标 Pakka 主机。");
+    throw new ShareDeliveryError("请先配对并选择目标 Pakka 主机。");
   }
 
   const alreadyConnected =
@@ -58,7 +60,7 @@ export async function executeShareDelivery(
   if (!alreadyConnected) {
     const ok = await authority.selectNode(chosenNodeId);
     if (!ok) {
-      throw new Error("目标主机当前不可达，请检查节点状态。");
+      throw new ShareDeliveryError("目标主机当前不可达，请检查节点状态。");
     }
   }
 
@@ -71,7 +73,7 @@ export async function executeShareDelivery(
     conn.nodeId !== chosenNodeId ||
     conn.signal.aborted
   ) {
-    throw new Error("目标主机连接在切换期间发生变化，请重试。");
+    throw new ShareDeliveryError("目标主机连接在切换期间发生变化，请重试。");
   }
 
   let sessionId = "";
@@ -81,12 +83,14 @@ export async function executeShareDelivery(
     sessionId = sId ?? "";
     conversationId = cId ?? "";
   } else {
-    const list = await conn.workbench.request({ op: "list" });
+    const list = await conn.workbench.request({ op: "list" }).catch(() => {
+      throw new ShareDeliveryError("未写入草稿。请连接目标主机并重新读取对话列表，再选择投递目标。");
+    });
     if (
       authority.selectionEpoch() !== lockedEpoch ||
       authority.getSnapshot().activeNodeId !== chosenNodeId
     ) {
-      throw new Error("目标主机在读取对话列表期间已切换，已取消投递。");
+      throw new ShareDeliveryError("目标主机在读取对话列表期间已切换，已取消投递。");
     }
     if (list.kind === "list") {
       const first = (list.navigation ?? []).find((r) => !r.archived);
@@ -98,7 +102,7 @@ export async function executeShareDelivery(
   }
 
   if (!sessionId || !conversationId) {
-    throw new Error("目标主机暂无可投递的已打开对话，请先进入工作台创建对话。");
+    throw new ShareDeliveryError("目标主机暂无可投递的已打开对话，请先进入工作台创建对话。");
   }
 
   // Re-verify live node binding right before mutating WorkspaceStore and acknowledging share.
@@ -108,7 +112,7 @@ export async function executeShareDelivery(
     preCommitSnap.activeNodeId !== chosenNodeId ||
     preCommitSnap.activeConnection?.nodeId !== chosenNodeId
   ) {
-    throw new Error("目标主机在确认前已切换，请重新核对目标后投递。");
+    throw new ShareDeliveryError("目标主机在确认前已切换，请重新核对目标后投递。");
   }
 
   // 1. Update WorkspaceStore AND synchronously notify any mounted ScopedComposer FIRST.
@@ -126,7 +130,11 @@ export async function executeShareDelivery(
   // 2. Acknowledge native share queue item only after draft delivery is durably applied.
   let acknowledged = false;
   if (input.activeShareId) {
-    await authority.ackShareItem(input.activeShareId);
+    try {
+      await authority.ackShareItem(input.activeShareId);
+    } catch {
+      throw new ShareDeliveryError("已写入目标对话草稿，分享队列是否已更新尚未确认。请先查看原草稿，避免重复投递。");
+    }
     acknowledged = true;
   }
 
@@ -139,7 +147,7 @@ export async function executeShareDelivery(
       conversationId,
     },
     { expectedSelectionEpoch: lockedEpoch },
-  );
+  ).catch(() => false);
 
   return { deliveredDraft, acknowledged, navigated };
 }

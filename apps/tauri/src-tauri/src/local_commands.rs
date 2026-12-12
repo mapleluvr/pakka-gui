@@ -255,10 +255,27 @@ pub async fn gui_local_start_and_pair(
         if let Some((title, prompt)) = plan.prompt() {
             confirm_os_action(&app, title, prompt.to_owned()).await?;
         }
-        local
-            .execute_start(&host.sessions, &id, &plan)
-            .await
-            .map_err(safe)
+        let result = local.execute_start(&host.sessions, &id, &plan).await;
+        if let (
+            Err(HostError::StartUnconfirmed),
+            crate::local::StartPlan::ConfirmSpawn {
+                writer_target: Some(target),
+                ..
+            },
+        ) = (&result, &plan)
+        {
+            let writer = local.preview_writer(&id, target).await.map_err(safe)?;
+            if !confirm(&app, "核对原会话并恢复启动", writer.prompt()).await {
+                return Err(safe(HostError::WriterExited(writer.pid)));
+            }
+            local.release_writer(&id, &writer).await.map_err(safe)?;
+            // One explicitly approved launch after a confirmed release. No recursive recovery.
+            return local
+                .execute_start(&host.sessions, &id, &plan)
+                .await
+                .map_err(safe);
+        }
+        result.map_err(safe)
     }
     #[cfg(mobile)]
     {

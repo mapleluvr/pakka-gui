@@ -92,7 +92,7 @@ export function ImageContent({
       retainedUrl.current = next;
       setUrl(next);
     } catch (reason) {
-      if (!signal.aborted) setError(describeFailure(reason));
+      if (!signal.aborted) setError(describeFailure(reason, "read"));
     } finally {
       if (pending.current === controller) pending.current = null;
       if (!signal.aborted) setBusy(false);
@@ -147,7 +147,7 @@ export function ImageContent({
           <Button label="下载图片原文" variant="ghost" onClick={() => {
             const signal = requestSignal(bindings.ui.signal, bindings.connection);
             void downloadOriginal(source, "original", signal).catch(reason => {
-              if (!signal.aborted) setError(describeFailure(reason));
+              if (!signal.aborted) setError(describeFailure(reason, "read"));
             });
           }} />
         )}

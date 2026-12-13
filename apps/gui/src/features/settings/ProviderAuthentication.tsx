@@ -278,7 +278,10 @@ export function ProviderAuthentication({
       </div>
       {p.id === "openai" ? (
         <small>
-          用于 OpenAI API。ChatGPT 登录与 API Key 共用一份本机凭据，切换方式会替换原凭据。
+          {p.source === "stored" && p.stored === "oauth"
+            ? "ChatGPT 登录可能无法列出在线模型。查找新模型请先刷新 Pi 目录。"
+            : "用于 OpenAI API。"}
+          切换登录方式会替换原凭据。
         </small>
       ) : p.id === "openai-codex" ? (
         <small>使用 ChatGPT Plus / Pro 订阅，凭据与 OpenAI API 独立。</small>

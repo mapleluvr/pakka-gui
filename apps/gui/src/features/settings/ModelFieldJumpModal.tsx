@@ -1,7 +1,17 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { TextInput } from "@astryxdesign/core/TextInput";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { UiIcon } from "../../sdk/icons.js";
 import { RailDialog } from "../../app/rail/Controls.js";
 import { searchModelFields, type FieldIndexEntry } from "./modelConnectionsRedesign.js";
+// Prefer path segments and camel-case words to arbitrary breaks in narrow windows.
+function breakable(text: string) {
+  return text.split(/(?<=[._])|(?<=[a-z0-9])(?=[A-Z])/u).map((word, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {word}
+    </Fragment>
+  ));
+}
+
 export function ModelFieldJumpModal({
   fields,
   close,
@@ -48,19 +58,26 @@ export function ModelFieldJumpModal({
           }
         }}
       >
-        <TextInput
-          ref={input}
-          label="搜索字段、JSON 路径或分类"
-          value={query}
-          onChange={(value) => {
-            setQuery(value);
-            setIndex(0);
-          }}
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={id}
-          aria-activedescendant={matches[selected] ? `${id}-${selected}` : undefined}
-        />
+        <div className="mc-jump-search">
+          <UiIcon name="search" />
+          <input
+            ref={input}
+            aria-label="搜索字段、JSON 路径或分类"
+            placeholder="字段名、路径或分类"
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setIndex(0);
+            }}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            aria-controls={id}
+            aria-activedescendant={matches[selected] ? `${id}-${selected}` : undefined}
+          />
+        </div>
         <div ref={list} id={id} role="listbox" aria-label="匹配字段" className="mc-jump-results">
           {matches.map((f, i) => (
             <button
@@ -69,14 +86,23 @@ export function ModelFieldJumpModal({
               id={`${id}-${i}`}
               aria-selected={i === selected}
               key={f.id}
+              tabIndex={-1}
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(f)}
             >
-              <span>{f.label}</span>
-              <code>{f.path.join(".")}</code>
+              <span>{breakable(f.label)}</span>
+              <small>{f.categoryLabel === f.label ? null : f.categoryLabel}</small>
+              <code>{breakable(f.path.join("."))}</code>
             </button>
           ))}
         </div>
-        {!matches.length && <p>没有匹配的字段。</p>}
+        {!matches.length && (
+          <p className="mc-jump-empty">没有匹配的字段，试试分类或路径的一部分。</p>
+        )}
+        <div className="mc-jump-footer">
+          <span role="status">{matches.length} 个字段</span>
+          <span>方向键选择 · Enter 跳转</span>
+        </div>
       </div>
     </RailDialog>
   );

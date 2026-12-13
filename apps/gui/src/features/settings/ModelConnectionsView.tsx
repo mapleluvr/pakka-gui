@@ -482,10 +482,7 @@ function ConnectionEditor({
       if (!row) return;
       for (let ancestor = row.parentElement; ancestor; ancestor = ancestor.parentElement)
         if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
-      row.scrollIntoView({
-        block: "center",
-        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-      });
+      row.scrollIntoView({ block: "center", behavior: "instant" });
       row.focus({ preventScroll: true });
       row.animate([{ background: "var(--color-info-muted)" }, { background: "transparent" }], {
         duration: 1500,
@@ -595,7 +592,9 @@ function ConnectionEditor({
     </div>
   );
   const creating = create || layer.startsWith("new-");
-  const showDock = !!controls.length || creating || !!error || !!state.error;
+  // Opening a catalog default for inspection creates no override until the first edit.
+  const showDock =
+    !!controls.length || (creating && layer !== "new-override") || !!error || !!state.error;
   return (
     <div
       ref={editorRoot}

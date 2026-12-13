@@ -75,6 +75,13 @@ test("the active account narrows OpenAI only on explicit request; no paid or sam
     await evaluate("picker.reply(2,[{provider:'openai-codex',id:'gpt-6'}])");
     await wait(`${rows}.length===3`);
     assert.equal(await evaluate("picker.listRequests.length"), 0);
+    await type(browser, "openai/gpt-6.3-astra");
+    await wait(`${rows}.length===0`);
+    assert.match(
+      await evaluate('document.querySelector(".picker-empty").innerText'),
+      /刷新 Pi 目录/,
+    );
+    assert.equal(await evaluate("picker.listRequests.length"), 0);
     await type(browser, "ChatGPT gpt-6");
     await wait(`${rows}.length===1`);
     assert.ok(await evaluate(`${rows}[0].innerText.includes('OAuth')`));
@@ -356,6 +363,7 @@ test("a short window distinguishes an empty account list from a failed lookup an
     await wait("document.body.innerText.includes('未取得')");
     assert.equal(await evaluate(`${rows}.length`), 1);
     assert.equal(await evaluate("document.body.innerText.includes('private')"), false);
+    assert.match(await evaluate('document.querySelector(".picker-notice").innerText'), /ChatGPT/);
     await type({ evaluate, cdp }, "gpt");
     for (const [ids, message] of [
       [[], "未列出模型"],

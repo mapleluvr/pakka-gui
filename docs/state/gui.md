@@ -33,7 +33,7 @@ cwd 选择器的「新建文件夹」在当前显示的主机目录内创建一�
 
 「账户与连接」以当前节点、登录身份、提供商和 `ProviderFlow` 区分操作。用户明确发起 OpenAI / OpenAI Codex 浏览器登录时，Native 对识别出的授权端点和对应回环地址自动请求一次[系统浏览器交接](../architecture/NATIVE-HOST.md#提供商登录链接)；轮询、地址变化和重查都不会再次自动打开。其他有效 HTTPS 地址由用户点选。页面按登录状态区分准备、等待和完成；重开沿用同一次登录。仅 `auth.state` 确认完成后显示成功并刷新账户与模型目录。手动回填按原登录与 prompt 提交，切换提供商时取消原流程。用户取消时若授权已完成，仍以主机回执为准；主机返回 `unconfirmed` 时结束等待并重读账户，不推断凭据是否已写入。操作说明见[提供商登录](../design/GUI-EXPERIENCE.md#提供商登录)。
 
-模型配置采用提供商目录与配置双视图；进入具体模型时隐藏提供商栏，通过八类字段检查台、跨分类 `/` 速跳、原生字段与参考元数据编辑。草稿显示字段 Diff 与撤销，按需显示保存 Dock；受保护字段继续由宿主管理。
+模型配置采用提供商目录与配置双视图；进入具体模型时隐藏提供商栏，通过八类字段检查台、跨分类 `/` 速跳、原生字段与参考元数据编辑。草稿显示字段 Diff 与撤销，按需显示保存 Dock；受保护字段继续由宿主管理。检查目录默认值时首个编辑才产生覆盖。搜索区分[主机目录和在线列表](../design/GUI-EXPERIENCE.md#查找模型与字段)；按当前提供商处理完整 ID。切换提供商或更新账户快照时丢弃旧发现结果。字段搜索保持输入框与操作提示定位，长名称和路径在各自结果内换行，跳转后目标控件可操作。
 
 Agent Presets 与 Conversation Profile 使用节点公布的 `agent-presets`、`conversation-profile` 能力。旧节点继续使用已有的基础对话配置。全局目录和 Conversation 使用独立的写入回执与草稿，分别绑定当前节点登录和节点、登录、Session、Conversation。传输中断后保留原请求并锁定重复写入。便携文件使用公开 `pakka.agent-preset.v1` 结构。视觉与交互见 [Agent Presets 与 Conversation Profile](../design/GUI-EXPERIENCE.md#agent-presets-与-conversation-profile)。
 

@@ -41,6 +41,31 @@ test("auto host uses ordered Tauri v2 channels in a WebView", async () => {
     Reflect.deleteProperty(globalThis, "window");
   }
 });
+test("provider login references an active notice and carries no URL or launcher command", async () => {
+  const calls: unknown[] = [];
+  const host = createTauriNativeHost({
+    async invoke<T>(name: string, args: Record<string, unknown>) {
+      calls.push({ name, args });
+      return undefined as T;
+    },
+  });
+  const identity = { nodeId: "n", personId: "person", serverId: "server" };
+  const link = {
+    flowId: "flow",
+    provider: "openai",
+    type: "oauth" as const,
+    eventIndex: 0,
+    digest: Array(32).fill(7),
+  };
+  await host.openProviderLink!("n", identity, link);
+  await assert.rejects(host.openProviderLink!("other", identity, link), /INVALID_INPUT/);
+  assert.deepEqual(calls, [
+    {
+      name: "gui_open_provider_link",
+      args: { nodeId: "n", identity: { personId: "person", serverId: "server" }, link },
+    },
+  ]);
+});
 test("native IPC references node and never requests the credential", async () => {
   const calls: unknown[] = [];
   const host = createTauriNativeHost({

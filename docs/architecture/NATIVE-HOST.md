@@ -30,6 +30,12 @@
 
 原生客户端在用户退出登录时，以当前节点绑定调用 `session.logout`。节点确认后释放该节点的本机凭据。Windows 原生壳以当前用户的 DPAPI 加密持久化授权，正常关闭和重开后核验节点身份、已批准端点与到期时间，再复用授权；其他平台原生壳和浏览器回退使用内存凭据。服务端的其他有效授权各自保有独立 ID 和到期时间。
 
+### 提供商登录链接
+
+`openProviderLink(nodeId, identity, link)` 以节点、人员和服务身份绑定一次 `auth.state` 读取。`link` 指定登录 ID、提供商、认证方式、事件与可选子链接索引，以及页面所见地址的 SHA-256。宿主核对请求回执、仍在进行的登录和指定通知（授权地址、设备验证地址或提示链接），从当前通知解析无内嵌凭据的 HTTPS 地址并比对摘要。旧身份、过期或已替换的地址均拒绝交接。WebView 无通用外链或进程启动权限。
+
+宿主只请求系统默认处理程序打开该地址；浏览器可见性与授权结果由用户和提供商分别确认。浏览器版本保留独立标签页链接。复制须由用户主动触发。登录 URL、手动回填和凭据不写入页面持久存储或诊断日志。Windows `dev-driver` 将此操作交给隔离的确认代理，仅报告目标 origin，禁止拉起外部浏览器。见[驱动用法](../../tools/pakka-gui-ctl/README.md#provider-sign-in)。
+
 ## 4. 桌面端本机实例托管器（Local Node Supervisor）
 
 在桌面端 Tauri（Windows / macOS / Linux，`#[cfg(desktop)]`）中，原生宿主提供多 `PAKKA_HOME` 本机实例的发现、后台拉起、运行态接管（Attach）、优雅停机与零粘贴自动配对；移动端（Android / iOS）与静态浏览器回退层对本机进程控制返回 `supported: false` / `UNSUPPORTED`。

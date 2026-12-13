@@ -5,6 +5,7 @@ import {
   requestSignal,
   type PakkaConnection,
 } from "../../integrations/pakka/connection.js";
+import { discoveryFailure } from "../settings/providerCatalog.js";
 import {
   credentialLabel,
   pageSize,
@@ -92,29 +93,32 @@ export function usePickerCatalog(connection: PakkaConnection, scope: AbortSignal
       if (!matches) setStale(account.name || account.id);
       return matches;
     }
+    let readingList = false;
     try {
       if (!(await stillCurrent()) || signal.aborted) return;
       if (apply) {
         apply();
         return;
       }
+      readingList = true;
       const { ids } = await connection.services.request(
         { op: "provider-models.list", provider: account.id },
         { signal },
       );
+      readingList = false;
       signal.throwIfAborted();
       if (!(await stillCurrent()) || signal.aborted) return;
       setReports(new Map(reports).set(account, new Set(ids)));
       setListed(account);
       setPosition(anchor);
-    } catch {
+    } catch (reason) {
       if (signal.aborted) return;
-      if (apply) setIssue(`未能核对 ${account.name} 登录方式，请稍后再试。`);
+      if (!readingList) setIssue(`未能核对 ${account.name} 登录方式，请稍后再试。`);
       else {
         const next = new Map(reports);
         next.delete(account);
         setReports(next);
-        setIssue(`未取得 ${account.id} 的在线列表。可重试，或从主机目录选择。`);
+        setIssue(discoveryFailure(reason, account));
       }
     } finally {
       if (pending.current === signal) {
@@ -151,8 +155,17 @@ export function usePickerCatalog(connection: PakkaConnection, scope: AbortSignal
     emptyScope = ids.size === 0 ? "提供商此次未列出模型" : "在线列表与主机目录没有相同的聊天模型";
   else if (snapshot && !snapshot.models.length) emptyScope = "还没有已连接的聊天模型";
 
+  const provider = query.trim().split("/")[0]?.toLowerCase();
+  const missingBuiltin =
+    !listed &&
+    !emptyScope &&
+    query.includes("/") &&
+    snapshot?.models.some(
+      (m) => m.provider.toLowerCase() === provider && snapshot.accounts.get(m.provider)?.builtin,
+    );
   return {
     query,
+    missingBuiltin,
     stale: !!stale,
     page,
     offset,

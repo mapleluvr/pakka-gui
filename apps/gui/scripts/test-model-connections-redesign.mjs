@@ -140,6 +140,9 @@ test("field index spans eight model categories, seven Thinking levels, and dynam
   assert.equal(api.searchModelFields(fields, "上下文")[0].path[0], "contextWindow");
   assert.equal(api.searchModelFields(fields, "cost input")[0].path.join("."), "cost.input");
   assert.ok(api.searchModelFields(fields, "参考").some((f) => f.category === "reference"));
+  const provider = api.modelFieldIndex("openai-completions", false);
+  assert.ok(api.searchModelFields(provider, "提供商兼容性").some((f) => f.category === "compat"));
+  assert.equal(api.searchModelFields(provider, "常规与端点").length, 0);
   assert.ok(
     !api
       .modelFieldIndex("anthropic-messages", true)
@@ -198,11 +201,14 @@ test(
         mobile: false,
       });
       await wait('!!document.querySelector(".provider-overview")');
+      await wait(
+        'document.querySelector(".mc-page > .feature-heading .mc-meta").textContent.includes("内置 1")',
+      );
       assert.match(
         await evaluate(
           'document.querySelector(".mc-page > .feature-heading .mc-meta").textContent',
         ),
-        /自定义 1 · 内置 0/,
+        /自定义 1 · 内置 1/,
       );
       assert.equal(await evaluate('!!document.querySelector(".mc-save-dock")'), false);
       // Desktop sidebar collapse must shrink the workspace grid track to 48px even with .divider-sidebar mounted
@@ -343,9 +349,43 @@ test(
       await wait('!document.querySelector("dialog[open]")');
       await click("搜字段 /");
       await wait('!!document.querySelector("dialog[open]")');
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 298,
+        height: 468,
+        deviceScaleFactor: 1.25,
+        mobile: false,
+      });
+      await wait('innerWidth === 298 && document.activeElement?.role === "combobox"');
+      const inputY = () =>
+        evaluate('document.querySelector("dialog input").getBoundingClientRect().top');
+      const top = await inputY();
+      const collisions =
+        await evaluate(`[...document.querySelectorAll('dialog [role=option]')].filter(row => {
+        const box = row.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(row);
+        return [...range.getClientRects()].some(r => r.top < box.top - 1 || r.bottom > box.bottom + 1 ||
+          r.right > box.right + 1 || r.left < box.left - 1);
+      }).map(row=>row.textContent)`);
+      assert.deepEqual(
+        collisions,
+        [],
+        "wrapped field names and paths stay within their own hit targets",
+      );
       await evaluate(
         `(()=>{const input=document.querySelector('dialog input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'samplingParamsByThinkingLevel.high.seed');input.dispatchEvent(new Event('input',{bubbles:true}));})()`,
       );
+      await wait('document.querySelectorAll("dialog [role=option]").length === 1');
+      assert.equal(await inputY(), top, "filtering to one item keeps the input anchored");
+      await cdp("Input.insertText", { text: "!" });
+      await wait('document.querySelectorAll("dialog [role=option]").length === 0');
+      assert.equal(await inputY(), top, "no results keeps the input anchored");
+      await cdp("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Backspace",
+        code: "Backspace",
+        windowsVirtualKeyCode: 8,
+      });
       await wait('document.querySelectorAll("dialog [role=option]").length === 1');
       await cdp("Input.dispatchKeyEvent", {
         type: "keyDown",
@@ -360,6 +400,20 @@ test(
         ),
         true,
       );
+      await wait(
+        `document.activeElement === ${field(["samplingParamsByThinkingLevel", "high", "seed"])}`,
+      );
+      await wait(`(() => {
+        const target = document.activeElement.querySelector("input");
+        const box = target.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2) === target;
+      })()`);
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
       await click("返回 custom");
       await wait('!!document.querySelector(".draft-guard")');
       await click("继续编辑");
@@ -392,6 +446,37 @@ test(
         -4,
       );
       await click("返回 custom");
+      await wait('!!document.querySelector(".provider-overview input[type=search]")');
+      const filter = async (value) =>
+        evaluate(`(() => {
+        const el = document.querySelector(".provider-overview input[type=search]");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,${JSON.stringify(value)});
+        el.dispatchEvent(new Event("input",{bubbles:true}));
+      })()`);
+      await click("openai");
+      await filter("openai/gpt-6.3-astra");
+      const target = '.provider-overview [aria-label="gpt-6.3-astra"]';
+      await wait(`!!document.querySelector(${JSON.stringify(target)})`);
+      await click("获取提供商模型列表");
+      await wait('document.body.innerText.includes("not-an-installed-model")');
+      await click("获取提供商模型列表");
+      await wait('document.body.innerText.includes("未取得在线列表。ChatGPT")');
+      assert.doesNotMatch(
+        await evaluate("document.body.innerText"),
+        /sensitive provider|not-an-installed-model/,
+      );
+      await click("获取提供商模型列表");
+      await wait('document.body.innerText.includes("重新加载主机配置，再查询列表")');
+      await click("刷新 Pi 目录");
+      await wait('document.body.innerText.includes("Pi 目录已刷新 · 1 个聊天模型")');
+      await filter("openai/missing");
+      await wait('document.body.innerText.includes("刷新后仍无匹配")');
+      await filter("gpt-6.3-astra");
+      await click("gpt-6.3-astra");
+      await wait('!!document.querySelector(".mc-inspector")');
+      assert.equal(await evaluate('!!document.querySelector(".mc-save-dock")'), false);
+      await click("返回 openai");
+      await click("custom");
       await click("获取提供商模型列表");
       await click("全选新模型");
       await click("批量合并已选（2 个）");

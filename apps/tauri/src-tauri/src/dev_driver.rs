@@ -53,6 +53,20 @@ struct Dialog {
 }
 
 impl DialogBroker {
+    // An external browser would inherit the temporary profile and run first-use setup.
+    // An approval acknowledges a simulated handoff only; never record the login URL.
+    pub(crate) async fn provider_link(&self, url: &tauri::Url) -> bool {
+        matches!(
+            self.interact(Prompt {
+                kind: PromptKind::Confirm,
+                title: Some("provider-link".into()),
+                message: Some(url.origin().ascii_serialization()),
+            })
+            .await,
+            Ok(Reply::Approve)
+        )
+    }
+
     fn expire(dialogs: &mut Dialogs) {
         if dialogs
             .expected
@@ -435,6 +449,25 @@ mod tests {
             title: Some(title.into()),
             message: None,
         }
+    }
+
+    #[tokio::test]
+    async fn provider_handoff_is_simulated_and_only_reports_the_origin() {
+        let broker = DialogBroker::default();
+        let url = tauri::Url::parse("https://example.org/private?state=hidden#more").unwrap();
+        assert!(!broker.provider_link(&url).await);
+        let seen = broker.observed().unwrap();
+        assert_eq!(seen.state, "refused");
+        assert_eq!(seen.prompt.title.as_deref(), Some("provider-link"));
+        assert_eq!(seen.prompt.message.as_deref(), Some("https://example.org"));
+        broker.expect(seen.prompt).unwrap();
+        let (accepted, ()) = tokio::join!(broker.provider_link(&url), async {
+            let seen = broker.observed().unwrap();
+            assert_eq!(seen.state, "pending");
+            broker.reply(seen.seq, Reply::Approve).unwrap();
+        });
+        assert!(accepted);
+        assert!(!broker.provider_link(&url).await);
     }
 
     #[tokio::test]

@@ -135,6 +135,14 @@ export class WebViewProvider {
       if (await element.evaluate((node) => Boolean(node.closest("[inert]")))) {
         throw new Error("The accessibility target is inert");
       }
+      if (
+        input &&
+        entry.role === "combobox" &&
+        !(await element.evaluate(
+          (node) => node instanceof HTMLInputElement && ["text", "search"].includes(node.type),
+        ))
+      )
+        throw new Error("Reference is not an editable combobox input");
       await element.click({ trial: true, timeout: 3000 });
       await stillCurrent();
     } catch (error) {
@@ -156,7 +164,7 @@ export class WebViewProvider {
   }
 
   async prepareText(entry, stillCurrent, text, replace) {
-    if (!["textbox", "searchbox", "spinbutton"].includes(entry.role))
+    if (!["textbox", "searchbox", "spinbutton", "combobox"].includes(entry.role))
       throw new Error("Reference is not a text input");
     return this.prepareClick(entry, stillCurrent, { text, replace });
   }

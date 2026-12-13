@@ -22,6 +22,10 @@ $session = $launch.data.session
 
 `session relaunch` preserves the test directory and Windows device login. `session close` exits the GUI and its WebView2 children. A Pakka Runtime started through the test GUI can remain running. The built-in test instance is under `$session\runtime`. Query it with `runtime-status` and stop it using the GUI's normal stop action before closing the driver when your scenario does not require an independent Runtime.
 
+### Provider sign-in
+
+The Windows `dev-driver` build never opens the system browser for a provider link. The driver simulates the OS handoff with a one-shot `dialog-expect` prompt: `{"kind":"confirm","title":"provider-link","message":"https://auth.openai.com"}`. Only the origin is reported. An `approve` reply simulates acceptance, while a missing expectation, timeout or decline simulates an unavailable browser. Use synthetic notices and callbacks. Verify copying in the GUI fixture with its private clipboard; do not put a login URL on the system clipboard. A real browser would inherit the driver's temporary profile and could start its first-run setup.
+
 ## Observe, act and verify
 
 `send` reads one JSON object from standard input. Use only the current snapshot's `ref` for `click`, `type`, `paste-isolated` and `scroll`. References expire when the observed Accessibility tree changes. Read a fresh snapshot after an action.

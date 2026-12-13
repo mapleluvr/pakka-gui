@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { PocketRemoteError } from "@pakka/client/pocket";
 import { createRoot } from "react-dom/client";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
@@ -56,7 +57,30 @@ const connection = {
   sessionId: "fixture-session",
   origin: location.origin,
   person: { id: "fixture-person", name: "Fixture", isAdmin: true },
-  serviceFeatures: ["model-connections", "provider-models.list"],
+  serviceFeatures: ["model-connections", "provider-models.list", "provider-accounts"],
+  providerAccountFetch: async (_, options) => {
+    const { requestId } = JSON.parse(options.body);
+    return Response.json({
+      version: 2,
+      serverId: "fixture-server",
+      requestId,
+      result: {
+        kind: "providers",
+        providers: [
+          { id: "custom", name: "Custom", configured: true, builtin: false, methods: [] },
+          {
+            id: "openai",
+            name: "OpenAI",
+            configured: true,
+            builtin: true,
+            source: "stored",
+            stored: "oauth",
+            methods: [],
+          },
+        ],
+      },
+    });
+  },
   workbench: {
     request: async ({ op }) => {
       if (op === "list") return { kind: "list", navigation: [] };
@@ -77,7 +101,28 @@ const connection = {
               load,
             },
           };
+        case "model-catalog.refresh":
+          return { status: "ready" };
         case "model-catalog.read":
+          if (request.query.provider === "openai")
+            return {
+              page: {
+                status: "ready",
+                revision: "catalog2",
+                nextOffset: null,
+                models: [
+                  {
+                    id: "gpt-6.3-astra",
+                    name: "GPT-6.3 Astra",
+                    provider: "openai",
+                    type: "chat",
+                    api: "openai-responses",
+                    input: ["text"],
+                    parameters: {},
+                  },
+                ],
+              },
+            };
           return {
             page: {
               status: "ready",
@@ -102,6 +147,18 @@ const connection = {
             },
           };
         case "provider-models.list":
+          if (request.provider === "openai") {
+            const count = calls.filter(
+              (c) => c.op === request.op && c.provider === "openai",
+            ).length;
+            if (count > 1)
+              throw new PocketRemoteError(
+                count === 2 ? "UNSUPPORTED" : "CONFLICT",
+                "denied",
+                "sensitive provider error",
+              );
+            return { ids: ["not-an-installed-model"] };
+          }
           return { ids: ["model-one", "discovered-a", "discovered-a", "discovered-b"] };
         case "model-connections.validate":
           return { valid: true };
@@ -184,15 +241,17 @@ function RetainedTools() {
         variant="ghost"
         icon={<UiIcon name="menu" />}
       />
-      {["阅读宽度", "搜索对话", "刷新对话记录", "我的输入", "笔记与置顶", "目录与 preset"].map((label) => (
-        <IconButton
-          key={label}
-          label={label}
-          variant="ghost"
-          onClick={label === "刷新对话记录" ? action(setRefresh) : undefined}
-          icon={<UiIcon name="menu" />}
-        />
-      ))}
+      {["阅读宽度", "搜索对话", "刷新对话记录", "我的输入", "笔记与置顶", "目录与 preset"].map(
+        (label) => (
+          <IconButton
+            key={label}
+            label={label}
+            variant="ghost"
+            onClick={label === "刷新对话记录" ? action(setRefresh) : undefined}
+            icon={<UiIcon name="menu" />}
+          />
+        ),
+      )}
       <details className="conversation-reference">
         <summary className="reader-action" aria-label="对话操作">
           <UiIcon name="menu" />
@@ -201,7 +260,9 @@ function RetainedTools() {
           <button className="reader-action usage-mobile-entry" onClick={action(setCount)}>
             用量与调用
           </button>
-          <button className="reader-action" onClick={action(setRefresh)}>刷新对话记录</button>
+          <button className="reader-action" onClick={action(setRefresh)}>
+            刷新对话记录
+          </button>
         </div>
       </details>
     </div>

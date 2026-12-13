@@ -499,26 +499,104 @@
 .mc-diff-drawer li > code {
   flex: 1 1 160px;
 }
-.mc-field-jump {
+.rail-dialog:has(> .mc-field-jump) {
+  width: min(580px, calc(100dvw - 24px));
+  height: min(600px, calc(100dvh - 40px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+.rail-dialog[open]:has(> .mc-field-jump) {
   display: grid;
-  gap: 12px;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.mc-field-jump {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  gap: 10px;
+}
+.mc-jump-search {
+  position: relative;
+}
+.mc-jump-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  width: 19px;
+  height: 19px;
+  color: var(--app-muted);
+  pointer-events: none;
+}
+.rail-dialog .mc-jump-search input {
+  box-sizing: border-box;
+  height: 44px;
+  padding-inline: 39px 8px;
 }
 .mc-jump-results {
-  display: grid;
-  max-height: 50dvh;
+  grid-area: 2 / 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
-.mc-jump-results button {
+.mc-page .mc-jump-results button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  text-align: left;
+  gap: 2px 12px;
+  padding: 8px 12px;
+  height: auto;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--app-text);
+  white-space: normal;
+  line-height: 1.4;
+}
+.mc-jump-results span {
+  font-weight: 500;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.mc-jump-results code {
+  grid-column: 1 / -1;
+  color: var(--app-muted);
+}
+.mc-page .mc-jump-results [role="option"][aria-selected="true"] {
+  background: color-mix(in srgb, var(--app-accent) 11%, var(--app-surface));
+  box-shadow: inset 3px 0 var(--app-accent);
+}
+.mc-jump-empty {
+  grid-area: 2 / 1;
+  place-self: center;
+  text-align: center;
+  color: var(--app-muted);
+}
+.mc-jump-footer {
   display: flex;
   justify-content: space-between;
-  text-align: left;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--app-line);
+  font-size: 0.75rem;
+  color: var(--app-muted);
 }
-.mc-jump-results [aria-selected="true"] {
-  background: var(--color-info-muted);
-  color: var(--color-text-info);
+@media (max-width: 420px) {
+  .mc-page .mc-jump-results button {
+    padding-inline: 9px;
+  }
+  .mc-jump-results small {
+    max-width: 6em;
+  }
+}
+@media (max-height: 370px) {
+  .mc-jump-footer {
+    display: none;
+  }
 }
 .mc-model-toolbar {
   display: flex;
@@ -751,6 +829,15 @@
   }
   .mc-model-breadcrumb h2 {
     flex-basis: 100%;
+  }
+}
+/* In a short work area a multi-line save dock would cover the jump destination. */
+@media (max-height: 600px) {
+  .mc-save-dock {
+    position: static;
+  }
+  .mc-page [data-field-id] {
+    scroll-margin-block: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

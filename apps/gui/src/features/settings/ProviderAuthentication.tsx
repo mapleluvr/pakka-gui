@@ -60,11 +60,13 @@ function LoginLink({ url, label }: { url: string; label: string }) {
 export function ProviderAuthentication({
   c,
   p,
+  current,
   changed,
   refresh,
 }: {
   c: PakkaConnection;
   p: ProviderAccount;
+  current: boolean;
   changed: () => void;
   refresh: () => Promise<void>;
 }) {
@@ -168,19 +170,23 @@ export function ProviderAuthentication({
     if (p.id === "openai-codex") return "使用 ChatGPT Plus / Pro 登录";
     return name;
   }
+  useEffect(() => {
+    if (!current) setConfirm(null);
+  }, [current]);
+  if (!current && !flow && !busy) return null;
   const prompt = flow?.prompt;
   return (
     <section className="provider-account flow compact" aria-label="账户与连接">
       <div className="directory-heading">
         <h3>账户与连接</h3>
-        <span>{accountLabel(p)}</span>
+        <span>{current ? accountLabel(p) : "账户状态待核对"}</span>
       </div>
       {p.id === "openai" ? (
         <small>用于 OpenAI API。此 ID 的两种登录方式共用一份本机凭据。</small>
       ) : p.id === "openai-codex" ? (
         <small>使用 ChatGPT Plus / Pro 订阅，凭据与 OpenAI API 独立。</small>
       ) : null}
-      {!flow && !confirm && (
+      {current && !flow && !confirm && (
         <div className="actions">
           {p.methods.map((m) => (
             <button
@@ -207,7 +213,7 @@ export function ProviderAuthentication({
           )}
         </div>
       )}
-      {confirm && (
+      {current && confirm && (
         <div className="flow compact">
           <p>
             {confirm === "remove"

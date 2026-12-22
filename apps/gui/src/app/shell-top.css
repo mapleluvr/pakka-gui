@@ -208,7 +208,18 @@
 .workspace-stage .conversation-view {
   grid-template-rows: minmax(0, 1fr) auto auto;
 }
+/* The sticky bar, not its children, competes with resident plugin surfaces. */
+.shell-top-bar[data-reading="true"]:has(.conversation-reference[open]) {
+  z-index: var(--app-layer-open-menu);
+}
+.shell-top-bar .reference-content .reader-action {
+  justify-content: flex-start;
+  gap: 8px;
+}
 .shell-top-bar .reference-content {
+  max-height: calc(100dvh - var(--workspace-header-height) - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   box-shadow: 0 8px 28px color-mix(in srgb, var(--app-text) 10%, transparent);
 }
 @media (min-width: 761px) {

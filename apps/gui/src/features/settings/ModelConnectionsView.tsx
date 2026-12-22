@@ -1,3 +1,4 @@
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
@@ -56,21 +57,35 @@ import { useAccounts, accountLabel } from "./providerAccounts.js";
 import { ProviderAuthentication } from "./ProviderAuthentication.js";
 import "./model-connections.css";
 import "./provider-directory.css";
+import "./settings-patterns.css";
 import "./model-redesign.css";
 
 const retained = new WeakMap<PakkaConnection, Draft>();
 const describe = (e: unknown) => (e instanceof Error ? e.message : "请检查输入。");
 type Control = ReturnType<typeof useModelConnections>;
 export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
+  // Even reconnecting with identical server/person IDs starts a new inventory and editor.
+  const [scope, setScope] = useState({ connection: props.bindings, key: 0 });
+  if (scope.connection !== props.bindings) {
+    setScope({ connection: props.bindings, key: scope.key + 1 });
+    return null;
+  }
+  return <ConnectedModels key={scope.key} {...props} />;
+}
+function ConnectedModels(props: UiViewProps<PakkaConnection>) {
   const state = useModelConnections(props.ui, props.bindings);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [accountEpoch, tickAccounts] = useState(0);
   const accounts = useAccounts(props.bindings, state.epoch + accountEpoch);
-  const providerIds = new Set([
-    ...Object.keys(record(state.view?.document.providers)),
-    ...accounts.rows.map((p) => p.id),
-  ]);
+  const configuredIds = Object.keys(record(state.view?.document.providers));
+  const confirmed = new Set(accounts.rows.map((p) => p.id));
+  const unclassified = configuredIds.filter((id) => !confirmed.has(id)).length;
   const builtinCount = accounts.rows.filter((p) => p.builtin).length;
+  const summary = !accounts.current
+    ? `配置中 ${configuredIds.length} 项 · 类型待核对`
+    : unclassified
+      ? `已核对 ${confirmed.size} 项 · 类型待核对 ${unclassified} 项`
+      : `自定义 ${confirmed.size - builtinCount} · 内置 ${builtinCount}`;
   const slots = useContext(ShellTopSlotContext);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -78,6 +93,7 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
         e.isComposing ||
         e.key === "Process" ||
         e.key !== "/" ||
+        document.querySelector("dialog[open]") ||
         e.ctrlKey ||
         e.metaKey ||
         e.altKey ||
@@ -118,7 +134,7 @@ export function ModelConnectionsView(props: UiViewProps<PakkaConnection>) {
           <h1>提供商与模型</h1>
           <p className="mc-meta">
             {state.view
-              ? `配置版本 ${state.view.version.slice(0, 12)} · 自定义 ${providerIds.size - builtinCount} · 内置 ${builtinCount}`
+              ? `配置版本 ${state.view.version.slice(0, 12)} · ${summary}`
               : "正在读取配置"}
           </p>
         </div>
@@ -211,28 +227,31 @@ function ConnectionEditor({
   setJumpOpen(value: boolean): void;
 }) {
   const providers = record(view.document.providers),
-    first =
-      Object.keys(providers)[0] ??
-      (bindings.serviceFeatures.includes("provider-accounts") ? "openai" : "");
+    first = Object.keys(providers)[0] ?? accounts.rows[0]?.id ?? "";
   const [directoryEpoch, tickDirectory] = useState(0);
   const [target, setTarget] = useState<Target>(
     () =>
       retained.get(bindings)?.target ?? {
-        layer: first ? "provider" : "new-provider",
+        layer: "provider",
         provider: first ?? "",
         model: "",
       },
   );
   const [draft, setDraft] = useState<Draft | null>(() => retained.get(bindings) ?? null);
+  useEffect(() => {
+    if (first && target.layer === "provider" && !target.provider && !draft)
+      setTarget({ layer: "provider", provider: first, model: "" });
+  }, [first, target, draft]);
   const [search, setSearch] = useState(""),
     [compatFilter, setCompatFilter] = useState(""),
     [mobileList, setMobileList] = useState(!draft),
     [error, setError] = useState(""),
-    [next, setNext] = useState<Target | null>(null),
+    [next, setNext] = useState<{ target: Target; discard: boolean; seed?: Draft } | null>(null),
     [reset, setReset] = useState(0);
   const [referenceUndo, setReferenceUndo] = useState<ReferenceUndo | null>(null);
   const [referenceMessage, setReferenceMessage] = useState("");
   const [category, setCategory] = useState<FieldCategory>("general");
+  const previousProvider = useRef(first);
   const editorRoot = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLHeadingElement>(null),
     nav = useRef<HTMLInputElement>(null);
@@ -243,7 +262,8 @@ function ConnectionEditor({
     ctx = locate(base, target),
     { layer, provider, model } = target;
   const account = accounts.rows.find((p) => p.id === provider.trim()),
-    builtin = account?.builtin ?? false;
+    builtin = account?.builtin === true,
+    identityKnown = accounts.current && !!account;
   const create = newProvider(layer),
     isModel = modelLayer(layer),
     isOverride = layer === "override" || layer === "new-override";
@@ -282,8 +302,9 @@ function ConnectionEditor({
     if (value) retained.set(bindings, value);
     else retained.delete(bindings);
   }
-  function open(t: Target) {
-    retain(null);
+  function open(t: Target, seed?: Draft) {
+    if (t.layer === "new-provider" && !create) previousProvider.current = provider;
+    retain(seed ?? null);
     setTarget(t);
     setMobileList(false);
     setError("");
@@ -295,12 +316,17 @@ function ConnectionEditor({
     setReset((n) => n + 1);
     requestAnimationFrame(() => panel.current?.focus());
   }
-  function navigate(t: Target) {
-    state.clearFeedback();
+  function navigate(
+    t: Target,
+    { discard = false, seed }: { discard?: boolean; seed?: Draft } = {},
+  ) {
+    if (locked || next) return;
     if (draft) {
-      setNext(t);
-      setMobileList(false);
-    } else open(t);
+      setNext({ target: t, discard, seed });
+    } else {
+      state.clearFeedback();
+      open(t, seed);
+    }
   }
   function changeTarget(key: "model" | "provider", v: string) {
     state.clearFeedback();
@@ -378,18 +404,30 @@ function ConnectionEditor({
       }
     },
   };
+  function prepared(d: Draft) {
+    if (
+      layer === "new-provider"
+        ? !accounts.current
+        : ["connection", "new-definition", "new-override", "provider-override"].includes(layer) &&
+          !identityKnown
+    )
+      throw Error("提供商类型待核对。请重新读取配置后再保存，当前草稿已保留。");
+    if (layer === "new-definition" && builtin)
+      throw Error("此提供商为 Pi 内置，请从目录选择模型。");
+    return prepareDraft(d, catalog, builtin);
+  }
   let issue = "",
     editCount = 0;
   if (draft)
     try {
-      editCount = prepareDraft(currentDraft, catalog, builtin).length;
+      editCount = prepared(currentDraft).length;
     } catch (e) {
       issue = describe(e);
     }
   const save = (validateOnly: boolean) => {
     try {
       if (locked || stale || missing || next || !draft) return;
-      void state.save(base.version, prepareDraft(draft, catalog, builtin), validateOnly, (id) =>
+      void state.save(base.version, prepared(draft), validateOnly, (id) =>
         retain({ ...draft, requestId: id }),
       );
     } catch (e) {
@@ -594,6 +632,13 @@ function ConnectionEditor({
       )}
     </div>
   );
+  function discardTarget(): Target {
+    if (layer === "new-provider") {
+      const id = allIds.includes(previousProvider.current) ? previousProvider.current : allIds[0];
+      return { layer: id ? "provider" : "new-provider", provider: id ?? "", model: "" };
+    }
+    return creating ? targetFor("provider") : target;
+  }
   const creating = create || layer.startsWith("new-");
   const showDock = !!controls.length || creating || !!error || !!state.error;
   return (
@@ -630,17 +675,18 @@ function ConnectionEditor({
           value={search}
           onChange={setSearch}
         />
-        {accounts.issue && <small role="alert">{accounts.issue}</small>}
+        {accounts.issue && <small role="status">{accounts.issue}</small>}
         <div className="connection-list provider-navigation">
-          {[false, true].map((native) => {
+          {[false, true, undefined].map((native) => {
             const ids = visibleProviders.filter(
-              (id) => Boolean(accountsById.get(id)?.builtin) === native,
+              (id) => (accounts.current ? accountsById.get(id)?.builtin : undefined) === native,
             );
             return (
               !!ids.length && (
                 <section key={String(native)}>
                   <h3>
-                    {native ? "Pi 内置" : "自定义"} <span>{ids.length}</span>
+                    {native === undefined ? "类型待核对" : native ? "Pi 内置" : "自定义"}{" "}
+                    <span>{ids.length}</span>
                   </h3>
                   {ids.map((id) => {
                     const account = accountsById.get(id),
@@ -649,6 +695,7 @@ function ConnectionEditor({
                       <Button
                         key={id}
                         label={id}
+                        className="settings-rail-option"
                         variant="ghost"
                         width="fill"
                         aria-pressed={!create && provider === id}
@@ -664,9 +711,13 @@ function ConnectionEditor({
                             <strong>{String(config.name ?? account?.name ?? id)}</strong>
                           </span>
                           <small>
-                            {account?.builtin
-                              ? accountLabel(account)
-                              : `${Array.isArray(config.models) ? config.models.length : 0} 个模型`}
+                            {native === undefined
+                              ? account
+                                ? `上次：${account.builtin ? "Pi 内置" : "自定义"}`
+                                : "已保存配置"
+                              : account?.builtin
+                                ? accountLabel(account)
+                                : `${Array.isArray(config.models) ? config.models.length : 0} 个本地定义`}
                           </small>
                         </span>
                       </Button>
@@ -678,7 +729,13 @@ function ConnectionEditor({
           })}
         </div>
         {!visibleProviders.length && (
-          <p className="muted">{search ? "没有匹配的提供商。" : "尚未配置提供商。"}</p>
+          <p className="muted">
+            {!accounts.current
+              ? "当前配置中无匹配项。"
+              : search
+                ? "没有匹配的提供商。"
+                : "尚未配置提供商。"}
+          </p>
         )}
       </aside>
       <section className="connection-detail flow">
@@ -693,7 +750,9 @@ function ConnectionEditor({
             }}
           />
         )}
-        {isModel ? (
+        {layer === "provider" && !provider ? (
+          <p className="muted">请选择提供商或新建。</p>
+        ) : isModel ? (
           <header className="mc-model-breadcrumb">
             <Button
               className="mc-back-btn"
@@ -724,10 +783,18 @@ function ConnectionEditor({
         ) : (
           <header className="mc-provider-header">
             <div className="mc-provider-title">
-              <h2>
+              <h2 ref={panel} tabIndex={-1}>
                 {create ? "新建提供商" : String(ctx.config.name || account?.name || provider)}
               </h2>
-              <span className="mc-meta">{builtin ? "Pi 内置提供商" : "自定义提供商"}</span>
+              <span className="mc-meta">
+                {create
+                  ? "新配置"
+                  : !identityKnown
+                    ? "提供商类型待核对"
+                    : builtin
+                      ? "Pi 内置提供商"
+                      : "自定义提供商"}
+              </span>
               {!create && String(ctx.config.name || account?.name || provider) !== provider && (
                 <code>{provider}</code>
               )}
@@ -752,59 +819,57 @@ function ConnectionEditor({
             </div>
           </header>
         )}
-        {next && (
-          <section className="draft-guard" role="alert">
-            <p>当前对象有未保存草稿。切换前请选择：</p>
-            <div className="actions">
-              <Button label="继续编辑" onClick={() => setNext(null)} />
-              <Button label="放弃当前修改并切换" isDisabled={locked} onClick={() => open(next)} />
-            </div>
-          </section>
+        {!create && provider && !identityKnown && (
+          <small role="status">
+            仍可查看本地配置与模型目录。核对提供商类型后可使用对应的连接和添加操作。
+          </small>
         )}
         {layer === "provider" ? (
-          <ProviderOverview
-            key={provider}
-            provider={provider}
-            account={account}
-            c={bindings}
-            config={ctx.config}
-            managedRows={
-              new Set(
-                base.protectedPaths
-                  .filter(
-                    (p) =>
-                      p[0] === "providers" &&
-                      p[1] === provider &&
-                      p[2] === "models" &&
-                      typeof p[3] === "number",
-                  )
-                  .map((p) => Number(p[3])),
-              )
-            }
-            rows={rows}
-            catalogReady={catalog?.ready}
-            locked={locked || !!draft}
-            select={(l, id = "") =>
-              navigate(
-                l === "new-provider" ? { layer: l, provider: "", model: "" } : targetFor(l, id),
-              )
-            }
-            changed={() => tickAccounts((n) => n + 1)}
-            updated={() => tickDirectory((n) => n + 1)}
-            merge={(ids) => {
-              try {
-                const edits = buildBatchDiscoveryEdits(view, provider, ids, {
-                  builtin:
-                    builtin || (bindings.serviceFeatures.includes("provider-accounts") && !account),
-                  hasDraft: !!draft,
-                  hasPending: !!state.pending,
-                });
-                if (edits.length) void state.save(view.version, edits, false);
-              } catch (e) {
-                setError(describe(e));
+          provider && (
+            <ProviderOverview
+              key={provider}
+              provider={provider}
+              account={account}
+              identityKnown={identityKnown}
+              c={bindings}
+              config={ctx.config}
+              managedRows={
+                new Set(
+                  base.protectedPaths
+                    .filter(
+                      (p) =>
+                        p[0] === "providers" &&
+                        p[1] === provider &&
+                        p[2] === "models" &&
+                        typeof p[3] === "number",
+                    )
+                    .map((p) => Number(p[3])),
+                )
               }
-            }}
-          />
+              rows={rows}
+              catalogReady={catalog?.ready}
+              locked={locked || !!draft}
+              select={(l, id = "") =>
+                navigate(
+                  l === "new-provider" ? { layer: l, provider: "", model: "" } : targetFor(l, id),
+                )
+              }
+              changed={() => tickAccounts((n) => n + 1)}
+              updated={() => tickDirectory((n) => n + 1)}
+              merge={(ids) => {
+                try {
+                  const edits = buildBatchDiscoveryEdits(view, provider, ids, {
+                    builtin: identityKnown ? builtin : undefined,
+                    hasDraft: !!draft,
+                    hasPending: !!state.pending,
+                  });
+                  if (edits.length) void state.save(view.version, edits, false);
+                } catch (e) {
+                  setError(describe(e));
+                }
+              }}
+            />
+          )
         ) : (
           <>
             <div className="mc-editor-meta">
@@ -825,7 +890,7 @@ function ConnectionEditor({
             {catalog && !catalog.ready && (
               <p className="muted">目录暂不可读，已保存公开字段仍可查看。</p>
             )}
-            {layer === "connection" && builtin && (
+            {layer === "connection" && identityKnown && builtin && (
               <div className="mc-warning">
                 <p>订阅认证使用 Pi 信任的连接。连接代理请新建独立提供商。</p>
                 <Button
@@ -842,8 +907,7 @@ function ConnectionEditor({
                           changes.push({ path: [key], value });
                         }
                       }
-                      open(target);
-                      retain({ target, base: view, changes });
+                      navigate(target, { seed: { target, base: view, changes } });
                     } catch (e) {
                       setError(describe(e));
                     }
@@ -875,7 +939,7 @@ function ConnectionEditor({
                 defaults={
                   <ModelDefaults
                     c={bindings}
-                    builtin={builtin}
+                    builtin={identityKnown && builtin}
                     id={provider}
                     model={model}
                     item={item}
@@ -887,6 +951,7 @@ function ConnectionEditor({
                     <ProviderAuthentication
                       c={bindings}
                       p={account}
+                      current={identityKnown}
                       changed={() => tickAccounts((n) => n + 1)}
                       refresh={async () => {
                         tickDirectory((n) => n + 1);
@@ -977,7 +1042,7 @@ function ConnectionEditor({
               <Button
                 label="放弃修改"
                 isDisabled={locked || !!next}
-                onClick={() => open(creating ? targetFor("provider") : target)}
+                onClick={() => navigate(discardTarget(), { discard: true })}
               />
               <Button
                 className="mc-primary-save"
@@ -990,6 +1055,23 @@ function ConnectionEditor({
           </section>
         )}
       </section>
+      {next && (
+        <AlertDialog
+          isOpen
+          title={next.discard ? "放弃修改？" : "放弃修改并切换？"}
+          description={`${[provider, model].filter(Boolean).join(" / ") || "新建提供商"} 的未保存修改将丢失，已保存的配置不受影响。`}
+          cancelLabel="继续编辑"
+          actionLabel={next.discard ? "确认放弃" : "放弃并切换"}
+          onOpenChange={(open) => {
+            if (!open) setNext(null);
+          }}
+          onAction={() => {
+            if (locked || bindings.signal.aborted || ui.signal.aborted) return;
+            state.clearFeedback();
+            open(next.target, next.seed);
+          }}
+        />
+      )}
       {jumpOpen && (
         <ModelFieldJumpModal fields={fields} close={() => setJumpOpen(false)} choose={jump} />
       )}

@@ -1,10 +1,6 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { createPortal } from "react-dom";
+import { UiIcon } from "../../sdk/icons.js";
 import { Button } from "@astryxdesign/core/Button";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -102,47 +98,57 @@ export function Collaboration({
   ui,
   connection,
   target,
+  menu,
+  returnFocus,
 }: {
+  menu: HTMLElement | null;
+  returnFocus(): void;
   ui: UiContext;
   connection: PakkaConnection;
   target: AgentRef;
 }) {
-  const [open, setOpen] = useState(() =>
-    hasCollaborationPending(connection, target),
-  );
+  const [open, setOpen] = useState(() => hasCollaborationPending(connection, target));
   const [drafts, setDrafts] = useState<Drafts>(emptyDrafts);
-  const entry = useRef<HTMLButtonElement>(null);
   const pending = hasCollaborationPending(connection, target);
   function close() {
     setOpen(false);
-    entry.current?.focus();
+    returnFocus();
   }
   return (
-    <div className="flow compact human-collaboration">
-      <div className="actions">
-        <Button
-          ref={entry}
-          label="人类聊天"
-          variant="ghost"
-          aria-expanded={open}
-          onClick={() => {
-            if (open) close();
-            else setOpen(true);
-          }}
-        />
-        {!open && pending && <span role="status">有待核对的协作原请求</span>}
-      </div>
-      {open && (
-        <CollaborationPanel
-          ui={ui}
-          connection={connection}
-          target={target}
-          drafts={drafts}
-          setDrafts={setDrafts}
-          close={close}
-        />
+    <>
+      {menu &&
+        createPortal(
+          <Button
+            className="reader-action"
+            label="人类聊天"
+            width="fill"
+            icon={<UiIcon name="chat" />}
+            variant="ghost"
+            aria-expanded={open}
+            onClick={() => {
+              menu.closest("details")?.removeAttribute("open");
+              if (open) close();
+              else setOpen(true);
+            }}
+          />,
+          menu,
+        )}
+      {!open && pending && (
+        <p role="status">有待核对的协作原请求，请从「对话操作 → 人类聊天」查看。</p>
       )}
-    </div>
+      {open && (
+        <div className="conversation-tools human-collaboration">
+          <CollaborationPanel
+            ui={ui}
+            connection={connection}
+            target={target}
+            drafts={drafts}
+            setDrafts={setDrafts}
+            close={close}
+          />
+        </div>
+      )}
+    </>
   );
 }
 function CollaborationPanel({

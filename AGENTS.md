@@ -9,6 +9,10 @@
 - **凭据零落盘页面存储**：各节点的访问令牌（Bearer Device Session Token）必须存放在宿主安全凭据库（Tauri 原生系统钥匙串或内存会话桥），严禁写入浏览器 `localStorage`、`sessionStorage`、URL 历史记录或暴露给远端下发的插件脚本。
 - **复合身份隔离**：客户端内一切会话状态、未发送草稿、打开标签页、待核对原请求回执（pending receipts）与插件挂载作用域均以 `(nodeId, sessionId, conversationId)` 复合键隔离，切换节点零串台、零丢失。
 
+## 1.1 Astryx 与 UI/UX 设计
+
+界面设计、开发与 Review 遵循[用 Astryx 设计 Pakka GUI](docs/design/ASTRYX.md)和[交互与视觉契约](docs/design/GUI-EXPERIENCE.md)。先找已采用的同类任务和锁定版本 Astryx 的现成能力，优先组合；需要自绘或覆盖时说明能力缺口与作用域。对照真实页面检查组合效果、交互状态和例外。重复问题回到共同来源修复，新增可复用做法同步更新模式索引。
+
 ## 2. Native 版本与 PR 编译
 
 - Pakka GUI 的预发布版本采用 `<major>.<minor>.<bugfix>-<alpha|beta|rc><nn>`，序号为两位，从 `01` 起。同一阶段的小改动递增尾号，例如 `0.1.1-alpha01` → `0.1.1-alpha02`。切换阶段或 bugfix 版本时从相应的 `01` 开始。

@@ -24,7 +24,7 @@ export class ModpackReports {
   private scopes = new Map<symbol, NodeModpackReport>();
   private hits = 0;
   private misses = 0;
-  constructor(private readonly notify: (report: NodeModpackReport) => void) {}
+  constructor(private readonly notify: (report: NodeModpackReport | null) => void) {}
   update(scope: symbol, report: NodeModpackReport) {
     this.scopes.delete(scope);
     this.scopes.set(scope, report);
@@ -38,7 +38,7 @@ export class ModpackReports {
   private emit() {
     const reports = [...this.scopes.values()],
       latest = reports.at(-1);
-    if (!latest) return;
+    if (!latest) return this.notify(null);
     const generations = new Map(
       latest.manifest.extensions
         .filter((e) => e.enabled && e.state === "ready")

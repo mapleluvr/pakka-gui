@@ -401,6 +401,7 @@ export function FieldInspector({
             <Button
               key={c.id}
               label={c.label}
+              className="settings-rail-option"
               role="tab"
               aria-selected={category === c.id}
               variant="ghost"

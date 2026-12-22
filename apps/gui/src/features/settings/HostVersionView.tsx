@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Collapsible, CollapsibleGroup } from "@astryxdesign/core/Collapsible";
 import { Button } from "@astryxdesign/core/Button";
 import type { UiViewProps } from "@pakka/webui-sdk";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
@@ -6,7 +7,7 @@ import { useFleet } from "../fleet/FleetContext.js";
 import { describeLocalError } from "../fleet/connection-feedback.js";
 import { useFleetUi } from "../fleet/FleetUiContext.js";
 import { LocalUpgradePanel } from "../fleet/LocalUpgradePanel.js";
-import { HostEnrollmentHelp } from "../fleet/HostEnrollmentHelp.js";
+import { HostEnrollmentSteps } from "../fleet/HostEnrollmentHelp.js";
 import { readHostRecovery, clearHostRecovery, subscribeHostRecovery } from "./hostRecovery.js";
 import "./host-version.css";
 
@@ -280,42 +281,47 @@ export function HostVersionView({ ui, bindings }: UiViewProps<PakkaConnection>) 
           <p className="muted">登录失效时，派生维护权限也须失效；其他独立有效登录保持可用。</p>
         </section>
       )}
-      <details className="host-version-details">
-        <summary>身份与诊断详情</summary>
-        <dl>
-          <dt>节点</dt>
-          <dd>{bindings.nodeId ?? "未取得"}</dd>
-          <dt>原 Session</dt>
-          <dd>{bindings.sessionId}</dd>
-          <dt>运行发行 ID</dt>
-          <dd>{profile?.runningRelease?.id ?? "未取得"}</dd>
-          <dt>运行入口 SHA-256</dt>
-          <dd>{profile?.runningRelease?.entrySha256 ?? "未取得"}</dd>
-          <dt>下次启动发行 ID</dt>
-          <dd>{profile?.releaseId ?? "未取得"}</dd>
-        </dl>
-      </details>
-      <HostEnrollmentHelp sessionId={bindings.sessionId} />
-      <details className="host-version-details">
-        <summary>在目标主机使用终端维护</summary>
-        <p>
-          取得可信来源的 release.json 与全部配套归档，独立核对来源及哈希。设置原
-          PAKKA_HOME，正常停止目标实例后执行：
-        </p>
-        <ol>
-          <li>
-            <code>pakka upgrade --to &lt;release.json&gt;</code> 预览原 Session 与发行。
-          </li>
-          <li>
-            <code>pakka upgrade --to &lt;release.json&gt; --confirm &lt;原 Session&gt;</code>{" "}
-            完成冷备份与离线检查并选择入口。
-          </li>
-          <li>
-            <code>pakka --no-open</code> 重开原 Session，再重新连接检查能力。
-          </li>
-        </ol>
-        <p>结果不明时按原发行 ID 查询，不重放业务写入。回退会恢复数据，需独立核对。</p>
-      </details>
+      <section className="host-version-details" aria-label="诊断与维护">
+        <h2>诊断与维护</h2>
+        <CollapsibleGroup type="multiple" density="spacious">
+          <Collapsible value="identity" trigger="身份与诊断详情">
+            <dl>
+              <dt>节点</dt>
+              <dd>{bindings.nodeId ?? "未取得"}</dd>
+              <dt>原 Session</dt>
+              <dd>{bindings.sessionId}</dd>
+              <dt>运行发行 ID</dt>
+              <dd>{profile?.runningRelease?.id ?? "未取得"}</dd>
+              <dt>运行入口 SHA-256</dt>
+              <dd>{profile?.runningRelease?.entrySha256 ?? "未取得"}</dd>
+              <dt>下次启动发行 ID</dt>
+              <dd>{profile?.releaseId ?? "未取得"}</dd>
+            </dl>
+          </Collapsible>
+          <Collapsible value="enroll" trigger="在目标主机接入管理">
+            <HostEnrollmentSteps sessionId={bindings.sessionId} />
+          </Collapsible>
+          <Collapsible value="terminal" trigger="在目标主机使用终端维护">
+            <p>
+              取得可信来源的 release.json 与全部配套归档，独立核对来源及哈希。设置原
+              PAKKA_HOME，正常停止目标实例后执行：
+            </p>
+            <ol>
+              <li>
+                <code>pakka upgrade --to &lt;release.json&gt;</code> 预览原 Session 与发行。
+              </li>
+              <li>
+                <code>pakka upgrade --to &lt;release.json&gt; --confirm &lt;原 Session&gt;</code>{" "}
+                完成冷备份与离线检查并选择入口。
+              </li>
+              <li>
+                <code>pakka --no-open</code> 重开原 Session，再重新连接检查能力。
+              </li>
+            </ol>
+            <p>结果不明时按原发行 ID 查询，不重放业务写入。回退会恢复数据，需独立核对。</p>
+          </Collapsible>
+        </CollapsibleGroup>
+      </section>
     </section>
   );
 }

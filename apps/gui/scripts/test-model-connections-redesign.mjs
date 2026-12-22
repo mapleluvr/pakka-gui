@@ -179,6 +179,129 @@ test("status store is connection scoped, immutable, and clears on aborted connec
   assert.equal(api.readModelStatus(b).hasPending, false);
 });
 test(
+  "open conversation menu takes pointer priority over a resident surface and returns it on close",
+  { timeout: 45000 },
+  async () => {
+    await withShellModelBrowser(async ({ cdp, evaluate, wait }) => {
+      await evaluate('window.shellProbe.select("reading")');
+      await wait('!!document.querySelector(".shell-top-bar .conversation-reference")');
+      await evaluate(`(() => {
+      const root = document.createElement("div");
+      root.className="plugin-surface-root";
+      document.querySelector(".workspace").append(root);
+      const pill = document.createElement("button");
+      pill.style.cssText="position:fixed;width:100px;height:44px";
+      root.append(pill);
+      pill.onclick = () => {pill.dataset.clicked="true"};
+    })()`);
+      for (const width of [1280, 390]) {
+        await cdp("Emulation.setDeviceMetricsOverride", {
+          width,
+          height: 480,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        await evaluate(`window.shellProbe.setMobile(${width <= 760})`);
+        await evaluate('document.querySelector(".conversation-reference summary").click()');
+        const point = await evaluate(`(() => {
+        const menu=document.querySelector(".conversation-reference[open] .reference-content");
+        const action=menu.querySelector("button:last-child");
+        const pill=document.querySelector(".plugin-surface-root button");
+        delete pill.dataset.clicked;
+        const r=action.getBoundingClientRect();
+        const x=r.left+r.width/2,y=r.top+r.height/2;
+        pill.style.left=(x-50)+"px"; pill.style.top=(y-22)+"px";
+        return {x,y};
+      })()`);
+        const click = async () => {
+          for (const type of ["mousePressed", "mouseReleased"])
+            await cdp("Input.dispatchMouseEvent", {
+              type,
+              ...point,
+              button: "left",
+              clickCount: 1,
+            });
+        };
+        await click();
+        const clicked = () =>
+          evaluate('document.querySelector(".plugin-surface-root button").dataset.clicked');
+        assert.equal(
+          await clicked(),
+          undefined,
+          "the resident surface intercepted the menu action at " + width,
+        );
+        await wait('!document.querySelector(".conversation-reference[open]")');
+        await click();
+        assert.equal(await clicked(), "true", "surface reachable again at " + width);
+        assert.equal(
+          await evaluate(`(() => {
+        const menu=document.querySelector(".conversation-reference");
+        menu.open=true;
+        const panel=menu.querySelector(".reference-content");
+        const extra=document.createElement("div");
+        extra.style.height="680px";panel.prepend(extra);
+        panel.scrollTop=panel.scrollHeight;
+        const r=panel.querySelector("button:last-child").getBoundingClientRect();
+        const visible = r.bottom<=innerHeight && r.top>=0;
+        extra.remove();menu.open=false;return visible;
+      })()`),
+          true,
+          "long menus can scroll to the final action at " + width,
+        );
+      }
+    });
+  },
+);
+test(
+  "provider classification needs a current account record, survives failure and isolates equal-ID connections",
+  { timeout: 45000 },
+  async () => {
+    await withShellModelBrowser(async ({ evaluate, wait }) => {
+      const tree = 'document.querySelector(".provider-navigation")?.innerText';
+      const header = 'document.querySelector(".mc-page .mc-meta")?.innerText';
+      const overview = 'document.querySelector(".provider-overview")?.innerText';
+      await wait(`${header}?.includes("自定义 1")`);
+      await evaluate('window.shellProbe.accountResult("delayed",true)');
+      await wait('!!window.resumeAccounts && !!document.querySelector(".provider-overview")');
+      await wait('!!document.querySelector(".provider-navigation button")');
+      const unresolved = async () => {
+        assert.match(await evaluate(tree), /类型待核对/);
+        assert.match(await evaluate(tree), /custom/);
+        assert.doesNotMatch(await evaluate(tree), /自定义|0 个模型/);
+        assert.doesNotMatch(await evaluate(header), /自定义 1|内置 0/);
+        assert.doesNotMatch(await evaluate(overview), /添加模型/);
+        assert.match(await evaluate(overview), /model-one/);
+      };
+      await unresolved();
+      await evaluate('window.shellProbe.accountResult("error",true)');
+      await wait('document.body.innerText.includes("未能读取提供商账户")');
+      await evaluate("window.resumeAccounts()");
+      await unresolved();
+      const refresh = async (mode) =>
+        evaluate(
+          `(()=>{window.shellProbe.accountResult("${mode}");document.querySelector(".mc-header-actions button").click()})()`,
+        );
+      await refresh("builtin");
+      await wait(`${header}?.includes("内置 1")`);
+      assert.match(await evaluate(tree), /Pi 内置/);
+      await refresh("error");
+      await wait('document.body.innerText.includes("未能读取提供商账户")');
+      assert.match(await evaluate(tree), /上次.*内置/);
+      assert.doesNotMatch(await evaluate(overview), /添加模型/);
+      await refresh("omitted");
+      await wait(
+        `!${tree}?.includes("上次") && !document.body.innerText.includes("未能读取提供商账户")`,
+      );
+      await unresolved();
+      await evaluate('window.shellProbe.accountResult("unsupported",true)');
+      await wait(
+        'document.body.innerText.includes("未提供账户") && !!document.querySelector(".provider-overview")',
+      );
+      await unresolved();
+    });
+  },
+);
+test(
   "real editor and shell: drafts, field jump, unknown receipt recovery, discovery merge and responsive portals",
   { timeout: 60000 },
   async () => {
@@ -197,7 +320,9 @@ test(
         deviceScaleFactor: 1,
         mobile: false,
       });
-      await wait('!!document.querySelector(".provider-overview")');
+      await wait(
+        '!!document.querySelector(".provider-overview") && document.querySelector(".mc-meta").textContent.includes("自定义 1")',
+      );
       assert.match(
         await evaluate(
           'document.querySelector(".mc-page > .feature-heading .mc-meta").textContent',
@@ -205,6 +330,10 @@ test(
         /自定义 1 · 内置 0/,
       );
       assert.equal(await evaluate('!!document.querySelector(".mc-save-dock")'), false);
+      const heights = await evaluate(
+        `[...document.querySelectorAll('.mc-model-toolbar .astryx-text-input, .mc-model-toolbar button')].map(e=>e.getBoundingClientRect().height)`,
+      );
+      assert.deepEqual(heights, [44, 44, 44]);
       // Desktop sidebar collapse must shrink the workspace grid track to 48px even with .divider-sidebar mounted
       await click("收起侧栏");
       await wait('document.querySelector(".workspace").dataset.sidebarCollapsed === "true"');
@@ -218,6 +347,26 @@ test(
       // Provider configuration mode must not overflow horizontally at medium widths with 300px sidebar
       await click("提供商配置");
       await wait('!!document.querySelector(".mc-inspector")');
+      // Compare actual style across different roles. Hover must not obscure the current choice.
+      const category = ".mc-category-rail [aria-selected=true]";
+      const provider = ".provider-navigation [aria-pressed=true]";
+      const highlight = (selector) =>
+        evaluate(`(async()=>{
+        const el = document.querySelector('${selector}');
+        await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));
+        const s=getComputedStyle(el);
+        return [s.backgroundColor,s.borderInlineStartColor,s.borderInlineStartWidth];
+      })()`);
+      const selected = await highlight(category);
+      assert.notDeepEqual(selected, await highlight(".mc-category-rail [aria-selected=false]"));
+      const point = await evaluate(
+        `(()=>{const {x,y,width,height}=document.querySelector('${category}').getBoundingClientRect();return {x:x+width/2,y:y+height/2}})()`,
+      );
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+      await wait(`document.querySelector('${category}').matches(':hover')`);
+      assert.deepEqual(await highlight(category), selected);
+      assert.deepEqual(await highlight(provider), selected);
+      await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
       for (const width of [1280, 1120, 1060, 1040, 960, 900, 861, 820, 760, 420, 375, 320]) {
         await cdp("Emulation.setDeviceMetricsOverride", {
           width,
@@ -360,9 +509,29 @@ test(
         ),
         true,
       );
+      const alert = 'dialog[open][role="alertdialog"]';
+      await click("放弃修改");
+      await wait(`!!document.querySelector('${alert}')`);
+      await wait(`document.activeElement?.textContent.trim()==='继续编辑'`);
+      // The page must leave Astryx's ghost and destructive variants distinct.
+      await evaluate("document.activeElement.blur()");
+      const fills = await evaluate(
+        `[...document.querySelectorAll('${alert} button')].map(el=>getComputedStyle(el).backgroundColor)`,
+      );
+      assert.equal(fills.length, 2);
+      assert.notEqual(fills[0], fills[1]);
+      await cdp("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27,
+      });
+      await wait('!document.querySelector("dialog[open]")');
       await click("返回 custom");
-      await wait('!!document.querySelector(".draft-guard")');
+      await wait(`!!document.querySelector('${alert}')`);
       await click("继续编辑");
+      await wait('!document.querySelector("dialog[open]")');
+      assert.equal(await evaluate(`${field(["name"])}.querySelector('input').value`), "Edited");
       await evaluate("window.shellProbe.failNextWrite()");
       await click("校验并保存");
       await wait('document.body.textContent.includes("写入已锁定")');
@@ -412,6 +581,20 @@ test(
           "model-connections.write",
           "model-connections.read",
         ],
+      );
+      await click("新建提供商");
+      await wait(`!!${field(["name"])}?.querySelector('input')`);
+      await evaluate(
+        `(()=>{const input=${field(["name"])}.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Unsaved');input.dispatchEvent(new Event('input',{bubbles:true}));})()`,
+      );
+      await click("放弃修改");
+      await click("确认放弃");
+      await wait('!!document.querySelector(".provider-overview")');
+      assert.equal(
+        await evaluate(
+          'document.querySelector(".provider-navigation [aria-pressed=true]")?.getAttribute("aria-label")',
+        ),
+        "custom",
       );
       await evaluate('window.shellProbe.select("reading")');
       await wait('document.querySelector(".shell-top-bar").dataset.reading === "true"');

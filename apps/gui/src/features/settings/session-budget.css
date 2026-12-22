@@ -1,7 +1,7 @@
 .budget-limit {
   min-inline-size: 0;
   padding: 6px 12px 10px;
-  border: 1px solid var(--color-border-secondary);
+  border: 0;
   border-radius: 8px;
 }
 .budget-limit > legend {

@@ -1,4 +1,7 @@
 :root {
+  --app-touch-target: 44px;
+  --app-layer-resident: 45;
+  --app-layer-open-menu: 50;
   font-size: 16px;
   --gui-font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
 }
@@ -65,7 +68,7 @@ button,
 .touch-control,
 .field > input,
 .field > select {
-  min-height: 44px;
+  min-height: var(--app-touch-target);
 }
 .touch-control input,
 .touch-control.astryx-selector {
@@ -73,7 +76,7 @@ button,
 }
 /* The rounded wrapper owns the hit area; inner triggers keep their token size. */
 .astryx-selector {
-  min-height: var(--app-selector-min-height, 44px);
+  min-height: var(--app-selector-min-height, var(--app-touch-target));
 }
 .astryx-selector > [role="combobox"] {
   min-height: 0;
@@ -540,6 +543,19 @@ summary {
   border-radius: 12px;
   padding: 24px;
   box-shadow: 0 2px 6px #192f4f04;
+}
+/* Settings group content through spacing and tone. Fields and focus keep their own edges. */
+.page[data-placement="settings"] .surface {
+  border: 0;
+  box-shadow: none;
+}
+
+/* Match Astryx ScrollableArea on existing native scrollers, including the document.
+   Keep the platform's thumb geometry and touch / high-contrast defaults. */
+@media (pointer: fine) and (forced-colors: none) {
+  :root {
+    scrollbar-color: var(--color-neutral) transparent;
+  }
 }
 .eyebrow {
   font-size: 0.78rem;

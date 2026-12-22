@@ -11,17 +11,6 @@
   color: var(--app-muted);
   font-size: 0.78rem;
 }
-.model-settings .provider-navigation button {
-  width: 100%;
-  border-color: transparent;
-  background: transparent;
-  min-height: 44px;
-  text-align: start;
-}
-.model-settings .provider-navigation button[aria-pressed="true"] {
-  background: var(--color-background-muted);
-  border-color: var(--app-line);
-}
 .provider-navigation small {
   color: var(--app-muted);
 }

@@ -20,6 +20,7 @@ import type { AgentRef } from "@pakka/protocol/pocket";
 import type { ExtensionSettingsBindings } from "./ExtensionSettingsView.js";
 import { extensionUiId } from "../../integrations/pakka/extensions.js";
 import "./plugins.css";
+import "./settings-patterns.css";
 
 export interface PluginItem {
   extension: string;
@@ -219,7 +220,7 @@ export function PluginManager({
             return (
               <button
                 type="button"
-                className="plugin-directory-row"
+                className="plugin-directory-row settings-rail-option"
                 key={id}
                 aria-pressed={selection === id}
                 onClick={() => select(id)}

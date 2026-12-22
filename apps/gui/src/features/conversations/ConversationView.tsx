@@ -50,6 +50,7 @@ export function ConversationView({
   contributions?: (target: AgentRef, menuTarget: HTMLElement) => ReactNode;
   onTitle?(name: string): void;
 }) {
+  const [chatTarget, setChatTarget] = useState<HTMLDivElement | null>(null);
   const [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null);
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
@@ -259,6 +260,7 @@ export function ConversationView({
                 <ReadingIcon name="refresh" />
                 刷新对话记录
               </button>
+              {!personal && resolution?.status === "loaded" && <div ref={setChatTarget} />}
               <div ref={setMenuTarget} />
               <h2>会话标识</h2>
               <p className="identifier">Session {reference.sessionId}</p>
@@ -284,8 +286,7 @@ export function ConversationView({
             <div className="conversation-modpack-banner" role="status">
               <span>
                 <strong>模组部分降级：</strong>
-                {primaryDegradedMod.id}{" "}
-                的前端界面与当前客户端不兼容，已安全隔离；核心对话与服务端工具正常可用。
+                {primaryDegradedMod.id} 的前端界面与当前客户端不兼容，已隔离该界面。
               </span>
               <button
                 type="button"
@@ -296,12 +297,14 @@ export function ConversationView({
               </button>
             </div>
           )}
-          {resolution?.status === "loaded" && (
-            <div className="conversation-tools">
-              {!personal && (
-                <Collaboration ui={ui} connection={bindings} target={resolution.target} />
-              )}
-            </div>
+          {resolution?.status === "loaded" && !personal && (
+            <Collaboration
+              ui={ui}
+              connection={bindings}
+              target={resolution.target}
+              menu={chatTarget}
+              returnFocus={() => menuTrigger.current?.focus({ preventScroll: true })}
+            />
           )}
           {locationError && <p role="alert">{locationError}</p>}
           {error && (

@@ -4,6 +4,7 @@ import { UiIcon } from "../../sdk/icons.js";
 import { connectionMessage, pairMessage } from "./connection-feedback.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 import { endpointKindLabel, nodeHealthTone, useFleetUi } from "./FleetUiContext.js";
+import { describeModpack } from "./modpack-status.js";
 import { endpointKind } from "./roster.js";
 import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
 import { executeShareDelivery, ShareDeliveryError } from "./share-delivery.js";
@@ -33,15 +34,9 @@ function nodeStatusBadge(node: FleetNodeView): {
   if (node.status !== "connected") {
     return { tone: "warn", text: node.lastError ? "暂不可达" : "待连接" };
   }
-  const degraded =
-    node.modpack?.negotiation.extensions.filter(
-      (ext: { verdict: string }) => ext.verdict === "degraded-ui-unsupported",
-    ).length ?? 0;
+  const mods = describeModpack(node.modpack);
   const rtt = node.rttMs == null ? "在线" : `${Math.max(1, Math.round(node.rttMs))}ms`;
-  if (degraded > 0) {
-    return { tone: "warn", text: `${rtt} · ${degraded} 项扩展降级` };
-  }
-  return { tone: "ok", text: `${rtt} · 模组已对齐` };
+  return { tone: mods.tone, text: `${rtt} · ${mods.text}` };
 }
 
 function RosterModal({ onClose }: { onClose: () => void }) {
@@ -473,22 +468,19 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
     fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? fleet.nodes[0] ?? null;
   const report = node?.modpack ?? null;
   const verdicts = new Map((report?.negotiation.extensions ?? []).map((item) => [item.id, item]));
-  const degradedCount =
-    report?.negotiation.extensions.filter(
-      (item: { verdict: string }) => item.verdict === "degraded-ui-unsupported",
-    ).length ?? 0;
+  const mods = describeModpack(report);
 
   return (
     <ModalShell
       label={node ? `Modpack 模组对齐 — ${node.alias || node.displayName}` : "Modpack 模组对齐检视"}
-      subtitle="查看当前主机的扩展、兼容状态与需要处理的问题。"
+      subtitle="加载状态只反映当前客户端打开的界面。服务端工具需单独核对。"
       onClose={onClose}
       footer={
         <>
           <span>
             {report
               ? `SHA-256 缓存命中 ${report.cacheHits} 次 · 新拉取 ${report.cacheMisses} 次`
-              : "连接主机后自动检查模组兼容性"}
+              : "清单未取得时，无法判断扩展兼容性"}
           </span>
           <button type="button" className="fleet-btn" onClick={onClose}>
             返回工作区
@@ -517,28 +509,29 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                 {node.rttMs == null ? "" : ` (${Math.max(1, Math.round(node.rttMs))}ms)`}
               </span>
             </div>
-            <span className="fleet-pill" data-tone={degradedCount > 0 ? "warn" : "ok"}>
-              {degradedCount > 0 ? `${degradedCount} 项 UI 降级，核心对话正常` : "全部扩展已对齐"}
+            <span className="fleet-pill" data-tone={mods.tone}>
+              {mods.text}
             </span>
           </div>
 
           {report == null && (
             <p style={{ color: "var(--app-muted)", fontSize: "0.85rem" }}>
               {node.status === "connected"
-                ? "正在同步模组清单…"
+                ? "连接已建立。请稍后查看清单，仍未取得时请检查连接。"
                 : "节点当前未连接，重连后自动核对扩展清单。"}
             </p>
           )}
-          {report && report.manifest.extensions.length === 0 && (
-            <p style={{ color: "var(--app-muted)", fontSize: "0.85rem" }}>
-              该节点未安装额外领域扩展，核心对话与模型管理正常可用。
+          {report && report.errors.length > 0 && (
+            <p className="muted" role="status">
+              清单或界面异常：{[...new Set(report.errors.map((error) => error.id))].join("、")}
+              。请核对扩展版本及可用入口。
             </p>
           )}
           {report &&
             report.manifest.extensions.length > 0 &&
             report.manifest.extensions.map((ext) => {
               const decision = verdicts.get(ext.id);
-              const verdict = decision?.verdict ?? "server-only";
+              const badge = mods.rows.get(ext.id);
               const ui = ext.facets.webui;
               const totalKb = ui
                 ? Math.max(
@@ -546,40 +539,22 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                     Math.round(ui.assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1024),
                   )
                 : 0;
-              let pillTone: "ok" | "info" | "warn" = "info";
-              let pillText = "纯服务端运行";
-              if (verdict === "compatible") {
-                pillTone = "ok";
-                pillText = `已同步挂载 · uiApi ${ui?.uiApi ?? 2}`;
-              } else if (verdict === "degraded-ui-unsupported") {
-                pillTone = "warn";
-                pillText = "UI 不兼容已降级";
-              } else if (verdict === "disabled") {
-                pillTone = "info";
-                pillText = "已在节点停用";
-              } else if (verdict === "not-ready") {
-                pillTone = "info";
-                pillText = `节点状态：${ext.state}`;
-              }
-
               return (
                 <article key={ext.id} className="fleet-mod-row">
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="fleet-mod-head">
-                      <strong>{ext.metadata?.description ? ext.id : ext.id}</strong>
+                      <strong>{ext.id}</strong>
                       <span className="fleet-mono" style={{ color: "var(--app-muted)" }}>
                         {ext.id}@{ext.version}
                       </span>
-                      <span className="fleet-pill" data-tone={pillTone}>
-                        {pillText}
-                      </span>
+                      {ui && <span className="fleet-mono">uiApi {ui.uiApi}</span>}
                     </div>
                     {ext.metadata?.description && (
                       <p style={{ fontSize: "0.8rem", color: "var(--app-muted)" }}>
                         {ext.metadata.description}
                       </p>
                     )}
-                    {verdict === "degraded-ui-unsupported" && decision && (
+                    {decision?.verdict === "degraded-ui-unsupported" && (
                       <p
                         style={{
                           fontSize: "0.78rem",
@@ -587,26 +562,17 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                           marginTop: 4,
                         }}
                       >
-                        隔离原因：扩展要求{" "}
-                        {"required" in decision.reason
-                          ? String(decision.reason.required)
-                          : decision.reason.code}
-                        ，已局部隔离该界面，不影响核心对话与服务端工具。
+                        隔离原因：扩展要求 {decision.reason.required}，已局部隔离该界面。
                       </p>
                     )}
                     <div className="fleet-mono" style={{ color: "var(--app-muted)", marginTop: 5 }}>
                       {ui
                         ? `Bundle SHA-256: ${ui.bundleSha256.slice(0, 20)}… · ${ui.assets.length} 个资源 (${totalKb} KB)`
-                        : "无前端资源 · 仅服务端 / Agent 装配"}
+                        : "清单未提供界面资源"}
                     </div>
                   </div>
-                  <span className="fleet-pill" data-tone={pillTone}>
-                    {(
-                      { compatible: "已挂载", "degraded-ui-unsupported": "已隔离" } as Record<
-                        string,
-                        string
-                      >
-                    )[verdict] ?? "零前端负载"}
+                  <span className="fleet-pill" data-tone={badge?.tone ?? "info"}>
+                    {badge?.text ?? "兼容性待核对"}
                   </span>
                 </article>
               );

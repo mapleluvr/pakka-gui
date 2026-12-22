@@ -69,26 +69,59 @@ export async function accountRequest(
     throw Error("提供商操作结果不匹配。");
   return r;
 }
+// A failed refresh leaves the last inventory readable, never authoritative for actions.
 export function useAccounts(c: PakkaConnection, epoch: number) {
-  const [rows, set] = useState<readonly ProviderAccount[]>([]),
-    [issue, error] = useState("");
+  const supported = c.serviceFeatures.includes("provider-accounts");
+  const [snapshot, set] = useState<{
+    connection: PakkaConnection;
+    epoch: number;
+    rows: readonly ProviderAccount[];
+    failed: boolean;
+  }>();
   useEffect(() => {
-    if (!c.serviceFeatures.includes("provider-accounts")) return;
+    if (!supported || !epoch || c.signal.aborted) return;
     const ctl = new AbortController();
-    accountRequest(c, { op: "providers" }, ctl.signal).then(
-      (r) => {
-        if (!ctl.signal.aborted && r.kind === "providers") {
-          set(r.providers);
-          error("");
+    const signal = AbortSignal.any([ctl.signal, c.signal]);
+    void accountRequest(c, { op: "providers" }, signal)
+      .then((r) => {
+        if (signal.aborted || r.kind !== "providers") return;
+        const seen = new Set<string>();
+        for (const p of r.providers) {
+          if (
+            !p ||
+            typeof p.id !== "string" ||
+            !p.id ||
+            seen.has(p.id) ||
+            typeof p.builtin !== "boolean" ||
+            !Array.isArray(p.methods)
+          )
+            throw Error("提供商账户记录不完整。");
+          seen.add(p.id);
         }
-      },
-      () => {
-        if (!ctl.signal.aborted) error("未能读取提供商账户，请重新读取配置。");
-      },
-    );
+        set({ connection: c, epoch, rows: r.providers, failed: false });
+      })
+      .catch(() => {
+        if (!signal.aborted)
+          set((last) => ({
+            connection: c,
+            epoch,
+            rows: last?.connection === c ? last.rows : [],
+            failed: true,
+          }));
+      });
     return () => ctl.abort();
-  }, [c, epoch]);
-  return { rows, issue };
+  }, [c, epoch, supported]);
+  const last = supported && snapshot?.connection === c && !c.signal.aborted ? snapshot : undefined;
+  const pending = last?.epoch !== epoch;
+  const current = !!last && !pending && !last.failed;
+  const issue = !supported
+    ? "此节点未提供账户信息，请更新 Pakka 后核对提供商类型。"
+    : pending
+      ? "正在读取提供商账户…"
+      : !current
+        ? "未能读取提供商账户，请重新读取配置。"
+        : "";
+  return { rows: last?.rows ?? [], current, issue };
 }
 export function accountLabel(p: ProviderAccount) {
   if (p.source === "connection_review") return "连接设置需核对";

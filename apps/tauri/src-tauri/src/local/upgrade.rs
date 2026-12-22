@@ -66,6 +66,10 @@ impl LocalState {
         if !same_home(&profile.pakka_home, &pending.plan.pakka_home) {
             return Err(HostError::LocalStateChanged);
         }
+        let config = self.registry.lock().config();
+        recheck_upgrade(&profile, &config, &pending.plan)
+            .await
+            .map_err(|_| HostError::UpgradeBeforeStop)?;
         match &pending.stop {
             StopPlan::ConfirmStop {
                 pakka_home, target, ..

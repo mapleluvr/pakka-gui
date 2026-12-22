@@ -156,8 +156,8 @@ export function LocalUpgradePanel({
               onClick={() =>
                 void run(async () => {
                   beforeApply?.();
-                  await fleet.applyLocalUpgrade(profile.id, offer);
                   setOffer(null);
+                  await fleet.applyLocalUpgrade(profile.id, offer);
                   setPhase("activated");
                   await fleet.refreshLocalHost({ reuseEnv: true });
                 })

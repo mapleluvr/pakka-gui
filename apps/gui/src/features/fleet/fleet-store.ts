@@ -788,7 +788,7 @@ export class FleetStore {
         throw Error("TRANSPORT_OUTCOME_UNKNOWN");
       return result;
     } catch (error) {
-      if (code(error) === "LOCAL_ACTION_DECLINED")
+      if (["LOCAL_ACTION_DECLINED", "LOCAL_UPGRADE_BEFORE_STOP"].includes(code(error)))
         this.storage.setItem(`pakka.local-upgrade.${id}`, "null");
       throw error;
     } finally {

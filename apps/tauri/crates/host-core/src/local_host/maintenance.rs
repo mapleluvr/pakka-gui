@@ -19,6 +19,7 @@ pub struct UpgradePlan {
     node: PathBuf,
     entry: PathBuf,
     entry_digest: [u8; 32],
+    binding: String,
 }
 fn digest(path: &Path) -> Result<[u8; 32]> {
     Ok(Sha256::digest(bytes(path, 64 * 1024 * 1024)?).into())
@@ -79,7 +80,13 @@ async fn cli_selected(
         }
         serde_json::from_slice(&output).map_err(|_| HostError::Transport)
     });
-    tokio::time::timeout(Duration::from_secs(180), job)
+    // The candidate may need the Runtime's entire ten-minute installation window.
+    let timeout = if args.starts_with(&["upgrade", "--preflight"]) {
+        780
+    } else {
+        180
+    };
+    tokio::time::timeout(Duration::from_secs(timeout), job)
         .await
         .map_err(|_| HostError::Transport)?
         .map_err(|_| HostError::Transport)?
@@ -109,7 +116,7 @@ pub async fn preview_upgrade(
         ],
     )
     .await?;
-    if value["supportsBoundRelease"] != true {
+    if value["supportsBoundRelease"] != true || value["reopenProtocol"] != 1 {
         return Err(HostError::Unsupported);
     }
     let preview: UpgradePreview =
@@ -135,6 +142,51 @@ pub async fn preview_upgrade(
     {
         return Err(HostError::InvalidInput);
     }
+    // Only the fixed candidate knows the effective grants of its own product assembly.
+    // Keep its detailed report in the trusted CLI; the WebView only gets the offer.
+    let report = cli(
+        home,
+        &node,
+        &entry,
+        &[
+            "upgrade",
+            "--preflight",
+            manifest.to_str().ok_or(HostError::InvalidInput)?,
+            "--release-id",
+            &preview.release_id,
+        ],
+    )
+    .await?;
+    let profiles = &report["profiles"];
+    if report["status"] != "preflight"
+        || report["sessionId"] != preview.session_id
+        || report["releaseId"] != preview.release_id
+        || profiles["reopenProtocol"] != 1
+        || profiles["sessionId"] != preview.session_id
+        || profiles["releaseId"] != preview.release_id
+    {
+        return Err(HostError::InvalidInput);
+    }
+    if profiles["status"] != "compatible" {
+        return Err(HostError::ProfileReviewRequired);
+    }
+    let binding = profiles["binding"]
+        .as_str()
+        .ok_or(HostError::InvalidInput)?;
+    let sessions = profiles["sessions"]
+        .as_array()
+        .ok_or(HostError::InvalidInput)?;
+    if binding.len() != 64
+        || !binding.bytes().all(|b| b.is_ascii_hexdigit())
+        || !sessions
+            .iter()
+            .any(|s| s["sessionId"] == preview.session_id)
+        || sessions.iter().any(|s| {
+            s["reopen"] != "compatible" || s["sessionId"].as_str().is_none_or(str::is_empty)
+        })
+    {
+        return Err(HostError::InvalidInput);
+    }
     if digest(&entry)? != entry_digest {
         return Err(HostError::LocalStateChanged);
     }
@@ -145,6 +197,7 @@ pub async fn preview_upgrade(
         node,
         entry,
         entry_digest,
+        binding: binding.to_owned(),
     })
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -190,12 +243,12 @@ pub async fn upgrade_status(
     Ok(status)
 }
 
-/** Caller owns OS approval and graceful stop. Revalidate the exact preview before any upgrade effect. */
-pub async fn execute_upgrade(
+/** Recheck the original offer before stopping the host, and again after stop. */
+pub async fn recheck_upgrade(
     p: &LocalProfile,
     config: &LocalHostEnvConfig,
     plan: &UpgradePlan,
-) -> Result<UpgradePreview> {
+) -> Result<()> {
     if p.pakka_home != plan.pakka_home {
         return Err(HostError::LocalStateChanged);
     }
@@ -204,9 +257,20 @@ pub async fn execute_upgrade(
         || current.entry != plan.entry
         || current.node != plan.node
         || current.entry_digest != plan.entry_digest
+        || current.binding != plan.binding
     {
         return Err(HostError::LocalStateChanged);
     }
+    Ok(())
+}
+
+/** Caller owns OS approval and graceful stop. */
+pub async fn execute_upgrade(
+    p: &LocalProfile,
+    config: &LocalHostEnvConfig,
+    plan: &UpgradePlan,
+) -> Result<UpgradePreview> {
+    recheck_upgrade(p, config, plan).await?;
     let value = cli(
         Path::new(&p.pakka_home),
         &plan.node,

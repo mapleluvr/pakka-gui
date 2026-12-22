@@ -83,7 +83,13 @@ async fn upgrade_confirmation_cannot_follow_a_profile_to_another_home_or_replay(
     let entry = dir.path().join("preview.mjs");
     let manifest = dir.path().join("release.json");
     fs::write(&manifest, "{}").unwrap();
-    fs::write(&entry, "console.log(JSON.stringify({operation:'upgrade',supportsBoundRelease:true,releaseId:'a'.repeat(64),version:'0.1.0',sessionId:'11111111-1111-4111-8111-111111111111',requiresConfirmation:'11111111-1111-4111-8111-111111111111'}))").unwrap();
+    fs::write(&entry, r#"
+        const id = 'a'.repeat(64), session = '11111111-1111-4111-8111-111111111111';
+        const target = { releaseId:id, sessionId:session, reopenProtocol:1 };
+        console.log(JSON.stringify(process.argv.includes('--preflight')
+            ? { ...target, status:'preflight', profiles:{ ...target, status:'compatible', binding:id, sessions:[{sessionId:session, reopen:'compatible'}] } }
+            : { ...target, operation:'upgrade', supportsBoundRelease:true, version:'0.1.0', requiresConfirmation:session }));
+    "#).unwrap();
     let local = LocalState::open(dir.path().join("app"), vec![]).unwrap();
     local
         .registry

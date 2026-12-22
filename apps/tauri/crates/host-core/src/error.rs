@@ -7,6 +7,10 @@ pub enum HostError {
     NodeNotFound,
     #[error("LOCAL_CLI_NOT_FOUND")]
     CliNotFound,
+    #[error("LOCAL_PROFILE_REVIEW_REQUIRED")]
+    ProfileReviewRequired,
+    #[error("LOCAL_UPGRADE_BEFORE_STOP")]
+    UpgradeBeforeStop,
     #[error("LOCAL_RELEASE_INVALID")]
     ReleaseInvalid,
     #[error("LOCAL_NEEDS_INITIAL_CWD")]

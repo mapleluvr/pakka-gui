@@ -123,6 +123,12 @@ test("local upgrade retains original receipt across window reopen and refuses re
   };
   const first = new FleetStore({ kind: "tauri", host }, storage);
   await first.refreshLocalHost();
+  const apply = host.local.upgradeApply;
+  host.local.upgradeApply = async () => { throw Error("LOCAL_UPGRADE_BEFORE_STOP"); };
+  await assert.rejects(first.applyLocalUpgrade("profile", offer), /LOCAL_UPGRADE_BEFORE_STOP/);
+  assert.equal(first.localUpgradeReference("profile"), null);
+  assert.equal(await first.previewLocalUpgrade("profile"), offer);
+  host.local.upgradeApply = apply;
   await assert.rejects(first.applyLocalUpgrade("profile", offer));
   assert.equal(writes, 1);
   const reopened = new FleetStore({ kind: "tauri", host }, storage);

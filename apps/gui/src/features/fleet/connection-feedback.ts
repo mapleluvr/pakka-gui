@@ -18,6 +18,10 @@ export function extractErrorCode(error: unknown): string {
 export function describeLocalError(error: unknown): string | null {
   const raw = extractErrorCode(error);
   if (raw === "LOCAL_ACTION_DECLINED") return null;
+  if (raw === "LOCAL_PROFILE_REVIEW_REQUIRED")
+    return "原 Session 或子 Session 需要核对权限或未完成的工作。请用可信新版 CLI 执行 upgrade --preflight，处理后重新预览。";
+  if (raw === "LOCAL_UPGRADE_BEFORE_STOP")
+    return "未能重新核对原 Session，已在停机前取消本次更新。请重新预览发行。";
   if (raw === "LOCAL_NODE_NOT_FOUND") {
     return "未检测到本机 Node.js，请确认系统已安装 Node.js 或在「运行环境路径」中指定可执行文件。";
   }

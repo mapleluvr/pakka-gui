@@ -42,7 +42,7 @@ pub async fn gui_local_upgrade_preview(
         };
         let local = app.state::<LocalState>();
         // Preview invokes the configured local CLI; require native approval before execution.
-        confirm_os_action(&app, "预览本机 Pakka 更新", format!("允许使用已配置的本机 Pakka CLI 检查此固定发行？\n\n{}\n\n仅选择可信来源的清单与归档。", path.display())).await?;
+        confirm_os_action(&app, "预览本机 Pakka 更新", format!("允许安装候选并运行其 CLI，核对原 Session 和子 Session 的权限？\n\n{}\n\n仅选择可信发行。预检不会停止实例、批准新权限或切换版本。", path.display())).await?;
         local
             .preview_upgrade(&id, &path)
             .await

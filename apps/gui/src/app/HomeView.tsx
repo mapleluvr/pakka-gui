@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
+import { describeModpack } from "../features/fleet/modpack-status.js";
 import { Button } from "@astryxdesign/core/Button";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import type { RegistrySnapshot } from "../host/registry.js";
@@ -394,24 +395,19 @@ export function HomeView({
             {fleet.nodes.map((node) => {
               const tone = nodeHealthTone(node);
               const route = node.activeEndpoint ?? node.endpoints[0] ?? "";
-              const routeLabel = route
-                ? endpointKindLabel(endpointKind(route))
-                : "待选路";
-              const modCount =
-                node.modpack?.manifest.extensions.length ??
-                node.lastSummary?.extensionCount ??
-                0;
+              const routeLabel = route ? endpointKindLabel(endpointKind(route)) : "待选路";
+              const mods = describeModpack(node.modpack);
               let latency = node.status === "tofu-mismatch" ? "已拦截" : "离线";
               if (node.rttMs != null)
                 latency = `${Math.max(1, Math.round(node.rttMs))}ms`;
               let pillTone: "ok" | "warn" | "err" | "info" = "info";
               let pillLabel = node.lastError ? "连接失败" : "待连接";
-              if (tone === "healthy") {
-                pillTone = "ok";
-                pillLabel = "已对齐";
+              if (node.status === "connected") {
+                pillTone = mods.tone;
+                pillLabel = mods.text;
               } else if (tone === "degraded") {
                 pillTone = "warn";
-                pillLabel = node.status === "connected" ? "降级" : "连接中";
+                pillLabel = "连接中";
               } else if (tone === "blocked") {
                 pillTone = "err";
                 pillLabel = "告警";
@@ -438,7 +434,11 @@ export function HomeView({
                       )}
                     </span>
                     <span className="home-node-tile-meta">
-                      {routeLabel} · {latency} · {modCount} mods
+                      {routeLabel} · {latency}
+                      {node.modpack
+                        ? ` · ${node.modpack.manifest.extensions.length} 条清单记录`
+                        : node.lastSummary &&
+                          ` · 上次摘要 ${node.lastSummary.extensionCount} 项扩展`}
                     </span>
                   </span>
                   <span className="fleet-pill" data-tone={pillTone}>

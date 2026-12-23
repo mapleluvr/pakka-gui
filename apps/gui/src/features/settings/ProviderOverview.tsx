@@ -57,6 +57,7 @@ export function ModelDefaults({
 export function ProviderOverview({
   provider,
   account,
+  identityKnown,
   rows,
   catalogReady,
   config,
@@ -70,6 +71,7 @@ export function ProviderOverview({
 }: {
   provider: string;
   account?: ProviderAccount;
+  identityKnown: boolean;
   rows: readonly ModelCatalogItem[];
   catalogReady?: boolean;
   config: Record<string, Json>;
@@ -81,7 +83,8 @@ export function ProviderOverview({
   locked: boolean;
   merge(ids: readonly string[]): void;
 }) {
-  const builtin = account?.builtin ?? false;
+  const builtin = identityKnown && account?.builtin === true;
+  const custom = identityKnown && account?.builtin === false;
   const defs = Array.isArray(config.models) ? config.models : [],
     overrides = record(config.modelOverrides);
   const [filter, search] = useState(""),
@@ -158,7 +161,7 @@ export function ProviderOverview({
   for (const [id, value] of Object.entries(overrides))
     list.push({ id, layer: "override", values: record(value), item: byId.get(id) });
   const local = new Set(list.map((r) => r.id));
-  if (builtin)
+  if (!custom)
     for (const item of rows)
       if (!local.has(item.id))
         list.push({
@@ -166,21 +169,17 @@ export function ProviderOverview({
           layer: "new-override",
           values: {},
           item,
-          disabled: item.type !== "chat",
+          disabled: !builtin || item.type !== "chat",
         });
   const known = new Set([...local, ...rows.map((m) => m.id)]);
   const fresh = (discovered ?? []).filter((id) => !known.has(id));
   const selection = [...selected].filter((id) => fresh.includes(id));
   const canMerge =
-    !builtin &&
-    (!c.serviceFeatures.includes("provider-accounts") || !!account) &&
-    !locked &&
-    !busy &&
-    typeof config.api === "string" &&
-    !!config.api.trim();
+    custom && !locked && !busy && typeof config.api === "string" && !!config.api.trim();
   const filtered = list.filter(
     (r) =>
-      (source === "all" ||
+      (!builtin ||
+        source === "all" ||
         (source === "override" ? r.layer === "override" : r.layer === "new-override")) &&
       [r.id, r.values.name, r.item?.name]
         .join(" ")
@@ -194,15 +193,16 @@ export function ProviderOverview({
           此内置连接目标需要核对。请在提供商配置中恢复 Pi 原生连接，代理请使用独立提供商。
         </p>
       )}
-      {builtin && account && (
+      {account?.builtin && (
         <ProviderAuthentication
           c={c}
           p={account}
+          current={identityKnown}
           changed={changed}
           refresh={() => request(false)}
         />
       )}
-      <div className="mc-model-toolbar">
+      <div className="mc-model-toolbar settings-action-row">
         <TextInput
           label="查找模型"
           type="search"
@@ -217,11 +217,13 @@ export function ProviderOverview({
           isDisabled={locked || busy || !c.serviceFeatures.includes("provider-models.list")}
           onClick={() => void request(true)}
         />
-        <Button
-          label={builtin ? "刷新 Pi 目录" : "+ 添加模型"}
-          isDisabled={locked || busy}
-          onClick={() => (builtin ? void request(false) : select("new-definition"))}
-        />
+        {identityKnown && (
+          <Button
+            label={builtin ? "刷新 Pi 目录" : "+ 添加模型"}
+            isDisabled={locked || busy}
+            onClick={() => (builtin ? void request(false) : select("new-definition"))}
+          />
+        )}
       </div>
       {builtin && (
         <fieldset className="mc-chips" aria-label="模型来源筛选">
@@ -251,7 +253,7 @@ export function ProviderOverview({
             端点返回 {discovered.length} · 已在目录 {discovered.length - fresh.length} · 新发现{" "}
             {fresh.length}
           </p>
-          {!builtin && (
+          {custom && (
             <>
               <div className="actions">
                 <Button
@@ -280,7 +282,7 @@ export function ProviderOverview({
           <div className="mc-discovery-list">
             {discovered.map((id) => (
               <div key={id} className="mc-discovery-row">
-                {!builtin && !known.has(id) && (
+                {custom && !known.has(id) && (
                   <input
                     type="checkbox"
                     aria-label={`选择 ${id}`}
@@ -296,9 +298,9 @@ export function ProviderOverview({
                 )}
                 <code>{id}</code>
                 <span className="mc-badge">
-                  {known.has(id) ? "已在目录" : builtin ? "提供商已列出" : "新发现"}
+                  {known.has(id) ? "已在目录" : custom ? "新发现" : "提供商已列出"}
                 </span>
-                {!builtin && !known.has(id) && (
+                {custom && !known.has(id) && (
                   <Button
                     label="添加并配置"
                     isDisabled={locked || busy}
@@ -344,7 +346,7 @@ export function ProviderOverview({
                   <span className="mc-badge" data-tone="explicit">
                     {({ definition: "本地定义", override: "目录覆盖" } as Record<string, string>)[
                       r.layer
-                    ] ?? "Pi 目录默认"}
+                    ] ?? (builtin ? "Pi 目录默认" : "运行目录")}
                   </span>
                   {reasoning !== undefined && (
                     <span className="mc-badge" data-tone={reasoning ? "explicit" : "inherited"}>
@@ -367,7 +369,13 @@ export function ProviderOverview({
         })}
       </div>
       {!filtered.length && (
-        <p>{builtin && catalogReady === undefined ? "正在读取目录…" : "没有匹配的模型。"}</p>
+        <p>
+          {!custom && !catalogReady
+            ? catalogReady === undefined
+              ? "正在读取目录…"
+              : "目录暂不可读，本地无匹配项。"
+            : "没有匹配的模型。"}
+        </p>
       )}
       {filtered.length > limit && (
         <Button label="显示更多模型" onClick={() => setLimit((n) => n + 40)} />

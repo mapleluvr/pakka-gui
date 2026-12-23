@@ -99,7 +99,12 @@ export function InstanceView({
     );
   }
   return (
-    <article hidden={!active} className="page" aria-label={view.title}>
+    <article
+      hidden={!active}
+      className="page"
+      data-placement={view.placement}
+      aria-label={view.title}
+    >
       {content}
     </article>
   );

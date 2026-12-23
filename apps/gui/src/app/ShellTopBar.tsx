@@ -6,6 +6,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Button } from "@astryxdesign/core/Button";
 import { UiIcon } from "../sdk/icons.js";
 import { BrandMark } from "../ui/BrandMark.js";
+import { describeModpack } from "../features/fleet/modpack-status.js";
 import { useFleet } from "../features/fleet/FleetContext.js";
 import { nodeHealthTone, shortNodeBadge, useFleetUi } from "../features/fleet/FleetUiContext.js";
 import "./shell-top.css";
@@ -54,9 +55,7 @@ export function ShellTopBar({
   const node = fleet.nodes.find((n) => n.nodeId === fleet.activeNodeId);
   const reading = active?.plugin === "conversations" && active.view === "history";
   const name = node ? node.alias || node.displayName : "";
-  const degraded = node?.modpack?.negotiation.extensions.some(
-    (e: { verdict: string }) => e.verdict === "degraded-ui-unsupported",
-  );
+  const mods = describeModpack(node?.modpack);
   const hostControl = (
     <Button
       className="shell-host-pill"
@@ -80,12 +79,12 @@ export function ShellTopBar({
     <IconButton
       className="shell-mods"
       variant="ghost"
-      label={degraded ? "Mods 模组部分降级" : "Mods 模组对齐"}
+      label={`Mods 模组 · ${mods.text}`}
       onClick={() => fleetUi.openOverlay("modpack")}
       icon={
         <>
           <UiIcon name="code" />
-          {degraded && <span className="shell-warning-dot" />}
+          {mods.tone === "warn" && <span className="shell-warning-dot" />}
         </>
       }
     />

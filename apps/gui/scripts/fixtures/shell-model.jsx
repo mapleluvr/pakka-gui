@@ -11,6 +11,9 @@ import { UiIcon } from "../../src/sdk/icons.js";
 import "../../src/app/style.css";
 import "../../src/app/workspace.css";
 import "../../src/app/palettes.css";
+import "../../src/features/conversations/conversation.css";
+import "../../src/features/conversations/floating-composer.css";
+import "../../src/host/surfaces.css";
 
 // Only transport and node inventory are fixtures. The editor, receipts, sidebar and shell run real code.
 const signal = new AbortController().signal;
@@ -49,6 +52,18 @@ const documentValue = {
     },
   },
 };
+const custom = { id: "custom", name: "Fixture", builtin: false, configured: false, methods: [] };
+let accounts = async () => [custom];
+async function providerAccountFetch(_url, init) {
+  const { requestId, command } = JSON.parse(init.body);
+  if (command.op !== "providers") throw Error("unexpected account command");
+  return Response.json({
+    version: 2,
+    serverId: "fixture-server",
+    requestId,
+    result: { kind: "providers", providers: await accounts() },
+  });
+}
 const connection = {
   signal,
   nodeId: "fixture-node",
@@ -56,7 +71,8 @@ const connection = {
   sessionId: "fixture-session",
   origin: location.origin,
   person: { id: "fixture-person", name: "Fixture", isAdmin: true },
-  serviceFeatures: ["model-connections", "provider-models.list"],
+  serviceFeatures: ["model-connections", "provider-models.list", "provider-accounts"],
+  providerAccountFetch,
   workbench: {
     request: async ({ op }) => {
       if (op === "list") return { kind: "list", navigation: [] };
@@ -184,15 +200,17 @@ function RetainedTools() {
         variant="ghost"
         icon={<UiIcon name="menu" />}
       />
-      {["阅读宽度", "搜索对话", "刷新对话记录", "我的输入", "笔记与置顶", "目录与 preset"].map((label) => (
-        <IconButton
-          key={label}
-          label={label}
-          variant="ghost"
-          onClick={label === "刷新对话记录" ? action(setRefresh) : undefined}
-          icon={<UiIcon name="menu" />}
-        />
-      ))}
+      {["阅读宽度", "搜索对话", "刷新对话记录", "我的输入", "笔记与置顶", "目录与 preset"].map(
+        (label) => (
+          <IconButton
+            key={label}
+            label={label}
+            variant="ghost"
+            onClick={label === "刷新对话记录" ? action(setRefresh) : undefined}
+            icon={<UiIcon name="menu" />}
+          />
+        ),
+      )}
       <details className="conversation-reference">
         <summary className="reader-action" aria-label="对话操作">
           <UiIcon name="menu" />
@@ -201,7 +219,9 @@ function RetainedTools() {
           <button className="reader-action usage-mobile-entry" onClick={action(setCount)}>
             用量与调用
           </button>
-          <button className="reader-action" onClick={action(setRefresh)}>刷新对话记录</button>
+          <button className="reader-action" onClick={action(setRefresh)}>
+            刷新对话记录
+          </button>
         </div>
       </details>
     </div>
@@ -212,7 +232,26 @@ function Fixture() {
     [collapsed, setCollapsed] = useState(false),
     [themeMode, setThemeMode] = useState("light");
   const [mobile, setMobile] = useState(matchMedia("(max-width:760px)").matches);
+  const [bindings, bind] = useState(connection);
   window.shellProbe = {
+    accountResult(mode, reconnect = false) {
+      accounts = async () => {
+        if (mode === "delayed")
+          return new Promise((resolve) => {
+            window.resumeAccounts = () => resolve([{ ...custom, builtin: true }]);
+          });
+        if (mode === "error") throw Error("unavailable");
+        if (mode === "omitted") return [];
+        return [{ ...custom, builtin: mode === "builtin" }];
+      };
+      if (reconnect)
+        bind({
+          ...connection,
+          signal: new AbortController().signal,
+          serviceFeatures:
+            mode === "unsupported" ? ["model-connections"] : connection.serviceFeatures,
+        });
+    },
     select: setActive,
     setMobile,
     setThemeMode,
@@ -252,7 +291,7 @@ function Fixture() {
           >
             <main className="main">
               <div className="page" hidden={active !== "models"}>
-                <ModelConnectionsView ui={ui} bindings={connection} />
+                <ModelConnectionsView ui={ui} bindings={bindings} />
               </div>
               <div hidden={active !== "reading"}>
                 <ShellConversationSlots

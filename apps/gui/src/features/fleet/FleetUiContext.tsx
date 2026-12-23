@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { describeModpack } from "./modpack-status.js";
 import { viewHref } from "../../host/links.js";
 import { conversationResource } from "../../integrations/pakka/resources.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
@@ -118,10 +119,7 @@ export function nodeHealthTone(node: FleetNodeView): "healthy" | "degraded" | "b
   if (node.status === "tofu-mismatch" || node.status === "auth-expired") return "blocked";
   if (node.status === "connecting" || node.status === "reconnecting") return "degraded";
   if (node.status !== "connected") return "idle";
-  const hasDegraded = node.modpack?.negotiation.extensions.some(
-    (ext: { verdict: string }) => ext.verdict === "degraded-ui-unsupported",
-  );
-  return hasDegraded ? "degraded" : "healthy";
+  return describeModpack(node.modpack).tone === "warn" ? "degraded" : "healthy";
 }
 
 export function endpointKindLabel(kind: FleetNodeView["endpointKind"]): string {

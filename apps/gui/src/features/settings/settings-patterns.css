@@ -1,0 +1,33 @@
+/* A labelled Astryx TextInput and its adjacent actions share one touch size.
+   Only the local group changes scale. Keep the label above the control. */
+.settings-action-row {
+  --size-element-md: var(--app-touch-target);
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings-action-row > :first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* Buttons and tabs keep their native semantics. Reserve the edge in all states. */
+button.settings-rail-option {
+  border: 0;
+  border-inline-start: 2.5px solid transparent;
+  border-radius: 8px;
+  box-shadow: none;
+}
+button.settings-rail-option:hover:not(:disabled, [aria-selected="true"], [aria-pressed="true"]) {
+  background: var(--color-overlay-hover, var(--color-background-muted));
+  border-color: transparent;
+  color: var(--app-text);
+}
+button.settings-rail-option:is([aria-selected="true"], [aria-pressed="true"]) {
+  color: var(--app-accent);
+  border-color: transparent;
+  border-inline-start-color: var(--app-accent);
+  background: color-mix(in srgb, var(--app-accent) 10%, var(--app-surface));
+  font-weight: 600;
+}

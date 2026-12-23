@@ -177,10 +177,23 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.host-version-page .host-version-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-top: 20px;
+}
+.host-version-page .host-version-details ol {
+  padding-inline-start: 1.5em;
+}
+.host-version-page .host-version-details li + li {
+  margin-top: 8px;
+}
 .host-version-error {
   padding: 12px 16px;
-  border: 1px solid var(--app-line);
   border-left: 3px solid var(--app-accent);
+}
+.host-version-page .host-upgrade {
+  border: 0;
 }
 .host-upgrade {
   min-width: 0;

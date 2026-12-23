@@ -405,6 +405,7 @@ export function attachPakkaExtensions(
             await synchronize();
           } catch (error) {
             if (!connection.isStopping?.()) {
+              reports.release(reportScope);
               for (const id of [...publications.keys()]) remove(id);
             }
             throw error;

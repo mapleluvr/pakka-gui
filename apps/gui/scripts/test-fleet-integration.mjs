@@ -317,9 +317,39 @@ test("one unavailable or malformed extension does not unpublish healthy siblings
       snapshots.at(-1).errors.map((e) => e.id),
       ["ready"],
     );
+    connection.extensions.list = async () => {
+      throw new Error("read failed");
+    };
+    await assert.rejects(host.refresh(), /read failed/);
+    assert.equal(snapshots.at(-1), null);
   } finally {
     host.dispose();
   }
+});
+test("Mods separates absent, empty, compatible, published, mixed and malformed reports", async () => {
+  const { describeModpack } = await load("features/fleet/modpack-status.ts");
+  const check = (verdict, loadedIds = [], errors = []) =>
+    describeModpack({
+      negotiation: { extensions: verdict ? [{ id: "book", verdict }] : [] },
+      loadedIds,
+      errors,
+    });
+  const issue = { id: "book", message: "untrusted detail" };
+  assert.equal(describeModpack(null).text, "未取得清单");
+  assert.equal(check().text, "清单为空");
+  assert.equal(check("compatible").rows.get("book").text, "兼容 · 未确认加载");
+  assert.equal(check("compatible", ["book"]).rows.get("book").text, "已加载");
+  assert.equal(check("compatible", ["book"], [issue]).rows.get("book").text, "已加载 · 部分异常");
+  assert.equal(check("compatible", [], [issue]).rows.get("book").tone, "warn");
+  assert.equal(check("server-only").rows.get("book").text, "未声明界面");
+  assert.equal(check("disabled").rows.get("book").text, "已停用");
+  assert.equal(check("not-ready").tone, "warn");
+  assert.equal(
+    check("degraded-ui-unsupported", [], [issue]).rows.get("book").text,
+    "不兼容 · 已隔离",
+  );
+  assert.equal(check(null, [], [issue]).tone, "warn");
+  assert.equal(check("compatible", ["book"], [{ ...issue, id: "?" }]).tone, "warn");
 });
 test("modpack inspector combines live app and conversation scopes and releases closed scopes", async () => {
   const { ModpackReports } = await load("integrations/pakka/modpack.ts");
@@ -357,6 +387,9 @@ test("modpack inspector combines live app and conversation scopes and releases c
     loadedIds: ["book"],
   });
   assert.deepEqual(snapshots.at(-1).loadedIds, ["book"]);
+  reports.release(app);
+  reports.release(child);
+  assert.equal(snapshots.at(-1), null);
 });
 test("fleet pairing persists only roster metadata, switches atomically, drains OS shares and separates drafts", async () => {
   const { FleetStore } = await load("features/fleet/fleet-store.ts");
@@ -392,7 +425,10 @@ test("fleet pairing persists only roster metadata, switches atomically, drains O
   const store = new FleetStore(
     { kind: "browser", host },
     { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) },
-    async (origin, signal, _expire, node) => ({ origin, signal, nodeId: node.nodeId }),
+    async (origin, signal, _expire, node) => {
+      node.onModpackUpdate({ loadedIds: ["active"] });
+      return { origin, signal, nodeId: node.nodeId, update: node.onModpackUpdate };
+    },
   );
   for (const [ep, ping] of eps) {
     previews.set("pair", {
@@ -411,7 +447,13 @@ test("fleet pairing persists only roster metadata, switches atomically, drains O
   const key = { nodeId: p.nodeId, sessionId: "s", conversationId: "c" };
   store.workspaces.set(key, { draft: "A", openTabs: [], scrollAnchor: null });
   assert.equal(store.workspaces.get({ ...key, nodeId: q.nodeId }).draft, "");
+  const old = store.snapshot().activeConnection;
+  assert.deepEqual(store.snapshot().nodes.find((n) => n.nodeId === q.nodeId).modpack.loadedIds, [
+    "active",
+  ]);
   await store.selectNode(p.nodeId);
+  old.update({ loadedIds: ["late"] });
+  assert.equal(store.snapshot().nodes.find((n) => n.nodeId === q.nodeId).modpack, null);
   assert.equal(store.workspaces.get(key).draft, "A");
   store.publishInboxEvent({ id: "issue", kind: "run-error", title: "error", target: key });
   assert.equal(store.snapshot().totalUnread, 1);

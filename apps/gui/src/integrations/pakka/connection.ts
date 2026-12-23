@@ -23,14 +23,14 @@ export interface FleetConnectionOptions {
   bundles?: ContentAddressedBundleStore;
   protocol?: Ping["protocol"];
   isStopping?(): boolean;
-  onModpackUpdate?(snap: NodeModpackReport): void;
+  onModpackUpdate?(snap: NodeModpackReport | null): void;
 }
 
 export interface PakkaConnection {
   readonly bundles?: ContentAddressedBundleStore;
   readonly protocol?: Ping["protocol"];
   readonly modpack?: NodeModpackReport;
-  onModpackUpdate?(snap: NodeModpackReport): void;
+  onModpackUpdate?(snap: NodeModpackReport | null): void;
   readonly nodeId?: string;
   readonly nodeName?: string;
   readonly activeEndpoint?: string;
@@ -243,9 +243,9 @@ export async function connectPakka(
       bundles: node.bundles,
       protocol: node.protocol,
       isStopping: node.isStopping,
-      onModpackUpdate(snap: NodeModpackReport) {
+      onModpackUpdate(snap: NodeModpackReport | null) {
         if (!signal.aborted) {
-          modpack = snap;
+          modpack = snap ?? undefined;
           node.onModpackUpdate?.(snap);
         }
       },

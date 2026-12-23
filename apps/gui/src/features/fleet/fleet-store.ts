@@ -183,6 +183,8 @@ export class FleetStore {
     this.lives.get(id)?.abort();
     this.lives.delete(id);
     this.connections.delete(id);
+    const row = this.rows.get(id);
+    if (row) row.modpack = null;
   }
   selectNode = async (id: string) => {
     if (!this.rows.has(id)) throw Error("节点未登记。");

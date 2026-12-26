@@ -179,6 +179,7 @@ function FacetCard({
         )}
       </details>
       <Dialog
+        className="gui-modal"
         isOpen={open}
         onOpenChange={(value) => {
           if (!value) {

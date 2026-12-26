@@ -23,6 +23,92 @@ const press = (evaluate, name) =>
     b.focus(); b.click()
   }`);
 
+test("an empty model has a visible hit target; picker dismiss keeps the draft and returns focus", async () => {
+  await withShellModelBrowser(async ({ cdp, evaluate, wait }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 320,
+      height: 450,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate('picker.compose("")');
+    const trigger = "document.querySelector('.composer-model-control')";
+    await wait(trigger + " && picker.calls.some(c=>c.op==='conversation-configuration.read')");
+    await wait("new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))");
+    assert.equal(await evaluate(trigger + ".innerText.trim()"), "选择模型");
+    assert.equal(await evaluate(trigger + ".ariaLabel"), "选择模型");
+    for (const selector of [".composer-mode button", ".composer-model-control"]) {
+      const box = await evaluate(`(() => {
+        const b=document.querySelector('${selector}'), r=b.getBoundingClientRect();
+        return [r.left,r.top,r.width,r.height];
+      })()`);
+      assert.ok(box[2] >= 44 && box[3] >= 44 && box[0] + box[2] <= 320);
+      await cdp("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: box[0] + 10,
+        y: box[1] + 10,
+      });
+      assert.equal(await evaluate(`document.querySelector('${selector}').matches(':hover')`), true);
+      const css = `getComputedStyle(document.querySelector('${selector}'))`;
+      if (selector === ".composer-mode button") {
+        assert.equal(box[2], box[3]);
+        assert.ok(parseFloat(await evaluate(css + ".borderRadius")) >= 22);
+      } else {
+        assert.equal(await evaluate(css + ".backgroundColor"), "rgba(0, 0, 0, 0)");
+        assert.equal(await evaluate(`getComputedStyle(${trigger},'::before').height`), "32px");
+      }
+    }
+    await evaluate(trigger + ".focus(); " + trigger + ".click()");
+    await wait("picker.reads.length === 2");
+    await evaluate("picker.reply(1,[])");
+    await wait("!!document.querySelector('.picker-empty')");
+    await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+    await wait("document.activeElement === document.querySelector('textarea')");
+    assert.equal(await evaluate("document.activeElement.value"), "未发送的草稿");
+  }, options);
+});
+
+test("the empty catalog offers a way back and no pin action or truncated query hint", async () => {
+  await withShellModelBrowser(async ({ cdp, evaluate, wait }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 320,
+      height: 450,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate("picker.reply(0,[])");
+    await wait("!!document.querySelector('.picker-empty')");
+    const hints = await evaluate("document.querySelector('.picker-footer').innerText");
+    assert.doesNotMatch(hints, /设为新对话默认|Enter/);
+    assert.match(hints, /Esc/);
+    const help = await evaluate("document.querySelector('.picker-empty').innerText");
+    assert.match(help, /联系主机管理员/);
+    assert.doesNotMatch(help, /设置 →|API Key/);
+    assert.match(await evaluate(search + ".getAttribute('aria-description')"), /模型 ID/);
+    assert.equal(
+      await evaluate(`(() => {
+        const q=${search}, c=document.createElement('canvas').getContext('2d');
+        c.font=getComputedStyle(q).font;
+        return c.measureText(q.placeholder).width <= q.clientWidth;
+      })()`),
+      true,
+    );
+  }, options);
+});
+
+test("an administrator with no connected models can find the connection settings", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait }) => {
+    await evaluate("picker.admin(0)");
+    await wait("picker.reads.length === 2");
+    await evaluate("picker.reply(1,[])");
+    await wait("!!document.querySelector('.picker-empty')");
+    assert.match(
+      await evaluate("document.querySelector('.picker-empty').innerText"),
+      /设置 → 提供商与模型/,
+    );
+  }, options);
+});
+
 test("only signed-in chat rows count, including later pages; search uses complete identities and keeps the surface stable", async () => {
   await withShellModelBrowser(async (browser) => {
     const { evaluate, wait } = browser;

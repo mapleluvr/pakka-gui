@@ -464,16 +464,15 @@ function TofuAlertModal() {
 function ModpackModal({ onClose }: { onClose: () => void }) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
-  const node =
-    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? fleet.nodes[0] ?? null;
+  const node = fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? null;
   const report = node?.modpack ?? null;
   const verdicts = new Map((report?.negotiation.extensions ?? []).map((item) => [item.id, item]));
   const mods = describeModpack(report);
 
   return (
     <ModalShell
-      label={node ? `Modpack 模组对齐 — ${node.alias || node.displayName}` : "Modpack 模组对齐检视"}
-      subtitle="加载状态只反映当前客户端打开的界面。服务端工具需单独核对。"
+      label="Modpack 模组对齐"
+      compact
       onClose={onClose}
       footer={
         <>
@@ -498,20 +497,24 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <div className="fleet-mod-summary">
-            <div>
-              <strong>节点 ID：</strong>
-              <span className="fleet-mono">{node.nodeId}</span>
-            </div>
-            <div>
-              <strong>当前路径：</strong>
-              <span className="fleet-mono">
-                {node.activeEndpoint ?? "离线"}
-                {node.rttMs == null ? "" : ` (${Math.max(1, Math.round(node.rttMs))}ms)`}
+            <div className="fleet-mod-head">
+              <strong>{node.alias || node.displayName}</strong>
+              <span className="fleet-pill" data-tone={mods.tone}>
+                {mods.text}
               </span>
             </div>
-            <span className="fleet-pill" data-tone={mods.tone}>
-              {mods.text}
-            </span>
+            <div className="fleet-mod-host">
+              <span className="fleet-mono">{node.nodeId}</span>
+              <span className="fleet-mono">
+                {node.activeEndpoint ?? "未取得当前路径"}
+                {node.rttMs == null ? "" : ` · ${Math.max(1, Math.round(node.rttMs))} ms`}
+              </span>
+            </div>
+            <p>
+              仅显示本端界面加载状态。
+              <wbr />
+              服务端工具需单独核对。
+            </p>
           </div>
 
           {report == null && (
@@ -541,39 +544,39 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                 : 0;
               return (
                 <article key={ext.id} className="fleet-mod-row">
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="fleet-mod-head">
-                      <strong>{ext.id}</strong>
-                      <span className="fleet-mono" style={{ color: "var(--app-muted)" }}>
-                        {ext.id}@{ext.version}
-                      </span>
-                      {ui && <span className="fleet-mono">uiApi {ui.uiApi}</span>}
-                    </div>
-                    {ext.metadata?.description && (
-                      <p style={{ fontSize: "0.8rem", color: "var(--app-muted)" }}>
-                        {ext.metadata.description}
-                      </p>
-                    )}
-                    {decision?.verdict === "degraded-ui-unsupported" && (
-                      <p
-                        style={{
-                          fontSize: "0.78rem",
-                          color: "var(--color-text-warning, #945c0c)",
-                          marginTop: 4,
-                        }}
-                      >
-                        隔离原因：扩展要求 {decision.reason.required}，已局部隔离该界面。
-                      </p>
-                    )}
-                    <div className="fleet-mono" style={{ color: "var(--app-muted)", marginTop: 5 }}>
-                      {ui
-                        ? `Bundle SHA-256: ${ui.bundleSha256.slice(0, 20)}… · ${ui.assets.length} 个资源 (${totalKb} KB)`
-                        : "清单未提供界面资源"}
-                    </div>
+                  <div className="fleet-mod-head">
+                    <strong>{ext.id}</strong>
+                    <span className="fleet-pill" data-tone={badge?.tone ?? "info"}>
+                      {badge?.text ?? "兼容性待核对"}
+                    </span>
                   </div>
-                  <span className="fleet-pill" data-tone={badge?.tone ?? "info"}>
-                    {badge?.text ?? "兼容性待核对"}
-                  </span>
+                  {ext.metadata?.description && <p>{ext.metadata.description}</p>}
+                  {decision?.verdict === "degraded-ui-unsupported" && (
+                    <p className="fleet-mod-warning">
+                      隔离原因：扩展要求 {decision.reason.required}，已局部隔离该界面。
+                    </p>
+                  )}
+                  {ui ? (
+                    <details>
+                      <summary>
+                        <span className="fleet-mono">
+                          {ext.version}　uiApi {ui.uiApi}
+                        </span>
+                        <span>
+                          资源详情 <UiIcon name="chevronDown" width={14} height={14} />
+                        </span>
+                      </summary>
+                      <p className="fleet-mono">
+                        {ui.assets.length} 个资源 · {totalKb} KB
+                        <br />
+                        Bundle SHA-256: {ui.bundleSha256}
+                      </p>
+                    </details>
+                  ) : (
+                    <p>
+                      <span className="fleet-mono">{ext.version}</span> · 清单未提供界面资源
+                    </p>
+                  )}
                 </article>
               );
             })}
@@ -582,6 +585,14 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
     </ModalShell>
   );
 }
+
+const attentionLabels = {
+  "auth-expired": "登录已过期",
+  "run-error": "运行异常",
+  "approval-needed": "待审批",
+  "plugin-report": "插件报告",
+  "node-restarted": "节点已重启",
+};
 
 function InboxAndShareModal({
   initialTab,
@@ -694,7 +705,27 @@ function InboxAndShareModal({
   return (
     <ModalShell
       label={tab === "inbox" ? "跨主机全局关注收件箱" : "系统分享与快速投递"}
-      subtitle="汇总多台 Pakka 主机的状态提醒、审批事件与移动端系统分享内容"
+      compact
+      navigation={
+        <nav className="fleet-tabs" aria-label="关注与投递">
+          <button
+            type="button"
+            className="fleet-tab"
+            aria-pressed={tab === "inbox"}
+            onClick={() => setTab("inbox")}
+          >
+            关注收件箱{fleet.totalUnread > 0 ? ` (${fleet.totalUnread})` : ""}
+          </button>
+          <button
+            type="button"
+            className="fleet-tab"
+            aria-pressed={tab === "share"}
+            onClick={() => setTab("share")}
+          >
+            快速投递{fleet.shareItems.length > 0 ? ` (${fleet.shareItems.length})` : ""}
+          </button>
+        </nav>
+      }
       onClose={onClose}
       footer={
         <>
@@ -707,27 +738,6 @@ function InboxAndShareModal({
         </>
       }
     >
-      <div className="fleet-tabs" role="tablist" style={{ margin: "-16px -18px 4px" }}>
-        <button
-          type="button"
-          role="tab"
-          className="fleet-tab"
-          aria-selected={tab === "inbox"}
-          onClick={() => setTab("inbox")}
-        >
-          关注收件箱{fleet.totalUnread > 0 ? ` (${fleet.totalUnread})` : ""}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="fleet-tab"
-          aria-selected={tab === "share"}
-          onClick={() => setTab("share")}
-        >
-          快速投递{fleet.shareItems.length > 0 ? ` (${fleet.shareItems.length})` : ""}
-        </button>
-      </div>
-
       {tab === "inbox" && fleet.inboxItems.length === 0 && (
         <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
           {fleet.nodes.length
@@ -746,34 +756,18 @@ function InboxAndShareModal({
               className="fleet-triage-card"
               data-unread={!item.read}
             >
-              <div className="fleet-node-top">
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span
-                    className="fleet-pill"
-                    data-tone={
-                      (
-                        {
-                          "auth-expired": "err",
-                          "run-error": "err",
-                          "approval-needed": "warn",
-                        } as Record<string, string>
-                      )[item.kind] ?? "info"
-                    }
-                  >
-                    {nodeName}
-                  </span>
-                  <strong>{item.title}</strong>
+              <div className="fleet-triage-info">
+                <div>
+                  {nodeName} · {attentionLabels[item.kind]}
+                  {node && node.status !== "connected" && ` · ${nodeStatusBadge(node).text}`}
+                  {!item.read && <span>未读</span>}
                 </div>
-                {!item.read && (
-                  <span className="fleet-pill" data-tone="info">
-                    未读
-                  </span>
-                )}
+                <strong>{item.title}</strong>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <div className="fleet-triage-actions">
                 <button
                   type="button"
-                  className="fleet-btn fleet-btn-primary"
+                  className="fleet-btn"
                   onClick={() => {
                     fleet.markInboxRead(item.target, item.id);
                     void fleetUi.jumpToNodeConversation({

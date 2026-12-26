@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { UiIcon } from "../../sdk/icons.js";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from "@astryxdesign/core/Layout";
@@ -85,7 +86,7 @@ export function ConversationProfileView({
   const [presets, setPresets] = useState<readonly PresetRow[]>([]);
   const [draft, setDraft] = useState(() => readProfileDraft(key, decodeDraft));
   const [part, setPart] = useState<(typeof sections)[number]["id"]>("basic");
-  const [dialog, setDialog] = useState<"review" | "promote" | null>(null);
+  const [dialog, setDialog] = useState<"review" | "promote" | "preview" | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
@@ -355,6 +356,13 @@ export function ConversationProfileView({
       await refresh();
     }
   }
+  const dialogTitle =
+    dialog === "preview"
+      ? "本次保存预览"
+      : dialog === "review"
+        ? "审阅重叠项"
+        : "保存为全局 Preset";
+  const changesLabel = offline ? "离线草稿" : diffCount ? `${diffCount} 项待保存` : "有修改待保存";
   const modeControls = profile && (
     <div className="profile-segments" role="group" aria-label="Profile 方式">
       <Button
@@ -378,24 +386,24 @@ export function ConversationProfileView({
   return (
     <section
       ref={ref}
-      className="profile-page"
+      className="profile-page conversation-profile"
       data-narrow={narrow}
       aria-label="Conversation Profile"
     >
       <header className="profile-heading">
-        <div>
-          <p className="profile-eyebrow">Conversation 设置</p>
-          <h1>
-            Profile{" "}
-            {conflicts.length > 0 && (
-              <span className="profile-mark" data-tone="warning">
-                {conflicts.length} 项待阅
-              </span>
-            )}
-          </h1>
+        <div className="profile-title">
+          <h1>对话配置</h1>
+          {conflicts.length > 0 ? (
+            <span className="profile-mark" data-tone="warning">
+              {conflicts.length} 项待阅
+            </span>
+          ) : (
+            !narrow && <span className="muted">仅影响当前对话</span>
+          )}
         </div>
         <Button
           label="返回对话"
+          icon={<UiIcon name="chevron" width={14} height={14} />}
           variant="ghost"
           className="profile-control"
           onClick={() => {
@@ -405,8 +413,8 @@ export function ConversationProfileView({
       </header>
       {profile && narrow && (
         <div className="profile-compact-source">
-          <span className="profile-mono">
-            {sourceName} · v{profile.source.revision}
+          <span className="profile-mono" title={sourceLabel(profile.source)}>
+            <span>{sourceName}</span> v{profile.source.revision}
           </span>
           {modeControls}
         </div>
@@ -512,56 +520,9 @@ export function ConversationProfileView({
                 )}
               </section>
             )}
-            {dirty && diff && saved && (
-              <details
-                className="profile-save-preview"
-                open={diff.mode || diff.source || diff.conflicts || undefined}
-              >
-                <summary>本次保存预览 · {diffCount || "有"} 项修改</summary>
-                <dl className="profile-truth">
-                  {diff.mode && (
-                    <div>
-                      <dt>方式</dt>
-                      <dd>
-                        {modeLabel(saved.mode)} → {modeLabel(profile.mode)}
-                      </dd>
-                    </div>
-                  )}
-                  {diff.source && (
-                    <div>
-                      <dt>来源</dt>
-                      <dd>
-                        {sourceLabel(saved.source)} → {sourceLabel(profile.source)}
-                      </dd>
-                    </div>
-                  )}
-                  {diff.conflicts && (
-                    <div>
-                      <dt>待审阅项</dt>
-                      <dd>
-                        {saved.conflicts.map(({ field }) => fieldLabels[field]).join("、") || "无"}{" "}
-                        →{" "}
-                        {profile.conflicts.map(({ field }) => fieldLabels[field]).join("、") ||
-                          "无"}
-                      </dd>
-                    </div>
-                  )}
-                  {diff.fields.map((field) => (
-                    <div key={field}>
-                      <dt>{fieldLabels[field]}</dt>
-                      <dd>
-                        <span>已保存：{formatProfileValue(saved.desired[field])}</span>
-                        <br />
-                        <span>草稿：{formatProfileValue(profile.desired[field])}</span>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            )}
             <div className="profile-split">
               <aside className="profile-source" hidden={narrow && part !== "source"}>
-                <h2>来源与方式</h2>
+                <h2>来源 Preset</h2>
                 <p>
                   <strong>{sourceName}</strong>{" "}
                   <span className="profile-mono">v{profile.source.revision}</span>
@@ -569,8 +530,8 @@ export function ConversationProfileView({
                 {!narrow && modeControls}
                 <p className="muted">
                   {profile.mode === "append"
-                    ? "继承来源更新，保留本对话覆盖。"
-                    : "当前对话使用独立快照。"}
+                    ? "跟随来源更新，单独修改的字段保留本对话值。"
+                    : "当前对话保留独立快照，不再跟随来源更新。"}
                 </p>
                 {alternatePresets.length > 0 && (
                   <Selector
@@ -652,6 +613,7 @@ export function ConversationProfileView({
                   target={view?.target}
                   values={profile.desired}
                   locked={locked || !saved}
+                  headings={!narrow}
                   hidden={hiddenFields}
                   plugins={view?.plugins}
                   skills={view?.skills}
@@ -700,7 +662,19 @@ export function ConversationProfileView({
           ) : (
             <>
               <span role="status">
-                {offline ? "离线草稿" : diffCount ? `${diffCount} 项待保存` : "有修改待保存"}
+                {diff && saved ? (
+                  <Button
+                    label={changesLabel}
+                    endContent={<UiIcon name="chevron" width={14} height={14} />}
+                    className="profile-control profile-preview-trigger"
+                    variant="ghost"
+                    aria-haspopup="dialog"
+                    aria-description="本次保存预览"
+                    onClick={() => setDialog("preview")}
+                  />
+                ) : (
+                  changesLabel
+                )}
               </span>
               <Button
                 label="撤销"
@@ -719,23 +693,69 @@ export function ConversationProfileView({
         </footer>
       )}
       <Dialog
+        className="gui-modal"
         isOpen={dialog !== null && (!promotion.pending || promotion.busy)}
         onOpenChange={(open) => {
           if (!open) setDialog(null);
         }}
         width="min(640px, calc(100vw - 24px))"
-        aria-label={dialog === "review" ? "审阅重叠项" : "保存为全局 Preset"}
+        aria-label={dialogTitle}
       >
         {dialog && profile && (
           <Layout
             header={
               <LayoutHeader>
-                <h2>{dialog === "review" ? "审阅重叠项" : "保存为全局 Preset"}</h2>
+                <h2>{dialogTitle}</h2>
               </LayoutHeader>
             }
             content={
               <LayoutContent label="Profile 操作" className="profile-dialog-content">
-                {dialog === "review" ? (
+                {dialog === "preview" ? (
+                  diff && saved ? (
+                    <dl className="profile-truth">
+                      {diff.mode && (
+                        <div>
+                          <dt>方式</dt>
+                          <dd>
+                            {modeLabel(saved.mode)} → {modeLabel(profile.mode)}
+                          </dd>
+                        </div>
+                      )}
+                      {diff.source && (
+                        <div>
+                          <dt>来源</dt>
+                          <dd>
+                            {sourceLabel(saved.source)} → {sourceLabel(profile.source)}
+                          </dd>
+                        </div>
+                      )}
+                      {diff.conflicts && (
+                        <div>
+                          <dt>待审阅项</dt>
+                          <dd>
+                            {saved.conflicts.map(({ field }) => fieldLabels[field]).join("、") ||
+                              "无"}{" "}
+                            →{" "}
+                            {profile.conflicts.map(({ field }) => fieldLabels[field]).join("、") ||
+                              "无"}
+                          </dd>
+                        </div>
+                      )}
+                      {diff.fields.map((field) => (
+                        <div key={field}>
+                          <dt>{fieldLabels[field]}</dt>
+                          <dd>
+                            <span>已保存：{formatProfileValue(saved.desired[field])}</span>
+                            <br />
+                            <span>草稿：{formatProfileValue(profile.desired[field])}</span>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : (
+                    <p>暂时无法取得已保存的配置。</p>
+                  )
+                ) : dialog === "review" ? (
                   <div className="profile-dialog-flow">
                     {conflicts.length === 0 && <p>重叠项已审阅，保存 Profile 后生效。</p>}
                     {conflicts.map(({ field, fromRevision }) => (
@@ -804,7 +824,9 @@ export function ConversationProfileView({
               <LayoutFooter>
                 <div className="profile-actions">
                   <Button
-                    label={dialog === "review" ? "完成审阅" : "取消"}
+                    label={
+                      dialog === "preview" ? "返回编辑" : dialog === "review" ? "完成审阅" : "取消"
+                    }
                     variant="ghost"
                     className="profile-control"
                     onClick={() => setDialog(null)}

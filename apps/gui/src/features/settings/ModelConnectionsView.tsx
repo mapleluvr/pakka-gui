@@ -1057,6 +1057,7 @@ function ConnectionEditor({
       </section>
       {next && (
         <AlertDialog
+          className="gui-modal"
           isOpen
           title={next.discard ? "放弃修改？" : "放弃修改并切换？"}
           description={`${[provider, model].filter(Boolean).join(" / ") || "新建提供商"} 的未保存修改将丢失，已保存的配置不受影响。`}

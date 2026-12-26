@@ -37,7 +37,7 @@ export async function withShellModelBrowser(run, options = {}) {
         name: "fixture-fleet",
         setup(build) {
           build.onLoad({ filter: /[/\\]fleet[/\\]FleetContext\.tsx$/ }, () => ({
-            contents: `export function useFleet(){return {nodes:[{nodeId:'fixture-node',alias:'远程验证主机',displayName:'Fixture',status:'connected',rttMs:23,modpack:{loadedIds:[],errors:[],negotiation:{extensions:[{id:'sample',verdict:'degraded-ui-unsupported'}]}}}],activeNodeId:'fixture-node',totalUnread:0,getSnapshot(){return {}},selectionEpoch(){return 0},selectNode:async()=>true};}`,
+            contents: `export function useFleet(){return window.fixtureFleet ?? {nodes:[{nodeId:'fixture-node',alias:'远程验证主机',displayName:'Fixture',status:'connected',rttMs:23,modpack:{loadedIds:[],errors:[],negotiation:{extensions:[{id:'sample',verdict:'degraded-ui-unsupported'}]}}}],activeNodeId:'fixture-node',totalUnread:0,getSnapshot(){return {}},selectionEpoch(){return 0},selectNode:async()=>true};}`,
             loader: "js",
           }));
         },

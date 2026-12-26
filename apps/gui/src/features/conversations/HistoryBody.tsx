@@ -26,7 +26,7 @@ import {
 } from "./input-labels.js";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { MoreIcon, ReadingIcon } from "./ReadingIcons.js";
-import { TextInput } from "@astryxdesign/core/TextInput";
+import { OverlaySearch } from "../../ui/OverlaySearch.js";
 import type { PocketSnapshot } from "@pakka/protocol/pocket";
 import { TextContent, type ContentBindings } from "./TextContent.js";
 import { ErrorRun } from "./ErrorRun.js";
@@ -145,11 +145,9 @@ export function HistoryBody({
   useLayoutEffect(() => {
     if (located) setQuery("");
   }, [located]);
-  let searchStatus = "等待输入关键词";
-  if (query)
-    searchStatus = selected.length
-      ? `匹配 ${selected.length} 段`
-      : "没有匹配的段落";
+  const searchStatus = query
+    ? `${selected.length ? `匹配 ${selected.length} 段` : "没有匹配"} · 本页 ${rows.length} 段`
+    : `本页共 ${rows.length} 段预览`;
   return (
     <div className="transcript">
       {searchTarget &&
@@ -178,31 +176,15 @@ export function HistoryBody({
           initialFocus={searchInput}
           onClose={closeSearch}
         >
-          <div className="preview-search-field">
-            <TextInput
-              ref={searchInput}
-              label="搜索本页预览"
-              isLabelHidden
-              placeholder="输入关键词"
-              value={query}
-              onChange={filter}
-              autoComplete="off"
-              controlClassName="touch-control"
-            />
-            <button
-              type="button"
-              className="reader-action"
-              disabled={!query}
-              onClick={() => {
-                setQuery("");
-                searchInput.current?.focus();
-              }}
-            >
-              清空
-            </button>
-          </div>
+          <OverlaySearch
+            ref={searchInput}
+            label="搜索本页预览"
+            placeholder="输入关键词"
+            value={query}
+            onChange={filter}
+          />
           <p role="status" className="preview-search-count">
-            {searchStatus} · 本页 {rows.length} 段预览
+            {searchStatus}
           </p>
           <details className="panel-details">
             <summary>搜索范围</summary>

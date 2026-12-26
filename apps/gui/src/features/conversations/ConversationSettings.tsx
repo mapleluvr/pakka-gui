@@ -95,6 +95,7 @@ export function ConversationSettings({
         <Button label={label} variant="ghost" isDisabled={!current} onClick={open} />
       )}
       <Dialog
+        className="gui-modal"
         isOpen={!!editor}
         onOpenChange={(value) => {
           if (!value) setEditor(null);

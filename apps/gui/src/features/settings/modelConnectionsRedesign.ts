@@ -18,7 +18,13 @@ export const providerCategories = [
   { id: "native", label: "原生参数" },
 ] as const;
 export type FieldCategory = (typeof modelCategories)[number]["id"] | "auth";
-export type FieldIndexEntry = { id: string; path: Path; label: string; category: FieldCategory };
+export type FieldIndexEntry = {
+  id: string;
+  path: Path;
+  label: string;
+  category: FieldCategory;
+  categoryLabel: string;
+};
 export const fieldId = (path: Path) => JSON.stringify(path);
 export function categoryFor(path: Path): FieldCategory {
   const key = path[0];
@@ -103,20 +109,18 @@ export function modelFieldIndex(
           ["reasoning", "input", "contextWindow", "maxTokens"].includes(String(path[0]))
         ),
     )
-    .map(([path, label, category]) => ({
-      id: fieldId(path),
-      path,
-      label,
-      category: category ?? categoryFor(path),
-    }));
+    .map(([path, label, group]) => {
+      const category = group ?? categoryFor(path);
+      const categories = model ? modelCategories : providerCategories;
+      const categoryLabel = categories.find((c) => c.id === category)?.label ?? category;
+      return { id: fieldId(path), path, label, category, categoryLabel };
+    });
 }
 export function searchModelFields(fields: FieldIndexEntry[], query: string) {
   const words = query.toLowerCase().trim().split(/\s+/u);
   return fields.filter((f) =>
     words.every((word) =>
-      `${f.label} ${f.path.join(".")} ${[...modelCategories, ...providerCategories].find((c) => c.id === f.category)?.label}`
-        .toLowerCase()
-        .includes(word),
+      `${f.label} ${f.path.join(".")} ${f.categoryLabel}`.toLowerCase().includes(word),
     ),
   );
 }

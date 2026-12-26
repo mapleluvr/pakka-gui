@@ -40,7 +40,7 @@
   font-family: inherit;
 }
 .rail-shell button,
-.rail-dialog button {
+.rail-dialog button:where(:not(.astryx-text-input *)) {
   font: inherit;
   color: inherit;
   cursor: pointer;
@@ -48,7 +48,7 @@
   border: 0;
 }
 .rail-shell :is(a, button):focus-visible,
-.rail-dialog :is(a, button, input):focus-visible {
+.rail-dialog :is(a, button, input):where(:not(.astryx-text-input *)):focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: -2px;
 }
@@ -96,7 +96,7 @@
 .rail-row:hover,
 .rail-group:hover,
 .rail-content button:hover,
-.rail-dialog button:hover {
+.rail-dialog button:where(:not(.astryx-text-input *)):hover {
   background-color: color-mix(in srgb, var(--app-accent) 9%, transparent);
 }
 .rail-divider {
@@ -185,7 +185,8 @@
   line-height: 1.35;
 }
 .rail-filter,
-.rail-dialog input {
+.rail-dialog > input,
+.rail-dialog form label > input {
   font: inherit;
   background: var(--app-surface);
   color: var(--app-text);
@@ -193,6 +194,11 @@
   border-radius: 7px;
   padding: 6px;
   min-width: 0;
+}
+.rail-dialog > input,
+.rail-dialog form label > input {
+  width: 100%;
+  height: var(--app-touch-target);
 }
 .rail-mode > :last-child {
   flex: 0 1 8rem;
@@ -344,32 +350,22 @@ button.rail-group {
 .rail-dialog,
 .rail-drawer {
   color: var(--app-text);
-  background: var(--app-surface);
-  border: 1px solid var(--app-line);
   padding: 0;
   overscroll-behavior: contain;
 }
-.rail-drawer::backdrop {
-  background: color-mix(in srgb, var(--app-text) 40%, transparent);
-}
 .rail-dialog {
-  border-radius: 12px;
   width: min(365px, calc(100vw - 24px));
   max-height: 85dvh;
   overflow: auto;
   padding: 12px;
-  box-shadow: 0 14px 48px color-mix(in srgb, var(--app-text) 13%, transparent);
 }
-.rail-dialog header {
+.rail-dialog > header {
+  border: 0;
   margin: -6px -4px 10px;
   padding-left: 7px;
 }
 .rail-dialog > p {
   margin: 8px 4px;
-}
-.rail-dialog input {
-  width: 100%;
-  height: 40px;
 }
 .rail-options {
   max-height: 48dvh;
@@ -388,7 +384,6 @@ button.rail-group {
   background: color-mix(in srgb, var(--app-accent) 13%, transparent);
 }
 .rail-dialog form {
-  border-top: 1px solid var(--app-line);
   display: grid;
   gap: 8px;
   padding: 10px 4px;
@@ -417,8 +412,6 @@ button.rail-group {
   max-width: 100vw;
   height: 100dvh;
   max-height: 100dvh;
-  border: 0;
-  border-right: 1px solid var(--app-line);
   border-radius: 0;
 }
 .rail-drawer .rail-end {

@@ -2,10 +2,18 @@ import { createRoot } from "react-dom/client";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { ConversationModelPicker } from "../../src/features/conversations/ConversationModelPicker.js";
+import { Composer } from "../../src/features/conversations/Composer.js";
 import "../../src/app/style.css";
+import "../../src/features/conversations/conversation.css";
+import "../../src/features/conversations/floating-composer.css";
 
 const signal = new AbortController().signal;
-const ui = { signal };
+const ui = {
+  signal,
+  instanceId: "inputs",
+  getLocation: () => ({ instanceId: "inputs" }),
+  subscribeLocation: () => () => {},
+};
 const calls = [];
 const reads = [];
 let defaults = { model: null, thinkingLevel: "high", version: 1 };
@@ -19,6 +27,18 @@ const connection = {
     async request(command) {
       calls.push(command);
       switch (command.op) {
+        case "conversation-configuration.read":
+          return {
+            view: {
+              configuration: {
+                ref: command.target,
+                current: { model: window.picker.model },
+                canConfigure: true,
+              },
+              supportsRequests: true,
+              presets: [],
+            },
+          };
         case "model-catalog.read":
           // A cancelled wire read can still complete after its replacement.
           return new Promise((resolve, reject) => reads.push({ resolve, reject }));
@@ -139,3 +159,35 @@ function render(connection) {
   );
 }
 render(connection);
+
+window.picker.compose = (model) => {
+  let data = { draft: "未发送的草稿" };
+  window.fixtureFleet = {
+    nodes: [],
+    workspaces: {
+      get: () => data,
+      set: (_, next) => (data = next),
+    },
+  };
+  window.picker.model = model;
+  root.render(
+    <Theme theme={neutralTheme} mode="dark">
+      <div className="workspace">
+        <div className="conversation-compose">
+          <Composer
+            key={model}
+            ui={ui}
+            connection={connection}
+            target={{ sessionId: "probe", conversationId: "inputs" }}
+            changed={() => {}}
+            disabled={false}
+            running={false}
+            settingsTarget={null}
+            feedbackTarget={null}
+            stopTarget={() => {}}
+          />
+        </div>
+      </div>
+    </Theme>,
+  );
+};

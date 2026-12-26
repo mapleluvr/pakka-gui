@@ -4,6 +4,9 @@ import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ShellStage, ShellConversationSlots } from "../../src/app/ShellTopBar.js";
+// Match the application bundle: the rail reset follows the model settings styles.
+import "../../src/features/settings/model-connections.css";
+import "../../src/features/settings/model-redesign.css";
 import { WorkspaceNavigation } from "../../src/app/WorkspaceNavigation.js";
 import { FleetUiProvider } from "../../src/features/fleet/FleetUiContext.js";
 import { ModelConnectionsView } from "../../src/features/settings/ModelConnectionsView.js";

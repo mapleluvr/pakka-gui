@@ -4,6 +4,8 @@ import { UiIcon } from "../../sdk/icons.js";
 export function ModalShell({
   label,
   subtitle,
+  compact = false,
+  navigation,
   onClose,
   alert = false,
   children,
@@ -11,6 +13,8 @@ export function ModalShell({
 }: {
   label: string;
   subtitle?: string;
+  compact?: boolean;
+  navigation?: ReactNode;
   onClose?: () => void;
   alert?: boolean;
   children: ReactNode;
@@ -30,6 +34,7 @@ export function ModalShell({
     <dialog
       ref={ref}
       className="fleet-modal"
+      data-compact={compact || undefined}
       role={alert ? "alertdialog" : undefined}
       aria-label={label}
       onCancel={(event) => {
@@ -66,6 +71,7 @@ export function ModalShell({
             </button>
           )}
         </header>
+        {navigation}
         <div className="fleet-modal-body">{children}</div>
         {footer && <footer className="fleet-modal-footer">{footer}</footer>}
       </div>

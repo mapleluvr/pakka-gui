@@ -19,6 +19,7 @@ import { InputActivity } from "./InputActivity.js";
 import { ForkConversation } from "./ForkConversation.js";
 import { usePeopleSettings } from "../identity/usePeopleSettings.js";
 import { Collaboration } from "./Collaboration.js";
+import { useToolbarPopover } from "./useToolbarPopover.js";
 import { ReadingWidth, useReadingWidth } from "./ReadingWidth.js";
 import { MoreIcon } from "./ReadingIcons.js";
 import { useFleet } from "../fleet/FleetContext.js";
@@ -55,6 +56,7 @@ export function ConversationView({
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
   const menuTrigger = useRef<HTMLElement>(null);
+  const menu = useToolbarPopover();
   function closeUsage() {
     setUsageOpen(false);
     requestAnimationFrame(() => {
@@ -227,7 +229,7 @@ export function ConversationView({
             />
           )}
           <div ref={setSettingsTarget} className="conversation-settings-control" />
-          <details className="conversation-reference">
+          <details className="conversation-reference" ref={menu}>
             <summary
               ref={menuTrigger}
               className="reader-action"

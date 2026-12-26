@@ -198,6 +198,7 @@ export function PresetFileDialog({
   }
   return (
     <Dialog
+      className="gui-modal"
       isOpen
       onOpenChange={(open) => {
         if (!open && !busy) close();

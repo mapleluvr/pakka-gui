@@ -5,6 +5,7 @@
 .model-settings
   button:not(
     :where(
+      .rail-dialog button,
       .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
@@ -24,6 +25,7 @@
   button:hover:not(
     :disabled,
     :where(
+      .rail-dialog button,
       .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
@@ -394,9 +396,6 @@
   border-radius: 14px 14px 0 0;
   padding: 14px 16px max(env(safe-area-inset-bottom), 16px);
   overflow-wrap: anywhere;
-}
-.native-sheet::backdrop {
-  background: rgb(0 0 0 / 0.6);
 }
 
 .native-tree [role="treeitem"] button[aria-labelledby] {

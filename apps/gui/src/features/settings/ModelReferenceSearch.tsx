@@ -216,6 +216,7 @@ export function ModelReferenceSearch({
         <span>查找模型配置</span>
       </button>
       <Dialog
+        className="gui-modal"
         isOpen={open}
         onOpenChange={(v) => {
           if (!v) close();

@@ -19,7 +19,7 @@ export async function buildApplication() {
     entryNames: "[name]-[hash]",
     chunkNames: "chunks/[name]-[hash]",
     assetNames: "assets/[name]-[hash]",
-    loader: { ".svg": "file" },
+    loader: { ".svg": "file", ".woff2": "file" },
     bundle: true,
     splitting: true,
     format: "esm",
@@ -97,6 +97,11 @@ export async function buildApplication() {
       await writeFile(join(assets, "licenses", filename), bytes);
     }
   }
+  await mkdir(join(assets, "licenses"), { recursive: true });
+  await writeFile(
+    join(assets, "licenses/MapleMono-CN-OFL.txt"),
+    await readFile(join(root, "src/assets/maple-mono/LICENSE.txt")),
+  );
   const styles = [...manifest.styles, url(main[1].cssBundle)];
   const imports = JSON.stringify({ imports: manifest.imports }).replaceAll("<", "\\u003c");
   // Preload only the exact transitive static graph of runtime-boot (never unused runtime-extras chunks).

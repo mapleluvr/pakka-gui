@@ -408,6 +408,11 @@
   gap: 8px;
   min-width: 0;
 }
+.fleet-triage-card .fleet-btn-primary:disabled {
+  background: var(--color-background-muted);
+  color: var(--app-muted);
+  border-color: transparent;
+}
 article.fleet-triage-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 252px;

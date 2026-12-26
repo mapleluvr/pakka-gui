@@ -26,7 +26,17 @@ const modpack = {
 };
 window.fixtureFleet = {
   activeNodeId: nodeId,
-  nodes: [{ nodeId, alias: "本地主机", status: "connected", modpack }],
+  nodes: [
+    {
+      nodeId,
+      alias: "本地主机",
+      status: "connected",
+      modpack,
+      pinnedFingerprint: "a".repeat(64),
+      endpoints: [],
+    },
+  ],
+  getSnapshot: () => window.fixtureFleet,
   shareItems: [],
   totalUnread: 1,
   inboxItems: [{ id: "1", kind: "approval-needed", read: false, title: "待确认", target }],
@@ -44,6 +54,8 @@ function Fixture() {
     >
       <button onClick={() => openOverlay("inbox")}>关注</button>
       <button onClick={() => openOverlay("modpack")}>模组</button>
+      <button onClick={() => openOverlay("share")}>投递</button>
+      <button onClick={() => openOverlay("roster")}>主机</button>
       <ReadingWidth preference={preference} />
       <FleetExperienceOverlays />
     </div>

@@ -26,6 +26,9 @@ node -e "const m=require('./apps/gui/dist/assets/runtime/asset-manifest.json'); 
 
 | 用户任务 | 复用起点与适用范围 | 现场检查 |
 | --- | --- | --- |
+| 选主机后再选对话 | [快速投递](../../apps/gui/src/features/fleet/FleetExperience.tsx) 的两级 adaptive `Selector`；上级切换实际工作主机，下级只消费当前连接的清单 | 换主机、换账号、空清单与断连分别走一次；保留正文，不能投到旧目标 |
+| 从预设改为自定义 ID | [ProtocolField](../../apps/gui/src/features/settings/ProtocolField.tsx) 先用 `Selector`，手填期间使用 `TextInput` 和明确的应用、取消操作 | 区分「查看兼容项」与「应用到草稿」；Esc 退出手填，焦点回入口 |
+| 保存前对照并撤销单项 | [配置保存区](../../apps/gui/src/features/settings/ModelConnectionsView.tsx) 的 `Collapsible` 只展开明细；仅有一个控件时如[设备链接有效期](../../apps/gui/src/features/identity/InvitationForm.tsx)，直接显示该控件 | 展开不写入，撤销后可继续核对，末项移除后回到编辑区 |
 | 对照身份与维护步骤 | [版本与运行](../../apps/gui/src/features/settings/HostVersionView.tsx) 的 Astryx `CollapsibleGroup`，可并列展开；[接入说明](../../apps/gui/src/features/fleet/HostEnrollmentHelp.tsx) 共用内容 | 两组同时展开还能对照原 Session；长路径能折行；某字段未知仍可读其他字段 |
 | 在目录或分组中认出当前项 | [插件](../../apps/gui/src/features/settings/PluginManager.tsx)、[提供商目录](../../apps/gui/src/features/settings/ModelConnectionsView.tsx)与[模型字段](../../apps/gui/src/features/settings/FieldInspector.tsx) 共用 [`settings-rail-option`](../../apps/gui/src/features/settings/settings-patterns.css)；区分按钮和 tab | 对照底色、起边、粗细、行尾分隔线；hover 当前行时选中标记保留，键盘焦点可区分，切换不跳动 |
 | 在同一行输入并执行操作 | [模型目录](../../apps/gui/src/features/settings/ProviderOverview.tsx) 的 `TextInput` + `Button`，用 [`settings-action-row`](../../apps/gui/src/features/settings/settings-patterns.css) 共享局部触控尺寸 | 量可见输入框外沿与相邻动作的高度、基线，排除标签和内部文字框；变窄后允许整项换行 |

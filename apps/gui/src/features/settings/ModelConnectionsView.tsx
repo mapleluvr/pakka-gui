@@ -1,6 +1,7 @@
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useContext, useEffect, useRef, useState } from "react";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Button } from "@astryxdesign/core/Button";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -463,6 +464,17 @@ function ConnectionEditor({
     );
     setError("");
     state.clearFeedback();
+  }
+  function undoFromReview(path: Path) {
+    discard(path);
+    requestAnimationFrame(() => {
+      const root = editorRoot.current;
+      if (!root || document.activeElement !== document.body) return;
+      const review = root.querySelector<HTMLElement>(".mc-diff-drawer button[aria-expanded]");
+      const add = root.querySelector<HTMLElement>(".native-toolbar button:enabled");
+      const tab = root.querySelector<HTMLElement>('.mc-category-rail [aria-selected="true"]');
+      (review ?? (add?.getClientRects().length ? add : tab))?.focus();
+    });
   }
   function inherit(path: Path): Inheritance {
     if (!isModel) return {};
@@ -1011,11 +1023,17 @@ function ConnectionEditor({
               )}
             </div>
             {!!controls.length && (
-              <details className="mc-diff-drawer">
-                <summary>逐字段 Diff（{controls.length} 项）</summary>
+              <Collapsible
+                className="mc-diff-drawer"
+                defaultIsOpen={false}
+                trigger={`逐字段对照（${controls.length} 项）`}
+              >
                 <ul>
                   {controls.map((c) => (
-                    <li key={fieldId(c.path)}>
+                    <li
+                      key={fieldId(c.path)}
+                      data-provider-compat={(!isModel && c.path[0] === "compat") || undefined}
+                    >
                       <code>{c.path.join(".")}</code>
                       <span className="mc-inline-diff">
                         <code>{literal(valueAt(readBase, c.path))}</code>
@@ -1026,12 +1044,12 @@ function ConnectionEditor({
                         label={`撤销 ${c.path.join(".")}`}
                         variant="ghost"
                         isDisabled={locked || !!next}
-                        onClick={() => discard(c.path)}
+                        onClick={() => undoFromReview(c.path)}
                       />
                     </li>
                   ))}
                 </ul>
-              </details>
+              </Collapsible>
             )}
             <div className="actions">
               <Button

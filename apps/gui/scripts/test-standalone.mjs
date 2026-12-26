@@ -24,6 +24,25 @@ test("standalone page and both SDK names resolve to shipped assets", async () =>
   assert.ok((await stat(new URL("notification-worker.js", dist))).isFile());
 });
 
+test("model settings ship the local technical font with its license", async () => {
+  const dir = new URL("assets/app/", dist);
+  const style = (await readdir(dir)).find((name) => name.endsWith(".css"));
+  const css = await readFile(new URL(style, dir), "utf8");
+  const font = css.match(/url\(["']?([^"')]*MapleMono-CN-Regular-[\w-]+\.woff2)/)?.[1];
+  assert.ok(font?.startsWith("./assets/"));
+  for (const [url, source] of [
+    [font, "MapleMono-CN-Regular.woff2"],
+    ["licenses/MapleMono-CN-OFL.txt", "LICENSE.txt"],
+  ]) {
+    assert.ok(
+      (await readFile(new URL(url, dir))).equals(
+        await readFile(new URL("../src/assets/maple-mono/" + source, dist)),
+      ),
+      source,
+    );
+  }
+});
+
 test("Tauri permits shared styles, blob modules and IPC within the restricted policy", async () => {
   const config = JSON.parse(
     await readFile(new URL("../../tauri/src-tauri/tauri.conf.json", import.meta.url)),

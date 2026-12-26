@@ -9,6 +9,92 @@ console.log("Chromium touch emulation", folder);
 const fixture = (file, ready) => ({ entry: "scripts/fixtures/" + file + ".jsx", ready });
 const scenes = [
   {
+    name: "parameters",
+    async run({ evaluate, wait, tap, cdp, capture }) {
+      await evaluate("shellProbe.setMobile(true)");
+      await wait('!!document.querySelector(".provider-overview")');
+      await tap(".provider-navigation button");
+      await tap(".mc-provider-tabs [role=tab]:last-child");
+      await tap('button[aria-label="提供商兼容性"]');
+      const state = '.mc-field-row[data-field-id*="supportsStore"] .mc-field-value';
+      await wait(`document.querySelector('${state}')?.innerText.trim() === '未设置'`);
+      await evaluate(`document.querySelector('${state}').scrollIntoView({block:"center"})`);
+      await capture("fields");
+      await wait(
+        'Array.from(document.fonts).some(f => f.family.includes("Maple Mono CN") && f.status==="loaded")',
+      );
+      await tap('button[aria-label="原生参数"]', { scroll: true });
+      await tap(".native-toolbar button");
+      await tap("dialog.native-sheet [data-native-input]");
+      await cdp("Input.insertText", { text: "logHint" });
+      await tap("dialog.native-sheet .flow > button:last-of-type");
+      await wait('!!document.querySelector(".native-value-type")');
+      await tap(".native-value-type [role=combobox]");
+      await wait('document.querySelectorAll(".native-value-type [role=option]").length===5');
+      await capture("types");
+      await tap(".native-value-type [role=option]:nth-child(2)");
+      await wait('!!document.querySelector(".native-sheet input[aria-label=本层值]")');
+      await tap(".native-close");
+      await tap(".mc-diff-drawer button[aria-expanded]");
+      await capture("review");
+      await tap(".mc-diff-drawer li button");
+      await wait('!document.querySelector(".mc-diff-drawer")');
+    },
+  },
+  {
+    name: "delivery",
+    options: fixture("overlay", "!!document.querySelector('.reading-width')"),
+    async run({ evaluate, tap, wait, capture }) {
+      await evaluate(`(()=>{
+        const fleet=window.fixtureFleet;
+        const connect=nodeId=>{
+          fleet.activeNodeId=nodeId;
+          fleet.activeConnection={
+            nodeId, signal:new AbortController().signal,
+            workbench:{request:async()=>({kind:"list",navigation:[{
+              name:"周报", ref:{sessionId:nodeId,conversationId:"weekly"},
+            }]})},
+          };
+        };
+        fleet.nodes.push({...fleet.nodes[0],nodeId:"remote",alias:"远端主机"});
+        connect("isolated");
+        fleet.selectNode=async id=>{connect(id);return true};
+      })()`);
+      await tap(".workspace > button:nth-child(4)");
+      await wait('!!document.querySelector(".fleet-node-title")');
+      await capture("roster");
+      await tap('dialog [aria-label="关闭窗口"]');
+      await tap(".workspace > button:nth-child(3)");
+      await wait('document.querySelector(".fleet-triage-card")?.innerText.includes("isolated")');
+      await tap(".fleet-triage-card [role=combobox]");
+      await tap("[role=option]:nth-child(2)");
+      await wait('document.querySelector(".fleet-triage-card").innerText.includes("remote")');
+      await capture("remote");
+      await tap(".fleet-conversation [role=combobox]");
+      await wait('!!document.querySelector("[role=option]")');
+      await capture("target");
+    },
+  },
+  {
+    name: "expiry",
+    options: fixture("invitation", "!!document.querySelector('form [role=combobox]')"),
+    async run({ tap, wait, capture, evaluate }) {
+      await tap("form [role=combobox]");
+      await tap("[role=option]:nth-child(2)");
+      await wait('document.querySelector("form").innerText.includes("1 天")');
+      await capture("expiry");
+      await tap("button[type=submit]");
+      await wait('!!document.querySelector(".saved-banner button")');
+      await capture("pending");
+      await tap(".saved-banner button");
+      await wait('!!document.querySelector("[aria-label=已确认邀请]")');
+      assert.deepEqual(await evaluate("inviteCalls.map(c=>c.op)"), [
+        "invite",
+        "people.invite.lookup",
+      ]);
+    },
+  },
+  {
     name: "field",
     async run({ evaluate, wait, tap, swipeUp, capture, cdp }) {
       await evaluate("shellProbe.setMobile(true)");

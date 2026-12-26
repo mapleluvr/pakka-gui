@@ -24,6 +24,16 @@
   line-height: 1.5;
   color: var(--app-muted);
 }
+@font-face {
+  font-family: "Maple Mono CN";
+  src: url("../../assets/maple-mono/MapleMono-CN-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+.mc-page [data-provider-compat] code {
+  font-family: "Maple Mono CN", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+}
 .mc-page code,
 .mc-field-jump code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -292,6 +302,8 @@
   width: 100%;
   justify-content: flex-start;
   padding: 8px 10px 8px 12px;
+  /* Keep keyboard and programmatic navigation clear of the shell and draft actions. */
+  scroll-margin-block: 80px 140px;
   min-height: 40px;
 }
 .mc-category-rail button:where([aria-selected="false"]) {
@@ -428,9 +440,9 @@
   justify-content: space-between;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--app-surface);
-  box-shadow: 0 4px 20px color-mix(in srgb, var(--app-text) 10%, transparent);
+  box-shadow: var(--gui-popup-shadow);
 }
 .mc-page .mc-save-dock .mc-primary-save {
   background: var(--color-accent, var(--app-text));
@@ -450,10 +462,22 @@
 }
 .mc-diff-drawer {
   width: 100%;
+  min-width: 0;
   order: -1;
 }
+.mc-save-dock .mc-diff-drawer button[aria-expanded] {
+  border: 0;
+  min-height: 44px;
+  padding: 4px 8px;
+  color: var(--app-text);
+  background: transparent;
+}
+.mc-save-dock .mc-diff-drawer button[aria-expanded]:hover {
+  background: var(--color-background-muted);
+}
 .mc-diff-drawer ul {
-  max-height: 32dvh;
+  max-height: min(32dvh, 260px);
+  overscroll-behavior: contain;
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -464,10 +488,25 @@
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 0;
+}
+.mc-diff-drawer li + li {
   border-top: 1px solid var(--app-line);
 }
 .mc-diff-drawer li > code {
+  min-width: 0;
   flex: 1 1 160px;
+}
+.mc-diff-drawer .mc-inline-diff {
+  max-width: 100%;
+}
+@media (max-height: 630px) {
+  .mc-diff-drawer ul {
+    max-height: 22dvh;
+  }
+  .mc-page .mc-save-dock:has(.mc-diff-drawer) {
+    gap: 5px;
+    padding-block: 6px;
+  }
 }
 .rail-dialog:has(> .mc-field-jump) {
   width: min(544px, 100vw - 24px);
@@ -681,7 +720,7 @@
     border-inline-start-width: 1px;
     border-radius: 999px;
     padding: 6px 12px;
-    min-height: 40px;
+    min-height: 44px;
   }
   .mc-shell:not([data-inspecting-model="true"]) .mc-category-rail button[aria-selected="true"] {
     border-color: var(--app-accent);

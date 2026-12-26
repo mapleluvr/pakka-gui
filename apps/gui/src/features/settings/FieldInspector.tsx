@@ -32,6 +32,7 @@ export function ModelFieldRow({
   inheritance,
   undo,
   children,
+  providerCompat = false,
   locked = false,
 }: {
   form: ModelForm;
@@ -41,6 +42,7 @@ export function ModelFieldRow({
   inheritance?: Inheritance;
   undo(path: Path): void;
   children?: ReactNode;
+  providerCompat?: boolean;
   locked?: boolean;
 }) {
   const change = form.change(path),
@@ -61,6 +63,7 @@ export function ModelFieldRow({
   return (
     <div
       className="mc-field-row"
+      data-provider-compat={providerCompat || undefined}
       data-field-id={fieldId(path)}
       data-value-state={state}
       tabIndex={-1}
@@ -80,7 +83,9 @@ export function ModelFieldRow({
             <span className="mc-badge" data-tone={state}>
               {badgeLabels[state]}
             </span>
-            <code>{literal(value === undefined ? inheritance?.value : value)}</code>
+            {(!providerCompat || state !== "unset") && (
+              <code>{literal(value === undefined ? inheritance?.value : value)}</code>
+            )}
             {change && (
               <>
                 <span className="mc-inline-diff">
@@ -306,6 +311,7 @@ export function FieldInspector({
         key={fieldId(path)}
         {...{ form, path, label, original, undo, locked }}
         inheritance={inherit(path)}
+        providerCompat={!model && path[0] === "compat"}
       >
         {form.regular(path) ? (
           control
@@ -606,7 +612,13 @@ export function FieldInspector({
         <section hidden={category !== "compat"} role="tabpanel" aria-label="兼容性">
           <h3>{model ? "兼容性" : "提供商兼容性"}</h3>
           {!model && (
-            <ProtocolField label="按协议查看" value={api} apis={apis} onChange={compatFilter} />
+            <ProtocolField
+              filterOnly
+              label="按协议查看"
+              value={api}
+              apis={apis}
+              onChange={compatFilter}
+            />
           )}
           {Object.entries(compat).map(([key, options]) =>
             options === true

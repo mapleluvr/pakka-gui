@@ -30,14 +30,14 @@ export async function withShellModelBrowser(run, options = {}) {
     outdir: "probe",
     format: "esm",
     jsx: "automatic",
-    loader: { ".svg": "dataurl" },
+    loader: { ".svg": "dataurl", ".woff2": "file" },
     external: Object.keys(manifest.imports),
     plugins: [
       {
         name: "fixture-fleet",
         setup(build) {
           build.onLoad({ filter: /[/\\]fleet[/\\]FleetContext\.tsx$/ }, () => ({
-            contents: `export function useFleet(){return {nodes:[{nodeId:'fixture-node',alias:'远程验证主机',displayName:'Fixture',status:'connected',rttMs:23,modpack:{loadedIds:[],errors:[],negotiation:{extensions:[{id:'sample',verdict:'degraded-ui-unsupported'}]}}}],activeNodeId:'fixture-node',totalUnread:0,getSnapshot(){return {}},selectionEpoch(){return 0},selectNode:async()=>true};}`,
+            contents: `export function useFleet(){return window.fixtureFleet ?? {nodes:[{nodeId:'fixture-node',alias:'远程验证主机',displayName:'Fixture',status:'connected',rttMs:23,modpack:{loadedIds:[],errors:[],negotiation:{extensions:[{id:'sample',verdict:'degraded-ui-unsupported'}]}}}],activeNodeId:'fixture-node',totalUnread:0,getSnapshot(){return {}},selectionEpoch(){return 0},selectNode:async()=>true};}`,
             loader: "js",
           }));
         },
@@ -46,6 +46,11 @@ export async function withShellModelBrowser(run, options = {}) {
   });
   const js = bundle.outputFiles.find((f) => f.path.endsWith(".js")).contents;
   const css = bundle.outputFiles.find((f) => f.path.endsWith(".css"))?.contents ?? "";
+  const fonts = new Map(
+    bundle.outputFiles
+      .filter((f) => f.path.endsWith(".woff2"))
+      .map((f) => ["/" + path.basename(f.path), f.contents]),
+  );
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${manifest.styles.map((src) => `<link rel="stylesheet" href="/${src.replace(/^\.\//, "")}">`).join("")}<link rel="stylesheet" href="/fixture.css"><script type="importmap">${JSON.stringify({ imports: manifest.imports })}</script><script type="module" src="/fixture.js"></script></head><body><div id="root"></div></body></html>`;
   const server = http.createServer(async (req, res) => {
     try {
@@ -59,6 +64,9 @@ export async function withShellModelBrowser(run, options = {}) {
       } else if (url === "/fixture.css") {
         res.setHeader("content-type", "text/css");
         res.end(css);
+      } else if (fonts.has(url)) {
+        res.setHeader("content-type", "font/woff2");
+        res.end(fonts.get(url));
       } else if (url.startsWith("/assets/runtime/") && !url.includes("..")) {
         res.setHeader("content-type", url.endsWith(".css") ? "text/css" : "text/javascript");
         res.end(await readFile(path.join(app, "dist", url)));

@@ -70,6 +70,7 @@ export function InstanceView({
   if (view.placement === "sheet" || view.placement === "panel") {
     return (
       <Dialog
+        className="gui-modal"
         isOpen
         width={640}
         maxHeight="90dvh"

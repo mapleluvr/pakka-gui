@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { Button } from "@astryxdesign/core/Button";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 
@@ -23,13 +25,21 @@ export function ProtocolField({
   onChange,
   apis,
   disabled,
+  filterOnly = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   apis: string[];
   disabled?: boolean;
+  filterOnly?: boolean;
 }) {
+  const [custom, setCustom] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  function closeEditor() {
+    setCustom(null);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
   const choices = [...new Set([...protocolNames.keys(), ...apis, ...(value ? [value] : [])])];
   return (
     <div className="protocol-field">
@@ -37,7 +47,7 @@ export function ProtocolField({
         label={label}
         isLabelHidden
         value={value}
-        isDisabled={disabled}
+        isDisabled={disabled || custom !== null}
         onChange={onChange}
         options={[
           { value: "", label: "继承 / 未指定" },
@@ -45,16 +55,46 @@ export function ProtocolField({
         ]}
         presentation="adaptive"
       />
-      <details>
-        <summary>其他 API ID</summary>
-        <TextInput
-          label={label + " ID"}
-          isLabelHidden
-          value={value}
+      {filterOnly && <small>只筛选下方兼容项，不修改连接协议。</small>}
+      {custom === null ? (
+        <Button
+          ref={trigger}
+          label="自定义 API ID"
+          variant="ghost"
           isDisabled={disabled}
-          onChange={(text) => onChange(text.trim())}
+          onClick={() => setCustom(value)}
         />
-      </details>
+      ) : (
+        <div
+          className="flow compact"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              closeEditor();
+            }
+          }}
+        >
+          <TextInput
+            label="自定义 API ID"
+            value={custom}
+            hasAutoFocus
+            isDisabled={disabled}
+            onChange={setCustom}
+          />
+          <div className="actions">
+            <Button
+              label={filterOnly ? "查看兼容项" : "应用到草稿"}
+              isDisabled={disabled || !custom.trim()}
+              onClick={() => {
+                onChange(custom.trim());
+                closeEditor();
+              }}
+            />
+            <Button label="取消" variant="ghost" onClick={closeEditor} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

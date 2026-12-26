@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Selector } from "@astryxdesign/core/Selector";
 import type { PocketClientResult } from "@pakka/client/pocket";
 import { UiIcon } from "../../sdk/icons.js";
 import { connectionMessage, pairMessage } from "./connection-feedback.js";
@@ -129,6 +130,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                 <div className="fleet-node-title">
                   <span className="fleet-dot" data-tone={nodeHealthTone(node)} />
                   <span>{node.alias || node.displayName}</span>
+                  {selected && <span className="fleet-pill">当前主机</span>}
                   {node.unreadCount > 0 && (
                     <span className="fleet-pill" data-tone="err">
                       {node.unreadCount} 未读
@@ -206,7 +208,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                       onClose();
                     }}
                   >
-                    {node.lastError ? "重新连接" : selected ? "当前聚焦主机" : "切换到此主机"}
+                    {selected ? (node.lastError ? "重新连接" : "重新检测") : "切换到此主机"}
                   </button>
                   <button
                     type="button"
@@ -464,16 +466,15 @@ function TofuAlertModal() {
 function ModpackModal({ onClose }: { onClose: () => void }) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
-  const node =
-    fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? fleet.nodes[0] ?? null;
+  const node = fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? null;
   const report = node?.modpack ?? null;
   const verdicts = new Map((report?.negotiation.extensions ?? []).map((item) => [item.id, item]));
   const mods = describeModpack(report);
 
   return (
     <ModalShell
-      label={node ? `Modpack 模组对齐 — ${node.alias || node.displayName}` : "Modpack 模组对齐检视"}
-      subtitle="加载状态只反映当前客户端打开的界面。服务端工具需单独核对。"
+      label="Modpack 模组对齐"
+      compact
       onClose={onClose}
       footer={
         <>
@@ -498,20 +499,24 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
       ) : (
         <>
           <div className="fleet-mod-summary">
-            <div>
-              <strong>节点 ID：</strong>
-              <span className="fleet-mono">{node.nodeId}</span>
-            </div>
-            <div>
-              <strong>当前路径：</strong>
-              <span className="fleet-mono">
-                {node.activeEndpoint ?? "离线"}
-                {node.rttMs == null ? "" : ` (${Math.max(1, Math.round(node.rttMs))}ms)`}
+            <div className="fleet-mod-head">
+              <strong>{node.alias || node.displayName}</strong>
+              <span className="fleet-pill" data-tone={mods.tone}>
+                {mods.text}
               </span>
             </div>
-            <span className="fleet-pill" data-tone={mods.tone}>
-              {mods.text}
-            </span>
+            <div className="fleet-mod-host">
+              <span className="fleet-mono">{node.nodeId}</span>
+              <span className="fleet-mono">
+                {node.activeEndpoint ?? "未取得当前路径"}
+                {node.rttMs == null ? "" : ` · ${Math.max(1, Math.round(node.rttMs))} ms`}
+              </span>
+            </div>
+            <p>
+              仅显示本端界面加载状态。
+              <wbr />
+              服务端工具需单独核对。
+            </p>
           </div>
 
           {report == null && (
@@ -541,39 +546,39 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                 : 0;
               return (
                 <article key={ext.id} className="fleet-mod-row">
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="fleet-mod-head">
-                      <strong>{ext.id}</strong>
-                      <span className="fleet-mono" style={{ color: "var(--app-muted)" }}>
-                        {ext.id}@{ext.version}
-                      </span>
-                      {ui && <span className="fleet-mono">uiApi {ui.uiApi}</span>}
-                    </div>
-                    {ext.metadata?.description && (
-                      <p style={{ fontSize: "0.8rem", color: "var(--app-muted)" }}>
-                        {ext.metadata.description}
-                      </p>
-                    )}
-                    {decision?.verdict === "degraded-ui-unsupported" && (
-                      <p
-                        style={{
-                          fontSize: "0.78rem",
-                          color: "var(--color-text-warning, #945c0c)",
-                          marginTop: 4,
-                        }}
-                      >
-                        隔离原因：扩展要求 {decision.reason.required}，已局部隔离该界面。
-                      </p>
-                    )}
-                    <div className="fleet-mono" style={{ color: "var(--app-muted)", marginTop: 5 }}>
-                      {ui
-                        ? `Bundle SHA-256: ${ui.bundleSha256.slice(0, 20)}… · ${ui.assets.length} 个资源 (${totalKb} KB)`
-                        : "清单未提供界面资源"}
-                    </div>
+                  <div className="fleet-mod-head">
+                    <strong>{ext.id}</strong>
+                    <span className="fleet-pill" data-tone={badge?.tone ?? "info"}>
+                      {badge?.text ?? "兼容性待核对"}
+                    </span>
                   </div>
-                  <span className="fleet-pill" data-tone={badge?.tone ?? "info"}>
-                    {badge?.text ?? "兼容性待核对"}
-                  </span>
+                  {ext.metadata?.description && <p>{ext.metadata.description}</p>}
+                  {decision?.verdict === "degraded-ui-unsupported" && (
+                    <p className="fleet-mod-warning">
+                      隔离原因：扩展要求 {decision.reason.required}，已局部隔离该界面。
+                    </p>
+                  )}
+                  {ui ? (
+                    <details>
+                      <summary>
+                        <span className="fleet-mono">
+                          {ext.version}　uiApi {ui.uiApi}
+                        </span>
+                        <span>
+                          资源详情 <UiIcon name="chevronDown" width={14} height={14} />
+                        </span>
+                      </summary>
+                      <p className="fleet-mono">
+                        {ui.assets.length} 个资源 · {totalKb} KB
+                        <br />
+                        Bundle SHA-256: {ui.bundleSha256}
+                      </p>
+                    </details>
+                  ) : (
+                    <p>
+                      <span className="fleet-mono">{ext.version}</span> · 清单未提供界面资源
+                    </p>
+                  )}
                 </article>
               );
             })}
@@ -581,6 +586,18 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
       )}
     </ModalShell>
   );
+}
+
+const attentionLabels = {
+  "auth-expired": "登录已过期",
+  "run-error": "运行异常",
+  "approval-needed": "待审批",
+  "plugin-report": "插件报告",
+  "node-restarted": "节点已重启",
+};
+
+function conversationKey({ ref }: NavRows[number]) {
+  return `${ref.sessionId}::${ref.conversationId}`;
 }
 
 function InboxAndShareModal({
@@ -598,7 +615,11 @@ function InboxAndShareModal({
   const [targetNodeId, setTargetNodeId] = useState(
     () => fleet.activeNodeId ?? fleet.nodes[0]?.nodeId ?? "",
   );
-  const [conversations, setConversations] = useState<NavRows>([]);
+  const [listing, setListing] = useState<{
+    connection: NonNullable<typeof fleet.activeConnection>;
+    rows: NavRows | null;
+  } | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [selectedConvKey, setSelectedConvKey] = useState("");
   const [deliverBusy, setDeliverBusy] = useState(false);
   const [deliverStatus, setDeliverStatus] = useState<string | null>(null);
@@ -616,49 +637,62 @@ function InboxAndShareModal({
     }
   }, [fleet.shareItems, activeShareId]);
 
-  useEffect(() => {
-    if (!targetNodeId && fleet.nodes[0]) {
-      setTargetNodeId(fleet.nodes[0].nodeId);
-    }
-  }, [fleet.nodes, targetNodeId]);
+  const target = fleet.nodes.find((node) => node.nodeId === targetNodeId);
+  const connection =
+    target && fleet.activeNodeId === targetNodeId &&
+    fleet.activeConnection?.nodeId === targetNodeId && !fleet.activeConnection.signal.aborted
+      ? fleet.activeConnection
+      : null;
+  // A replacement connection may represent a different person on the same host.
+  // Invalidate synchronously, before passive effect cleanup or a late response.
+  const current = connection && listing?.connection === connection ? listing : null;
+  const conversations = current?.rows ?? [];
+  const selected = conversations.some((row) => conversationKey(row) === selectedConvKey);
 
   useEffect(() => {
-    const conn = fleet.activeConnection;
-    if (!conn || (targetNodeId && conn.nodeId && conn.nodeId !== targetNodeId)) {
-      setConversations([]);
-      setSelectedConvKey("");
-      return;
-    }
+    setListing(null);
+    setSelectedConvKey("");
+    if (!connection) return;
     const ctrl = new AbortController();
-    const signal = AbortSignal.any([ctrl.signal, conn.signal]);
-    void conn.workbench
+    const signal = AbortSignal.any([ctrl.signal, connection.signal]);
+    void connection.workbench
       .request({ op: "list" }, { signal })
       .then((res) => {
-        if (signal.aborted || res.kind !== "list") return;
-        const active = (res.navigation ?? []).filter((row) => !row.archived);
-        setConversations(active);
-        if (active[0]) {
-          setSelectedConvKey(`${active[0].ref.sessionId}::${active[0].ref.conversationId}`);
-        }
+        if (signal.aborted) return;
+        const rows = res.kind === "list" ? res.navigation?.filter((row) => !row.archived) : null;
+        setListing({ connection, rows: rows ?? null });
+        if (rows?.[0]) setSelectedConvKey(conversationKey(rows[0]));
       })
       .catch(() => {
-        if (!signal.aborted) setConversations([]);
+        if (!signal.aborted) setListing({ connection, rows: null });
       });
     return () => ctrl.abort();
-  }, [fleet.activeConnection, targetNodeId]);
+  }, [connection, refresh]);
 
   async function handleSelectTargetNode(nodeId: string) {
-    if (deliverBusy) return;
-    setTargetNodeId(nodeId);
+    if (deliverBusy || !nodeId) return;
     setDeliverStatus(null);
-    if (nodeId && nodeId !== fleet.getSnapshot().activeNodeId) {
+    setListing(null);
+    setSelectedConvKey("");
+    setTargetNodeId(nodeId);
+    try {
       await fleet.selectNode(nodeId);
+    } catch {
+      // The picker derives availability from the live roster, including a removed host.
+      if (fleet.getSnapshot().activeNodeId === nodeId) {
+        setDeliverStatus("未能切换主机，请核对连接状态。");
+      }
     }
   }
 
   async function handleDeliverToDraft() {
     const text = shareText.trim();
-    if (!text || deliverBusy) return;
+    if (!text || deliverBusy || !selected || !connection) return;
+    const live = fleet.getSnapshot();
+    if (live.activeNodeId !== targetNodeId || live.activeConnection !== connection || connection.signal.aborted) {
+      setDeliverStatus("主机连接已变化，请重新核对目标对话。");
+      return;
+    }
     setDeliverBusy(true);
     setDeliverStatus(null);
     try {
@@ -694,7 +728,27 @@ function InboxAndShareModal({
   return (
     <ModalShell
       label={tab === "inbox" ? "跨主机全局关注收件箱" : "系统分享与快速投递"}
-      subtitle="汇总多台 Pakka 主机的状态提醒、审批事件与移动端系统分享内容"
+      compact
+      navigation={
+        <nav className="fleet-tabs" aria-label="关注与投递">
+          <button
+            type="button"
+            className="fleet-tab"
+            aria-pressed={tab === "inbox"}
+            onClick={() => setTab("inbox")}
+          >
+            关注收件箱{fleet.totalUnread > 0 ? ` (${fleet.totalUnread})` : ""}
+          </button>
+          <button
+            type="button"
+            className="fleet-tab"
+            aria-pressed={tab === "share"}
+            onClick={() => setTab("share")}
+          >
+            快速投递{fleet.shareItems.length > 0 ? ` (${fleet.shareItems.length})` : ""}
+          </button>
+        </nav>
+      }
       onClose={onClose}
       footer={
         <>
@@ -707,27 +761,6 @@ function InboxAndShareModal({
         </>
       }
     >
-      <div className="fleet-tabs" role="tablist" style={{ margin: "-16px -18px 4px" }}>
-        <button
-          type="button"
-          role="tab"
-          className="fleet-tab"
-          aria-selected={tab === "inbox"}
-          onClick={() => setTab("inbox")}
-        >
-          关注收件箱{fleet.totalUnread > 0 ? ` (${fleet.totalUnread})` : ""}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="fleet-tab"
-          aria-selected={tab === "share"}
-          onClick={() => setTab("share")}
-        >
-          快速投递{fleet.shareItems.length > 0 ? ` (${fleet.shareItems.length})` : ""}
-        </button>
-      </div>
-
       {tab === "inbox" && fleet.inboxItems.length === 0 && (
         <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
           {fleet.nodes.length
@@ -746,34 +779,18 @@ function InboxAndShareModal({
               className="fleet-triage-card"
               data-unread={!item.read}
             >
-              <div className="fleet-node-top">
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span
-                    className="fleet-pill"
-                    data-tone={
-                      (
-                        {
-                          "auth-expired": "err",
-                          "run-error": "err",
-                          "approval-needed": "warn",
-                        } as Record<string, string>
-                      )[item.kind] ?? "info"
-                    }
-                  >
-                    {nodeName}
-                  </span>
-                  <strong>{item.title}</strong>
+              <div className="fleet-triage-info">
+                <div>
+                  {nodeName} · {attentionLabels[item.kind]}
+                  {node && node.status !== "connected" && ` · ${nodeStatusBadge(node).text}`}
+                  {!item.read && <span>未读</span>}
                 </div>
-                {!item.read && (
-                  <span className="fleet-pill" data-tone="info">
-                    未读
-                  </span>
-                )}
+                <strong>{item.title}</strong>
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <div className="fleet-triage-actions">
                 <button
                   type="button"
-                  className="fleet-btn fleet-btn-primary"
+                  className="fleet-btn"
                   onClick={() => {
                     fleet.markInboxRead(item.target, item.id);
                     void fleetUi.jumpToNodeConversation({
@@ -831,54 +848,69 @@ function InboxAndShareModal({
               disabled={deliverBusy || !fleet.nodes.length}
               placeholder="粘贴网页链接、代码片段或巡检备注…"
               value={shareText}
-              onChange={(event) => setShareText(event.target.value)}
+              onChange={(event) => {
+                setShareText(event.target.value);
+                setDeliverStatus(null);
+              }}
             />
           </label>
 
           {fleet.nodes.length > 0 && (
-            <label style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
-              <span>目标 Pakka 主机</span>
-              <select
-                className="fleet-input"
-                disabled={deliverBusy}
-                value={targetNodeId}
-                onChange={(event) => void handleSelectTargetNode(event.target.value)}
-              >
-                {fleet.nodes.map((node) => (
-                  <option key={node.nodeId} value={node.nodeId}>
-                    {node.alias || node.displayName} (
-                    {node.rttMs == null ? node.status : `${Math.max(1, Math.round(node.rttMs))}ms`})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          {conversations.length > 0 && (
-            <label style={{ display: "grid", gap: 6, fontSize: "0.82rem" }}>
-              <span>目标对话</span>
-              <select
-                className="fleet-input"
-                disabled={deliverBusy}
-                value={selectedConvKey}
-                onChange={(event) => setSelectedConvKey(event.target.value)}
-              >
-                {conversations.map((row) => {
-                  const key = `${row.ref.sessionId}::${row.ref.conversationId}`;
-                  return (
-                    <option key={key} value={key}>
-                      {row.name} · Session {row.ref.sessionId.slice(0, 8)}
-                    </option>
-                  );
-                })}
-              </select>
-            </label>
-          )}
-
-          {fleet.nodes.length > 0 && !conversations.length && (
-            <p className="muted">
-              当前没有可选对话。请确认目标主机已连接，并在“Session 与对话”中创建或打开对话。
-            </p>
+            <>
+              <p className="muted">选择目标主机也会切换工作主机。投递只填入草稿，不发送。</p>
+              <Selector
+                label="目标 Pakka 主机"
+                presentation="adaptive"
+                controlClassName="touch-control"
+                placeholder="请选择主机"
+                isDisabled={deliverBusy}
+                value={target?.nodeId ?? ""}
+                onChange={(id) => void handleSelectTargetNode(id)}
+                options={fleet.nodes.map((node) => ({
+                  value: node.nodeId,
+                  label: `${node.alias || node.displayName} · ${nodeStatusBadge(node).text}`,
+                }))}
+              />
+              {conversations.length ? (
+                <Selector
+                  label="目标对话"
+                  presentation="adaptive"
+                  controlClassName="fleet-conversation touch-control"
+                  isDisabled={deliverBusy}
+                  value={selectedConvKey}
+                  onChange={(key) => {
+                    setSelectedConvKey(key);
+                    setDeliverStatus(null);
+                  }}
+                  options={conversations.map((row) => ({
+                    value: conversationKey(row),
+                    label: `${row.name} · Session ${row.ref.sessionId.slice(0, 8)} / ${row.ref.conversationId}`,
+                  }))}
+                />
+              ) : (
+                <div role="status" className="flow compact">
+                  {!target ? "请选择目标主机。" : !connection ? (
+                    target.status === "connecting" || target.status === "reconnecting" ?
+                      "正在连接目标主机…" : (
+                        <button type="button" className="fleet-btn" disabled={deliverBusy}
+                          onClick={() => void handleSelectTargetNode(targetNodeId)}>
+                          连接目标主机
+                        </button>
+                      )
+                  ) : !current ? "正在读取目标对话…" : (
+                    <>
+                      <span>{current.rows
+                        ? "当前没有可选对话。请在「Session 与对话」中创建或打开对话。"
+                        : "未能读取目标对话。可重新读取或切换主机，正文仍保留。"}</span>
+                      <button type="button" className="fleet-btn" disabled={deliverBusy}
+                        onClick={() => setRefresh((n) => n + 1)}>
+                        重新读取对话
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
           )}
 
           {deliverStatus && (
@@ -891,7 +923,7 @@ function InboxAndShareModal({
             <button
               type="button"
               className="fleet-btn fleet-btn-primary"
-              disabled={!shareText.trim() || deliverBusy || !fleet.nodes.length}
+              disabled={!shareText.trim() || deliverBusy || !selected}
               onClick={() => void handleDeliverToDraft()}
             >
               {deliverBusy ? "正在打开目标对话…" : "填入目标对话草稿并打开"}

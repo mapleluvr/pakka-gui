@@ -1,0 +1,41 @@
+/* Mark the host surface at the public dialog hook. Neither plugin dialogs nor
+   form fields inherit a replacement for Astryx's global shadow tokens. */
+:root {
+  --gui-dialog-shadow: 0 2px 5px -2px rgb(0 0 0 / 10%), 0 12px 30px -12px light-dark(#0003, #0006);
+  --gui-popup-shadow: 0 2px 5px -2px rgb(0 0 0 / 8%), 0 8px 22px -10px light-dark(#0003, #0006);
+  --gui-scrim: light-dark(rgb(0 0 0 / 29%), rgb(0 0 0 / 46%));
+}
+
+dialog:is(.gui-modal, .rail-dialog, .rail-drawer, .fleet-modal, .native-sheet) {
+  border: 0;
+  background: var(--color-background-surface);
+  box-shadow: var(--gui-dialog-shadow);
+}
+dialog:is(.gui-modal, .rail-dialog, .fleet-modal) {
+  border-radius: 16px;
+}
+dialog:is(.gui-modal, .rail-dialog, .rail-drawer, .fleet-modal, .native-sheet)::backdrop {
+  background: var(--gui-scrim);
+  backdrop-filter: none;
+}
+
+.conversation-panel,
+.reading-width-panel,
+.reference-content,
+.notice {
+  border: 0;
+  border-radius: 16px;
+  background: var(--color-background-surface);
+  box-shadow: var(--gui-popup-shadow);
+}
+
+@media (forced-colors: active) {
+  dialog:is(.gui-modal, .rail-dialog, .rail-drawer, .fleet-modal, .native-sheet),
+  .conversation-panel,
+  .reading-width-panel,
+  .reference-content,
+  .notice {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}

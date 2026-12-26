@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { composerDraft, saveComposerDraft, subscribeComposerDraft } from "../fleet/drafts.js";
 import { useFleet } from "../fleet/FleetContext.js";
+import { UiIcon } from "../../sdk/icons.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { Dictation } from "./Dictation.js";
 import { ThinkingPicker } from "./ThinkingPicker.js";
@@ -321,7 +322,8 @@ function ScopedComposer({
     !draft.trim() ||
     !!delivery.pending ||
     !!extensionCommand.pending;
-  const modelLabel = config.configuration?.current?.model ?? "选择模型";
+  const selectedModel = config.configuration?.current?.model?.trim();
+  const modelLabel = selectedModel || "选择模型";
   const separator = modelLabel.indexOf("/");
   return (
     <section className="composer flow" aria-label="Conversation 输入">
@@ -471,11 +473,14 @@ function ScopedComposer({
               type="button"
               className="toolbar-choice composer-model-control"
               onClick={() => setPicker("model")}
-              aria-label={`选择模型：${modelLabel}`}
+              data-empty={!selectedModel || undefined}
+              aria-haspopup="dialog"
+              aria-label={selectedModel ? `选择模型：${modelLabel}` : modelLabel}
               title={modelLabel}
             >
               <span>{modelLabel.slice(separator + 1)}</span>
               {separator > 0 && <small>{modelLabel.slice(0, separator)}</small>}
+              {!selectedModel && <UiIcon name="chevron" width={14} height={14} />}
             </button>
             <ThinkingPicker
               owner={input}
@@ -522,6 +527,7 @@ function ScopedComposer({
         </div>
       </form>
       <Dialog
+        className="gui-modal"
         isOpen={expanded}
         onOpenChange={setExpanded}
         aria-label="展开编辑消息"

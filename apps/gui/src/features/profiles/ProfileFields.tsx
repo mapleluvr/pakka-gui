@@ -90,6 +90,7 @@ export function ProfileFields({
   target,
   values,
   hidden,
+  headings,
   locked,
   update,
   detail,
@@ -101,6 +102,7 @@ export function ProfileFields({
   target?: AgentRef;
   values: ProfileValues;
   hidden: "basic" | "capabilities" | "all" | "none";
+  headings?: boolean;
   locked: boolean;
   update<Field extends ProfileField>(field: Field, value: ProfileValues[Field]): void;
   detail?(field: ProfileField): React.ReactNode;
@@ -134,7 +136,8 @@ export function ProfileFields({
         hidden={hidden === "all" || hidden === "basic"}
         aria-label="基础配置"
       >
-        <div className="profile-field">
+        {headings && <h2>基础配置</h2>}
+        <div className="profile-field profile-model">
           <div className="profile-choose-model">
             <TextInput
               controlClassName="profile-control"
@@ -153,7 +156,7 @@ export function ProfileFields({
           </div>
           {detail?.("model")}
         </div>
-        <div className="profile-field">
+        <div className="profile-field profile-thinking">
           <Selector
             label="Thinking"
             value={values.thinkingLevel ?? "default"}
@@ -198,6 +201,7 @@ export function ProfileFields({
         hidden={hidden === "all" || hidden === "capabilities"}
         aria-label="插件与 Skill"
       >
+        {headings && <h2>插件与 Skill</h2>}
         <CapabilityList
           label="插件"
           choices={plugins}

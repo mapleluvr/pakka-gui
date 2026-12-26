@@ -32,7 +32,7 @@
     ],
     "windows": {
       "wix": {
-        "version": "0.1.19"
+        "version": "0.1.22"
       }
     },
     "iOS": {
@@ -41,7 +41,7 @@
     },
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 1019
+      "versionCode": 1022
     }
   },
   "plugins": {

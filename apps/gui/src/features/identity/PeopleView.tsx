@@ -410,6 +410,7 @@ export function PeopleView({ ui, bindings }: UiViewProps<PakkaConnection>) {
       )}
       {confirm && (
         <Dialog
+          className="gui-modal"
           isOpen
           onOpenChange={(open) => {
             if (!open) setConfirm(null);

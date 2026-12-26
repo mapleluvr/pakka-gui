@@ -1,9 +1,13 @@
 import { useState } from "react";
+import { PocketRemoteError } from "@pakka/client/pocket";
 import { createRoot } from "react-dom/client";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ShellStage, ShellConversationSlots } from "../../src/app/ShellTopBar.js";
+// Match the application bundle: the rail reset follows the model settings styles.
+import "../../src/features/settings/model-connections.css";
+import "../../src/features/settings/model-redesign.css";
 import { WorkspaceNavigation } from "../../src/app/WorkspaceNavigation.js";
 import { FleetUiProvider } from "../../src/features/fleet/FleetUiContext.js";
 import { ModelConnectionsView } from "../../src/features/settings/ModelConnectionsView.js";
@@ -31,6 +35,13 @@ let failWrite = false;
 let load = "ready";
 let nextLoad = "ready";
 let pendingReceipt;
+let credentialMode;
+let nextRead;
+const authCalls = [];
+let prepareBarrier;
+const credentialRows = [
+  { provider: "custom", apiKey: true, headerNames: ["X-Tenant"], headersEditable: true },
+];
 const documentValue = {
   providers: {
     custom: {
@@ -56,7 +67,38 @@ const custom = { id: "custom", name: "Fixture", builtin: false, configured: fals
 let accounts = async () => [custom];
 async function providerAccountFetch(_url, init) {
   const { requestId, command } = JSON.parse(init.body);
-  if (command.op !== "providers") throw Error("unexpected account command");
+  if (command.op !== "providers") {
+    if (
+      ![
+        "auth.prepare",
+        "auth.start",
+        "auth.state",
+        "auth.answer",
+        "auth.logout",
+        "auth.cancel",
+      ].includes(command.op)
+    )
+      throw Error("unexpected account command");
+    authCalls.push(command.op);
+    if (command.op === "auth.prepare") await prepareBarrier;
+    const flow = {
+      id: "login",
+      provider: "openai",
+      type: "api_key",
+      phase: "waiting",
+      events: [],
+      prompt: { type: "password", id: "question", message: "账户 API Key" },
+    };
+    return Response.json({
+      version: 2,
+      serverId: "fixture-server",
+      requestId,
+      result:
+        command.op === "auth.logout" || command.op === "auth.answer"
+          ? { kind: "updated" }
+          : { kind: "auth", flow },
+    });
+  }
   return Response.json({
     version: 2,
     serverId: "fixture-server",
@@ -67,6 +109,7 @@ async function providerAccountFetch(_url, init) {
 const connection = {
   signal,
   nodeId: "fixture-node",
+  nodeName: "远程验证主机",
   serverId: "fixture-server",
   sessionId: "fixture-session",
   origin: location.origin,
@@ -85,11 +128,26 @@ const connection = {
       calls.push(structuredClone(request));
       switch (request.op) {
         case "model-connections.read":
+          if (nextRead) {
+            const held = nextRead;
+            nextRead = undefined;
+            return held;
+          }
+          if (credentialMode === "read-denied")
+            throw new PocketRemoteError("FORBIDDEN", "denied", "fixture");
+          if (request.credentials && credentialMode === "feature-rejected")
+            throw new PocketRemoteError("UNSUPPORTED", "denied", "fixture");
           return {
             configuration: {
               version: `v${version}`,
               document: structuredClone(documentValue),
               protectedPaths: [],
+              ...(request.credentials && credentialMode !== "no-status"
+                ? {
+                    credentials:
+                      credentialMode === "partial" ? [] : structuredClone(credentialRows),
+                  }
+                : {}),
               load,
             },
           };
@@ -120,13 +178,39 @@ const connection = {
         case "provider-models.list":
           return { ids: ["model-one", "discovered-a", "discovered-a", "discovered-b"] };
         case "model-connections.validate":
-          return { valid: true };
+          if (request.change.credentials && credentialMode === "refused")
+            throw Error(request.change.credentials.apiKey.value);
+          return request.change.credentials && credentialMode !== "no-proof"
+            ? { valid: true, lookupProof: "a".repeat(64) }
+            : { valid: true };
         case "model-connections.write": {
+          if (credentialMode === "revoked")
+            throw new PocketRemoteError("FORBIDDEN", "denied", request.change.requestId);
           for (const edit of request.change.edits) {
             let parent = documentValue;
             for (const key of edit.path.slice(0, -1)) parent = parent[key] ??= {};
             if (edit.remove) delete parent[edit.path.at(-1)];
             else parent[edit.path.at(-1)] = structuredClone(edit.value);
+          }
+          const credentials = request.change.credentials;
+          if (credentials) {
+            let row = credentialRows.find((r) => r.provider === credentials.provider);
+            if (!row) {
+              row = {
+                provider: credentials.provider,
+                apiKey: false,
+                headerNames: [],
+                headersEditable: true,
+              };
+              credentialRows.push(row);
+            }
+            if (credentials.apiKey) row.apiKey = credentials.apiKey.action === "set";
+            for (const { name, edit } of credentials.headers ?? []) {
+              row.headerNames = row.headerNames.filter(
+                (n) => n.toLowerCase() !== name.toLowerCase(),
+              );
+              if (edit.action === "set") row.headerNames.push(name);
+            }
           }
           version++;
           load = nextLoad;
@@ -144,7 +228,7 @@ const connection = {
           return { receipt: pendingReceipt };
         }
         case "model-connections.lookup":
-          return { receipt: pendingReceipt };
+          return { receipt: credentialMode === "offline" ? null : pendingReceipt };
         case "model-connections.reload":
           load = "ready";
           return { load };
@@ -234,6 +318,64 @@ function Fixture() {
   const [mobile, setMobile] = useState(matchMedia("(max-width:760px)").matches);
   const [bindings, bind] = useState(connection);
   window.shellProbe = {
+    holdOldRead() {
+      const v1 = {
+        version: "v1",
+        document: structuredClone(documentValue),
+        protectedPaths: [],
+        credentials: structuredClone(credentialRows),
+        load: "ready",
+      };
+      nextRead = new Promise((resolve, reject) => {
+        window.finishOldRead = (fail) =>
+          fail ? reject(new Error("late transport error")) : resolve({ configuration: v1 });
+      });
+    },
+    authCalls,
+    holdLogin() {
+      prepareBarrier = new Promise((resolve) => {
+        window.continueLogin = resolve;
+      });
+    },
+    builtinFirst(stored = false) {
+      documentValue.providers = { openai: {}, ...documentValue.providers };
+      accounts = async () => [
+        {
+          id: "openai",
+          name: "OpenAI",
+          builtin: true,
+          configured: true,
+          ...(stored ? { source: "stored", stored: "api_key" } : { source: "models_json_key" }),
+          methods: [{ type: "api_key", name: "API Key" }],
+        },
+        custom,
+      ];
+      credentialRows.push({
+        provider: "openai",
+        apiKey: true,
+        headerNames: [],
+        headersEditable: false,
+      });
+    },
+    credentials(mode = "global") {
+      credentialMode = mode;
+      credentialRows[0].headersEditable = mode !== "trusted";
+      if (mode === "trusted") credentialRows[0].headerNames = [];
+      bind({
+        ...connection,
+        person: {
+          ...connection.person,
+          active: true,
+          role: mode === "member" ? "sender" : "admin",
+          resources: mode === "scoped" ? [] : "*",
+        },
+        signal: new AbortController().signal,
+        serviceFeatures:
+          mode === "legacy"
+            ? connection.serviceFeatures
+            : [...connection.serviceFeatures, "model-connections.credentials"],
+      });
+    },
     accountResult(mode, reconnect = false) {
       accounts = async () => {
         if (mode === "delayed")

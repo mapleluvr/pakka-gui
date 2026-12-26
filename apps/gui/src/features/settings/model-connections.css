@@ -5,6 +5,7 @@
 .model-settings
   button:not(
     :where(
+      .rail-dialog button,
       .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
@@ -24,6 +25,7 @@
   button:hover:not(
     :disabled,
     :where(
+      .rail-dialog button,
       .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
@@ -182,6 +184,10 @@
   display: grid;
   gap: 6px;
 }
+.protocol-field :is(button, input),
+.native-toolbar button {
+  scroll-margin-block: 90px 160px;
+}
 .protocol-options,
 .sampling-row {
   padding: 12px;
@@ -285,13 +291,18 @@
   justify-content: space-between;
   gap: 8px;
 }
-.native-explorer[open] > summary {
-  padding-inline-end: 8rem;
-  min-height: 54px;
-}
 .native-toolbar {
-  position: absolute;
-  inset: 4px 0 auto auto;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.native-value-type {
+  display: grid;
+  gap: 4px;
+}
+.native-explorer :is(.native-toolbar, .native-sheet) button:not([role="option"]),
+.native-sheet .field :is(input, textarea),
+.native-value-type .touch-control {
+  min-height: 44px;
 }
 .native-toolbar button,
 .native-branch-actions {
@@ -395,18 +406,29 @@
   padding: 14px 16px max(env(safe-area-inset-bottom), 16px);
   overflow-wrap: anywhere;
 }
-.native-sheet::backdrop {
-  background: rgb(0 0 0 / 0.6);
-}
 
+/* The container chooses inline vs dialog. Only phone viewports use a bottom sheet. */
+@media (min-width: 761px) {
+  dialog.native-sheet {
+    inset: 0;
+    margin: auto;
+    width: min(496px, 100vw - 48px);
+    max-height: calc(100dvh - 48px);
+    padding: 16px 22px 22px;
+    border-radius: 16px;
+  }
+}
+.native-sheet .native-path {
+  margin-block: 0;
+}
 .native-tree [role="treeitem"] button[aria-labelledby] {
   justify-content: center;
 }
-.native-inspector,
 .native-sheet > .flow {
-  gap: 8px;
+  gap: 12px;
 }
 .native-inspector {
+  gap: 8px;
   position: sticky;
   top: 8px;
   max-height: calc(100dvh - 20px);

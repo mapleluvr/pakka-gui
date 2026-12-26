@@ -226,21 +226,18 @@ export function InvitationForm({
             )}
           </>
         )}
-        <details open={personal ? undefined : true}>
-          <summary>链接选项</summary>
-          <Selector
-            label="有效期"
-            value={ttlMs}
-            onChange={setTtlMs}
-            isDisabled={blocked}
-            controlClassName="touch-control"
-            options={[
-              { value: "3600000", label: "1 小时" },
-              { value: "86400000", label: "1 天" },
-              { value: "604800000", label: "7 天" },
-            ]}
-          />
-        </details>
+        <Selector
+          label="有效期"
+          value={ttlMs}
+          onChange={setTtlMs}
+          isDisabled={blocked}
+          controlClassName="touch-control"
+          options={[
+            { value: "3600000", label: "1 小时" },
+            { value: "86400000", label: "1 天" },
+            { value: "604800000", label: "7 天" },
+          ]}
+        />
         <div>
           <Button
             label={

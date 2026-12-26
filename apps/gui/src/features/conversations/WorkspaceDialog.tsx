@@ -31,7 +31,7 @@ export function WorkspaceDialog({
       purpose="form"
       width="min(600px, calc(100vw - 24px))"
       maxHeight="min(720px, calc(100dvh - 64px))"
-      className="workspace-directory-dialog"
+      className="gui-modal workspace-directory-dialog"
       padding={0}
     >
       <Layout

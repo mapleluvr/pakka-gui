@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { IconButton } from "@astryxdesign/core/IconButton";
-import { TextInput } from "@astryxdesign/core/TextInput";
+import { OverlaySearch } from "../../ui/OverlaySearch.js";
 import { Button } from "@astryxdesign/core/Button";
 import type { ModelCatalogItem } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
@@ -198,6 +198,8 @@ export function ModelPicker({
     catalog.issue,
   ]);
   const showPins = personal && (page?.status === "ready" || (!page && loading));
+  const offerDefault =
+    canSet && current?.models.some((item) => !sameModel(item, personal?.defaults?.model ?? null));
   const showSaved =
     personal?.saved &&
     !personal.busy &&
@@ -209,7 +211,8 @@ export function ModelPicker({
     <>
       <span hidden ref={owner} />
       <Dialog
-        width="min(620px, calc(100vw - 24px))"
+        className="gui-modal"
+        width="min(544px, calc(100vw - 24px))"
         maxHeight="calc(100dvh - 24px)"
         padding={0}
         isOpen
@@ -241,20 +244,17 @@ export function ModelPicker({
                 onClick={close}
               />
             </div>
-            <TextInput
+            <OverlaySearch
               ref={input}
               label="搜索模型"
-              isLabelHidden
-              hasClear
               isReadOnly={catalog.checking || catalog.stale}
-              startIcon={<UiIcon name="search" width={18} height={18} />}
               type="search"
               value={query}
               onChange={(value) => {
                 if (!catalog.checking && !catalog.stale && value !== query) restart(value);
               }}
-              placeholder="搜索名称、提供商/模型 ID 或登录方式"
-              controlClassName="touch-control"
+              placeholder="搜模型、提供商或登录方式"
+              aria-description="可搜索名称、提供商、模型 ID 或登录方式"
               role="combobox"
               aria-expanded="true"
               aria-haspopup="grid"
@@ -379,7 +379,11 @@ export function ModelPicker({
                     onClick={() => restart("")}
                   />
                 ) : !catalog.listed && !catalog.issue ? (
-                  <p>请在「提供商与模型」登录或配置 API Key。</p>
+                  <p>
+                    {connection.person.role === "admin"
+                      ? "请在设置 → 提供商与模型中登录或配置 API Key。"
+                      : "请联系主机管理员连接聊天模型。"}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -437,8 +441,12 @@ export function ModelPicker({
           )}
           <footer className="picker-footer">
             <div className="picker-hints">
-              <span className="picker-keys">↑↓ 选择　Enter {personal ? "切换" : "确定"}</span>
-              {showPins && (
+              {model && !disabled ? (
+                <span className="picker-keys">↑↓ 选择　Enter {personal ? "切换" : "确定"}</span>
+              ) : (
+                <span className="picker-keys">Esc 返回</span>
+              )}
+              {offerDefault && (
                 <span>
                   <UiIcon name="pin" width={16} height={16} /> 设为新对话默认
                 </span>

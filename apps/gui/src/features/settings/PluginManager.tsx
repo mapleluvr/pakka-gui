@@ -402,12 +402,11 @@ export function PluginManager({
             </div>
           </>
         ) : (
-          <p className="muted plugin-detail-empty">
-            选择插件，查看用途、使用入口与能力状态。
-          </p>
+          <p className="muted plugin-detail-empty">选择插件，查看用途、使用入口与能力状态。</p>
         )}
       </section>
       <Dialog
+        className="gui-modal"
         isOpen={!!choose}
         onOpenChange={(open) => {
           if (!open) {

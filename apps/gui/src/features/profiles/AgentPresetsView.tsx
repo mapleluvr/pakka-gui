@@ -532,6 +532,7 @@ export function AgentPresetsView({ ui, bindings: connection }: UiViewProps<Pakka
       )}
       {!mutation.pending && dialog === "delete" && row && (
         <Dialog
+          className="gui-modal"
           isOpen
           onOpenChange={(open) => {
             if (!open && !locked) setDialog(null);

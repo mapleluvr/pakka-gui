@@ -135,7 +135,8 @@ export function DirectoryField({
       setAddress(result.view.path);
       setFilter("");
     } catch (reason) {
-      if (!signal.aborted && pending.current === controller) setError(describeFailure(reason, "read"));
+      if (!signal.aborted && pending.current === controller)
+        setError(describeFailure(reason, "read"));
     } finally {
       if (pending.current === controller) {
         setBusy(false);
@@ -217,6 +218,7 @@ export function DirectoryField({
         ref={entry}
         type="button"
         className="directory-browse"
+        title="选择目录"
         disabled={disabled}
         onClick={() => {
           setOpen(true);
@@ -232,12 +234,15 @@ export function DirectoryField({
         <UiIcon name="chevron" />
       </button>
       <Dialog
+        className="gui-modal"
         isOpen={open}
         onOpenChange={(next) => {
           if (!next) close();
         }}
         aria-label="选择工作目录"
         width="min(780px, calc(100vw - 24px))"
+        padding={0}
+        maxHeight="calc(100dvh - 32px)"
       >
         <section className="directory-picker">
           <header className="directory-picker-heading">
@@ -309,37 +314,39 @@ export function DirectoryField({
               前往
             </button>
           </div>
-          {view && (
-            <nav ref={trail} className="directory-breadcrumbs" aria-label="当前位置">
-              {breadcrumbs(view.path).map((part, index) => (
-                <span key={part.path}>
-                  {index > 0 && <UiIcon name="chevron" />}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-current={part.path === view.path ? "location" : undefined}
-                    title={part.path}
-                    onClick={() => void browse(part.path)}
-                  >
-                    {part.label}
-                  </button>
-                </span>
-              ))}
-            </nav>
-          )}
-          <div className="directory-create-toolbar">
-            <Button
-              label="新建文件夹"
-              variant="secondary"
-              isDisabled={disabled || busy || !view || !!error || address !== view.path}
-              onClick={() => {
-                setFolderName("");
-                setCreateError(null);
-                setCreationUnknown(false);
-                setNotice(null);
-              }}
-            />
-            {notice && <span role="status">{notice}</span>}
+          <div className="directory-path-actions">
+            {view && (
+              <nav ref={trail} className="directory-breadcrumbs" aria-label="当前位置">
+                {breadcrumbs(view.path).map((part, index) => (
+                  <span key={part.path}>
+                    {index > 0 && <UiIcon name="chevron" />}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-current={part.path === view.path ? "location" : undefined}
+                      title={part.path}
+                      onClick={() => void browse(part.path)}
+                    >
+                      {part.label}
+                    </button>
+                  </span>
+                ))}
+              </nav>
+            )}
+            <div className="directory-create-toolbar">
+              <Button
+                label="新建文件夹"
+                variant="secondary"
+                isDisabled={disabled || busy || !view || !!error || address !== view.path}
+                onClick={() => {
+                  setFolderName("");
+                  setCreateError(null);
+                  setCreationUnknown(false);
+                  setNotice(null);
+                }}
+              />
+              {notice && <span role="status">{notice}</span>}
+            </div>
           </div>
           {folderName !== null && (
             <div

@@ -41,7 +41,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 20px 20px 12px;
+  padding: 12px 20px 8px;
   gap: 12px;
 }
 .directory-picker-heading h2 {
@@ -149,13 +149,20 @@
   color: var(--app-text);
   font-weight: 600;
 }
+.directory-path-actions {
+  min-width: 0;
+  flex: none;
+}
 .directory-create-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 8px 16px;
+  padding: 4px 16px;
   font-size: 13px;
+}
+.directory-create-toolbar button {
+  min-height: 44px;
 }
 .directory-create-form {
   display: grid;
@@ -181,7 +188,6 @@
   height: 330px;
   flex: 1 1 auto;
   overflow: hidden;
-  border-block: 1px solid var(--app-line);
 }
 .directory-locations {
   padding: 12px 8px;
@@ -383,22 +389,29 @@
 }
 @media (max-width: 600px) {
   .directory-picker {
-    max-height: calc(100dvh - 96px);
-    border-radius: 14px;
-    overflow-y: auto;
+    scroll-padding: 64px 0 120px;
+    scrollbar-width: thin;
   }
   .directory-picker > * {
     flex-shrink: 0;
   }
+  .directory-picker-heading,
+  .directory-picker-footer {
+    position: sticky;
+    z-index: 1;
+    background: var(--app-surface);
+  }
   .directory-picker-heading {
-    padding: 14px 12px 8px;
+    padding: 3px 6px 3px 14px;
+    top: 0;
   }
   .directory-picker-heading h2 {
-    font-size: 18px;
+    font-size: 16px;
   }
   .directory-address {
     margin-inline: 8px;
     padding-inline: 0;
+    gap: 0;
   }
   .directory-address input {
     font-size: 12px;
@@ -412,17 +425,18 @@
   .directory-picker-body {
     display: flex;
     flex-direction: column;
-    height: min(220px, 32dvh);
-    flex: 0 0 auto;
+    height: auto;
+    flex: none;
+    min-height: 0;
+    overflow: visible;
   }
   .directory-locations {
     display: flex;
     gap: 4px;
-    padding: 4px 8px;
+    padding: 4px;
+    margin-inline: 8px;
     overflow-x: auto;
     overflow-y: hidden;
-    flex-shrink: 0;
-    border-bottom: 1px solid var(--app-line);
   }
   .directory-locations p {
     display: none;
@@ -431,20 +445,83 @@
     width: auto;
     flex-shrink: 0;
     max-width: 150px;
-    padding: 6px 10px;
+    padding: 6px;
   }
-  .directory-contents {
-    flex: 1;
+  .directory-contents,
+  .directory-list {
+    overflow: visible;
+  }
+  .directory-row {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  .directory-filter {
+    margin: 4px 8px;
+    border: 0;
+    border-radius: 9px;
+    padding-inline: 10px;
+    background: var(--color-background-muted);
   }
   .directory-picker-footer {
     display: block;
-    padding: 12px;
+    bottom: 0;
+    padding: 6px 12px 10px;
+  }
+  .directory-selection {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+  .directory-selection strong {
+    min-width: 0;
+    flex: 1;
+    max-height: 36px;
+  }
+  .directory-selection small {
+    width: 100%;
   }
   .directory-picker-actions {
     justify-content: flex-end;
-    margin-top: 10px;
+    margin-top: 6px;
+    gap: 4px;
   }
   .directory-picker-actions button {
     flex: 1;
+    font-size: 13px;
+  }
+  .directory-create-form {
+    padding: 8px 12px;
+    overflow: visible;
+  }
+}
+@media (max-width: 600px) and (max-height: 530px) {
+  .directory-path-actions:not(:has(.directory-create-toolbar > [role="status"])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .directory-path-actions .directory-create-toolbar {
+    grid-column: 2;
+    padding-block: 0;
+  }
+  .directory-path-actions .directory-breadcrumbs {
+    margin-inline-end: 0;
+  }
+  .directory-list {
+    padding-block: 0;
+  }
+}
+@media (max-height: 530px) {
+  .directory-picker-heading p {
+    display: none;
+  }
+  .directory-picker-footer {
+    padding-block: 5px;
+  }
+  .directory-create-toolbar {
+    padding-inline: 8px;
+  }
+  .directory-picker:has(.directory-create-form) .directory-picker-footer {
+    position: static;
   }
 }

@@ -26,12 +26,35 @@ node -e "const m=require('./apps/gui/dist/assets/runtime/asset-manifest.json'); 
 
 | 用户任务 | 复用起点与适用范围 | 现场检查 |
 | --- | --- | --- |
+| 选主机后再选对话 | [快速投递](../../apps/gui/src/features/fleet/FleetExperience.tsx) 的两级 adaptive `Selector`；上级切换实际工作主机，下级只消费当前连接的清单 | 换主机、换账号、空清单与断连分别走一次；保留正文，不能投到旧目标 |
+| 从预设改为自定义 ID | [ProtocolField](../../apps/gui/src/features/settings/ProtocolField.tsx) 先用 `Selector`，手填期间使用 `TextInput` 和明确的应用、取消操作 | 区分「查看兼容项」与「应用到草稿」；Esc 退出手填，焦点回入口 |
+| 在连接配置里设置密钥或请求头 | [ProviderCredentials](../../apps/gui/src/features/settings/ProviderCredentials.tsx) 以 Astryx `TextInput` 编辑头名，`Button` 明确替换、移除、撤销。沿用账户表单的原生密码输入，只同步当前 DOM 属性，避免在序列化标记中保留新值 | 先确认主机和提供商；逐字段对照仅列操作与名称。旧值不回填，撤销与移除分开。按保存区实际高度为焦点留位置，行内撤销回原动作。丢回执后按原请求核对，不再次发送密钥 |
+| 保存前对照并撤销单项 | [配置保存区](../../apps/gui/src/features/settings/ModelConnectionsView.tsx) 的 `Collapsible` 只展开明细；仅有一个控件时如[设备链接有效期](../../apps/gui/src/features/identity/InvitationForm.tsx)，直接显示该控件 | 展开不写入，撤销后可继续核对，末项移除后回到编辑区 |
 | 对照身份与维护步骤 | [版本与运行](../../apps/gui/src/features/settings/HostVersionView.tsx) 的 Astryx `CollapsibleGroup`，可并列展开；[接入说明](../../apps/gui/src/features/fleet/HostEnrollmentHelp.tsx) 共用内容 | 两组同时展开还能对照原 Session；长路径能折行；某字段未知仍可读其他字段 |
 | 在目录或分组中认出当前项 | [插件](../../apps/gui/src/features/settings/PluginManager.tsx)、[提供商目录](../../apps/gui/src/features/settings/ModelConnectionsView.tsx)与[模型字段](../../apps/gui/src/features/settings/FieldInspector.tsx) 共用 [`settings-rail-option`](../../apps/gui/src/features/settings/settings-patterns.css)；区分按钮和 tab | 对照底色、起边、粗细、行尾分隔线；hover 当前行时选中标记保留，键盘焦点可区分，切换不跳动 |
 | 在同一行输入并执行操作 | [模型目录](../../apps/gui/src/features/settings/ProviderOverview.tsx) 的 `TextInput` + `Button`，用 [`settings-action-row`](../../apps/gui/src/features/settings/settings-patterns.css) 共享局部触控尺寸 | 量可见输入框外沿与相邻动作的高度、基线，排除标签和内部文字框；变窄后允许整项换行 |
 | 丢弃当前编辑再返回或切换 | [模型编辑器](../../apps/gui/src/features/settings/ModelConnectionsView.tsx) 统一处理会丢草稿的导航，Astryx `AlertDialog` 承接决定 | 从直接放弃、返回、选另一对象和以当前内容新建进入；先聚焦保留，Esc / 取消保留草稿并回焦，危险动作与取消可辨，确认只影响说明中的对象，待核对写入受保护 |
 | 看设置、编辑字段、滚动长内容 | [设置与原生滚动](../../apps/gui/src/app/style.css)：内容分组用间距和表面层次，字段保留轮廓。新滚动区域先查 `ScrollableArea`，已有原生滚动区沿用主题滑块色和透明轨道 | 对照「模型与 Thinking」和选择框；保留焦点、命中范围、滚动机制及触摸与强制色回退。无界只针对内容外框和轨道底色 |
 | 在阅读中打开协作 | [对话操作](../../apps/gui/src/features/conversations/ConversationView.tsx) 安排位置，[协作](../../apps/gui/src/features/conversations/Collaboration.tsx) 持有草稿和核对入口 | 收起不挤占正文；菜单内同类动作对齐；把可拖动的驻留入口移到动作下，检查展开时能点到动作、收起后原处能点到插件；关闭回到触发位置，有未决工作仍能找到，个人模式不新增入口 |
+
+### 浮层反向登记
+
+从任务找到使用方，再沿承载面追到样式来源。下列路径相对 `apps/gui/src/`。宿主卡面的表面、弱黑影、遮罩和强制色回退由 [app/overlays.css](../../apps/gui/src/app/overlays.css) 提供。登记是影响范围，实际验收另列场景。
+
+| 承载面 / 样式入口 | 消费者 | 局部契约 |
+| --- | --- | --- |
+| Astryx `Dialog` / `AlertDialog` 的公开 `className="gui-modal"` | 身份与成员：IdentityControls、PeopleView、PersonEditor；设置：AppearanceView、ExtensionSettingsView、ModelConnectionsView、ModelReferenceSearch、PluginManager；编辑：AgentPresetsView、ConversationProfileView、PresetFileDialog、DirectoryField；对话：Composer、ConversationSettings、Dictation、ForkConversation、ModelPicker、WorkspaceDialog、ConversationExtensions；插件宿主：InstanceView | 复用 Astryx 的阻断、焦点管理和关闭机制。自定义仅作用于宿主选定的卡面；插件内容沿用自身契约。放弃草稿仍先聚焦「继续编辑」。 |
+| `RailDialog`、`.rail-drawer` / app/rail/sidebar.css | WorkspaceNavigation 账户、搜索、移动抽屉；Organize 文件夹与工作分组；ModelFieldJumpModal | 抽屉保持贴边；基础按钮 reset 低于选中规则，表单规则避开 Astryx 输入框内部。 |
+| `ModalShell` / features/fleet/fleet-experience.css | FleetExperience 名册、配对、指纹冲突、Modpack、收件箱及投递；LocalHostModal、RemoteHostModal | 页脚操作独立于滚动区。指纹冲突保留显式决定，外点和 Esc 均不能跳过。 |
+| `.native-sheet` / features/settings/model-connections.css | AdvancedModelFields | 保留编辑现场和长内容滚动。 |
+| `ConversationPanel` / conversation-panels.css；`details` / floating-composer.css、shell-top.css | HistoryBody 本页搜索、InputActivity、NotebookTool；ReadingWidth 与对话操作 | 非模态，无遮罩。只处理工具条临时浮层；正文内的展开项维持自身行为。 |
+| `.notice` / app/notices.css；Astryx 菜单与选择器 / 锁定版主题 | NoticeViewport；ActivityStrip、Composer、工作区目录、PersonalOrganization、ThinkingPicker、ProfileFields 等 | 通知与驻留按钮分开；菜单、选择器沿用组件的弹出和窄屏适配。 |
+
+**选择器与搜索。** [OverlaySearch](../../apps/gui/src/ui/OverlaySearch.tsx) 组合 Astryx `TextInput`、搜索图标与清空，供搜字段、搜索本页和模型选择复用。搜索控件占一层轮廓；每个消费者保留自己的过滤、键盘导航与回焦。
+
+- [ModelPicker](../../apps/gui/src/features/conversations/ModelPicker.tsx) 有三个直接调用点、四个业务入口。ConversationModelPicker 对接对话模型，个人默认动作单独装配；ModelDefaultsView 选默认模型；ProfileFields 供 Conversation Profile 与 Agent Presets 两个编辑器使用，只回填草稿。ModelReferenceSearch 挑参考字段，ProviderOverview 管理供应商目录。
+- [ProfileFields](../../apps/gui/src/features/profiles/ProfileFields.tsx) 用 Astryx `Selector` 的 adaptive 展示 Thinking；[DirectoryField](../../apps/gui/src/ui/DirectoryField.tsx) 同时供 ProfileFields、WorkspaceEditor 和兼容 ConversationSettings 选目录。按[触控矩阵](GUI-EXPERIENCE.md#手机端验收)打开选择器，检查取消、回填和底栏可达性。
+- 增加宿主浮层时，用 `rg 'gui-modal|<Dialog|<AlertDialog|<dialog|<RailDialog|<ModalShell|<ConversationPanel' apps/gui/src` 回查同类入口，同步本表。核对普通卡片、贴边抽屉、字段与高风险确认各自的视觉边界，避免全局替换 Astryx shadow token。
 
 ### 怎样判断过度自绘
 

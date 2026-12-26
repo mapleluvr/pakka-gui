@@ -106,10 +106,6 @@
   display: grid;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--app-line);
-  border-radius: 10px;
-  background: var(--app-surface);
-  box-shadow: 0 8px 28px #192f4f18;
 }
 .conversation-reading {
   min-height: 0;
@@ -191,7 +187,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.toolbar-choice:not(:disabled):hover {
+.toolbar-choice:where(:not(.composer-model-control)):not(:disabled):hover {
   background: var(--color-background-muted);
 }
 .toolbar-choice:disabled {

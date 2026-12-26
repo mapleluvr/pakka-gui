@@ -90,9 +90,8 @@ export function AdvancedModelFields({
     [selected, setSelected] = useState<string[]>([]),
     [panel, setPanel] = useState<Panel | null>(null),
     [error, setError] = useState(""),
-    [narrow, setNarrow] = useState(true),
-    [open, setOpen] = useState(changes.some((c) => c.nativeType));
-  const root = useRef<HTMLDetailsElement>(null),
+    [narrow, setNarrow] = useState(true);
+  const root = useRef<HTMLDivElement>(null),
     addRoot = useRef<HTMLButtonElement>(null),
     dialog = useRef<HTMLDialogElement>(null),
     returnTo = useRef<string[]>([]);
@@ -438,18 +437,21 @@ export function AdvancedModelFields({
       managed.own.some((p) => same(p, ["headers"])) ||
       Object.hasOwn(record(readBase), "headers");
   return (
-    <details
-      ref={root}
-      className="native-explorer"
-      open={open}
-      onToggle={(e) => {
-        setOpen(e.currentTarget.open);
-        if (!e.currentTarget.open) setPanel(null);
-      }}
-    >
-      <summary>原生参数</summary>
+    <div ref={root} className="native-explorer">
       <div className="native-toolbar">
-        <button ref={addRoot} type="button" onClick={() => createAt([])}>
+        <span className="muted">
+          {!target.provider.trim()
+            ? "请先到「常规连接」填写提供商 ID。"
+            : !provider && !target.model.trim()
+              ? "请先到常规设置填写模型 ID。"
+              : `${items.length} 个顶层项 · 按路径编辑，改动计入草稿`}
+        </span>
+        <button
+          ref={addRoot}
+          type="button"
+          disabled={!target.provider.trim() || (!provider && !target.model.trim())}
+          onClick={() => createAt([])}
+        >
           <Icon kind="add" />
           添加参数
         </button>
@@ -513,6 +515,6 @@ export function AdvancedModelFields({
           <div className="flow compact">{pane}</div>
         </dialog>
       )}
-    </details>
+    </div>
   );
 }

@@ -108,6 +108,7 @@ export function ForkConversation({
         </p>
       )}
       <Dialog
+        className="gui-modal"
         isOpen={!!entryId}
         onOpenChange={(open) => {
           if (!open) close();

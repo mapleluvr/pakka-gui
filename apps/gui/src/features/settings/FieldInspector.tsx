@@ -32,6 +32,7 @@ export function ModelFieldRow({
   inheritance,
   undo,
   children,
+  providerCompat = false,
   locked = false,
 }: {
   form: ModelForm;
@@ -41,6 +42,7 @@ export function ModelFieldRow({
   inheritance?: Inheritance;
   undo(path: Path): void;
   children?: ReactNode;
+  providerCompat?: boolean;
   locked?: boolean;
 }) {
   const change = form.change(path),
@@ -61,6 +63,7 @@ export function ModelFieldRow({
   return (
     <div
       className="mc-field-row"
+      data-provider-compat={providerCompat || undefined}
       data-field-id={fieldId(path)}
       data-value-state={state}
       tabIndex={-1}
@@ -80,7 +83,9 @@ export function ModelFieldRow({
             <span className="mc-badge" data-tone={state}>
               {badgeLabels[state]}
             </span>
-            <code>{literal(value === undefined ? inheritance?.value : value)}</code>
+            {(!providerCompat || state !== "unset") && (
+              <code>{literal(value === undefined ? inheritance?.value : value)}</code>
+            )}
             {change && (
               <>
                 <span className="mc-inline-diff">
@@ -259,6 +264,8 @@ export function FieldInspector({
   native,
   reference,
   auth,
+  credentialFields,
+  credentialCounts,
   defaults,
   identity,
   nonChat,
@@ -279,6 +286,8 @@ export function FieldInspector({
   native: ReactNode;
   reference: ReactNode;
   auth: ReactNode;
+  credentialFields?: ReactNode;
+  credentialCounts?: { saved: number; pending: number };
   defaults: ReactNode;
   identity: ReactNode;
   nonChat: boolean;
@@ -306,6 +315,7 @@ export function FieldInspector({
         key={fieldId(path)}
         {...{ form, path, label, original, undo, locked }}
         inheritance={inherit(path)}
+        providerCompat={!model && path[0] === "compat"}
       >
         {form.regular(path) ? (
           control
@@ -393,10 +403,12 @@ export function FieldInspector({
         aria-label={model ? "模型字段分类" : "提供商字段分类"}
       >
         {categories.map((c) => {
-          const configured = index.filter(
-            (f) => f.category === c.id && form.value(f.path) !== undefined,
-          ).length;
-          const dirty = controls.filter((f) => categoryFor(f.path) === c.id).length;
+          const counts = c.id === "auth" ? credentialCounts : undefined;
+          const configured =
+            counts?.saved ??
+            index.filter((f) => f.category === c.id && form.value(f.path) !== undefined).length;
+          const dirty =
+            counts?.pending ?? controls.filter((f) => categoryFor(f.path) === c.id).length;
           return (
             <Button
               key={c.id}
@@ -450,11 +462,20 @@ export function FieldInspector({
             </>
           )}
         </section>
-        <section hidden={category !== "auth"} role="tabpanel" aria-label="认证与宿主边界">
-          <h3>认证与宿主边界</h3>
+        <section
+          className="mc-auth-fields"
+          hidden={category !== "auth"}
+          role="tabpanel"
+          aria-label="认证与宿主边界"
+        >
+          <h3 tabIndex={-1}>认证与宿主边界</h3>
+          {credentialFields ?? (
+            <>
+              {row(["apiKey"], "API 密钥", null, true)}
+              {row(["headers"], "请求头", null, true)}
+            </>
+          )}
           {auth}
-          {row(["apiKey"], "API 密钥", null, true)}
-          {row(["headers"], "请求头", null, true)}
         </section>
         {model && (
           <>
@@ -606,7 +627,13 @@ export function FieldInspector({
         <section hidden={category !== "compat"} role="tabpanel" aria-label="兼容性">
           <h3>{model ? "兼容性" : "提供商兼容性"}</h3>
           {!model && (
-            <ProtocolField label="按协议查看" value={api} apis={apis} onChange={compatFilter} />
+            <ProtocolField
+              filterOnly
+              label="按协议查看"
+              value={api}
+              apis={apis}
+              onChange={compatFilter}
+            />
           )}
           {Object.entries(compat).map(([key, options]) =>
             options === true

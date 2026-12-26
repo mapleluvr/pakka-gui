@@ -1,6 +1,7 @@
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { useContext, useEffect, useRef, useState } from "react";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Button } from "@astryxdesign/core/Button";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -21,7 +22,7 @@ import { setModelStatus } from "./modelStatusStore.js";
 import type { UiViewProps } from "@pakka/webui-sdk";
 import type { ModelConfigurationView } from "@pakka/protocol/webui";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
-import { useModelConnections } from "./useModelConnections.js";
+import { unknownProvider, useModelConnections } from "./useModelConnections.js";
 import { useConnectionCatalog } from "./useConnectionCatalog.js";
 import type { ModelForm } from "./ModelParameters.js";
 import {
@@ -53,8 +54,14 @@ import { AdvancedModelFields } from "./AdvancedModelFields.js";
 import { ModelReferenceSearch } from "./ModelReferenceSearch.js";
 import { applyReference, undoReference, type ReferenceUndo } from "./modelReferenceDraft.js";
 import { ModelDefaults, ProviderOverview } from "./ProviderOverview.js";
-import { useAccounts, accountLabel } from "./providerAccounts.js";
+import { useAccounts, accountLabel, connectionHost } from "./providerAccounts.js";
 import { ProviderAuthentication } from "./ProviderAuthentication.js";
+import {
+  ProviderCredentials,
+  prepareCredentials,
+  credentialLabel,
+  type SecretRow,
+} from "./ProviderCredentials.js";
 import "./model-connections.css";
 import "./provider-directory.css";
 import "./settings-patterns.css";
@@ -184,7 +191,10 @@ function ConnectedModels(props: UiViewProps<PakkaConnection>) {
               : state.recovery === "checking"
                 ? "正在确认这次保存…"
                 : "暂时无法确认这次保存。"}
-            写入已锁定，防止重复提交。
+            连接配置写入已锁定，防止重复提交。
+            {state.pending !== "unreadable" && "lookupProof" in state.pending && (
+              <> {unknownProvider} 当前卡片仅供查看。</>
+            )}
           </p>
           <Button
             label="查看这次保存结果"
@@ -237,7 +247,15 @@ function ConnectionEditor({
         model: "",
       },
   );
-  const [draft, setDraft] = useState<Draft | null>(() => retained.get(bindings) ?? null);
+  const [publicDraft, setDraft] = useState<Draft | null>(() => retained.get(bindings) ?? null);
+  const [privateDraft, stage] = useState<{
+    base: ModelConfigurationView;
+    provider: string;
+    route: string;
+    rows: SecretRow[];
+  } | null>(null);
+  const draft: Draft | null =
+    publicDraft ?? (privateDraft ? { target, base: privateDraft.base, changes: [] } : null);
   useEffect(() => {
     if (first && target.layer === "provider" && !target.provider && !draft)
       setTarget({ layer: "provider", provider: first, model: "" });
@@ -279,6 +297,45 @@ function ConnectionEditor({
         !(builtin && ["provider", "connection", "new-override"].includes(layer))) ||
         (layer === "definition" && ctx.matches.length !== 1) ||
         (layer === "override" && ctx.base === undefined));
+  const blocked = locked || !!next || stale || missing;
+  const providerId = create ? provider.trim() : provider;
+  const route = JSON.stringify([data.baseUrl, data.api, data.authHeader]);
+  const credentialsReady =
+    !isModel &&
+    state.credentialRead &&
+    !stale &&
+    !missing &&
+    (layer === "new-provider"
+      ? accounts.current && !account && !Object.hasOwn(ctx.providers, providerId)
+      : identityKnown);
+  const knownStatus = view.credentials?.find((item) => item.provider === providerId);
+  const changedTarget =
+    privateDraft && (privateDraft.provider !== providerId || privateDraft.route !== route);
+  // A missing inventory row means "unknown" for any existing provider.
+  const credentialStatus =
+    credentialsReady && providerId && !changedTarget
+      ? (knownStatus ??
+        (layer === "new-provider"
+          ? { provider: providerId, apiKey: false, headerNames: [], headersEditable: true }
+          : null))
+      : null;
+  const secrets = privateDraft?.rows ?? [];
+  const count = controls.length + secrets.length;
+  function updateCredentials(rows: SecretRow[]) {
+    if (locked || next) return;
+    state.clearFeedback();
+    setError("");
+    stage(
+      rows.length ? { ...(privateDraft ?? { base, provider: providerId, route }), rows } : null,
+    );
+  }
+  useEffect(() => {
+    const clear = () => stage(null);
+    const signal = AbortSignal.any([bindings.signal, ui.signal]);
+    if (!state.credentialRead || signal.aborted) clear();
+    signal.addEventListener("abort", clear, { once: true });
+    return () => signal.removeEventListener("abort", clear);
+  }, [bindings, ui, state.credentialRead]);
   const catalog = useConnectionCatalog(
     bindings,
     ui,
@@ -304,6 +361,7 @@ function ConnectionEditor({
   }
   function open(t: Target, seed?: Draft) {
     if (t.layer === "new-provider" && !create) previousProvider.current = provider;
+    stage(null);
     retain(seed ?? null);
     setTarget(t);
     setMobileList(false);
@@ -414,21 +472,36 @@ function ConnectionEditor({
       throw Error("提供商类型待核对。请重新读取配置后再保存，当前草稿已保留。");
     if (layer === "new-definition" && builtin)
       throw Error("此提供商为 Pi 内置，请从目录选择模型。");
-    return prepareDraft(d, catalog, builtin);
+    if (privateDraft) {
+      if (changedTarget) throw Error("提供商或地址已改变，请恢复原连接或撤下凭据修改。");
+      if (!credentialStatus) throw Error("请先核对当前提供商与凭据权限。");
+      prepareCredentials(credentialStatus, secrets);
+    }
+    return prepareDraft(d, catalog, builtin, !!privateDraft);
   }
   let issue = "",
     editCount = 0;
   if (draft)
     try {
-      editCount = prepared(currentDraft).length;
+      editCount = prepared(currentDraft).length + secrets.length;
     } catch (e) {
       issue = describe(e);
     }
   const save = (validateOnly: boolean) => {
     try {
       if (locked || stale || missing || next || !draft) return;
-      void state.save(base.version, prepared(draft), validateOnly, (id) =>
-        retain({ ...draft, requestId: id }),
+      const edits = prepared(draft);
+      void state.save(
+        base.version,
+        edits,
+        validateOnly,
+        (id) => {
+          stage(null);
+          if (publicDraft) retain({ ...publicDraft, requestId: id });
+        },
+        privateDraft && credentialStatus
+          ? prepareCredentials(credentialStatus, secrets)
+          : undefined,
       );
     } catch (e) {
       setError(describe(e));
@@ -463,6 +536,20 @@ function ConnectionEditor({
     );
     setError("");
     state.clearFeedback();
+  }
+  function undoFromReview(path: Path) {
+    discard(path);
+    restoreReviewFocus();
+  }
+  function restoreReviewFocus() {
+    requestAnimationFrame(() => {
+      const root = editorRoot.current;
+      if (!root || document.activeElement !== document.body) return;
+      const review = root.querySelector<HTMLElement>(".mc-diff-drawer button[aria-expanded]");
+      const add = root.querySelector<HTMLElement>(".native-toolbar button:enabled");
+      const tab = root.querySelector<HTMLElement>('.mc-category-rail [aria-selected="true"]');
+      (review ?? (add?.getClientRects().length ? add : tab))?.focus();
+    });
   }
   function inherit(path: Path): Inheritance {
     if (!isModel) return {};
@@ -640,7 +727,36 @@ function ConnectionEditor({
     return creating ? targetFor("provider") : target;
   }
   const creating = create || layer.startsWith("new-");
-  const showDock = !!controls.length || creating || !!error || !!state.error;
+  const showDock = !!count || creating || !!error;
+  const dock = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = editorRoot.current;
+    const bar = dock.current;
+    if (!root || !bar) return;
+    // The error line and the comparison drawer can resize after autofocus.
+    const measure = () => {
+      const box = bar.getBoundingClientRect();
+      root.style.setProperty("--mc-dock-clearance", `${Math.ceil(box.height) + 20}px`);
+      const field = document.activeElement;
+      if (
+        !(field instanceof HTMLElement) ||
+        !root.contains(field) ||
+        !field.closest(".mc-credentials, .provider-account")
+      )
+        return;
+      if (box.height && field.getBoundingClientRect().bottom > box.top - 8) {
+        field.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    root.addEventListener("focusin", measure);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("focusin", measure);
+      root.style.removeProperty("--mc-dock-clearance");
+    };
+  }, [showDock]);
   return (
     <div
       ref={editorRoot}
@@ -877,9 +993,23 @@ function ConnectionEditor({
                 {labels[layer]}
               </h2>
               {!isModel && (
-                <p className="muted">
-                  连接地址与默认协议作用于当前主机。API Key 与请求头由宿主管理。
-                </p>
+                <div className="actions">
+                  <span className="muted">连接地址与默认协议作用于当前主机。</span>
+                  {state.credentialRead && category !== "auth" && (
+                    <Button
+                      variant="ghost"
+                      label="API 密钥与请求头"
+                      onClick={() => {
+                        setCategory("auth");
+                        requestAnimationFrame(() => {
+                          const section =
+                            editorRoot.current?.querySelector<HTMLElement>(".mc-auth-fields > h3");
+                          if (document.activeElement === document.body) section?.focus();
+                        });
+                      }}
+                    />
+                  )}
+                </div>
               )}
             </div>
             {missing && (
@@ -946,20 +1076,41 @@ function ConnectionEditor({
                     definition={!isOverride}
                   />
                 }
-                auth={
-                  account ? (
-                    <ProviderAuthentication
-                      c={bindings}
-                      p={account}
-                      current={identityKnown}
-                      changed={() => tickAccounts((n) => n + 1)}
-                      refresh={async () => {
-                        tickDirectory((n) => n + 1);
-                      }}
+                credentialCounts={
+                  credentialStatus
+                    ? {
+                        saved:
+                          Number(credentialStatus.apiKey) +
+                          Number(credentialStatus.headerNames.length > 0),
+                        pending: secrets.length,
+                      }
+                    : undefined
+                }
+                credentialFields={
+                  credentialStatus ? (
+                    <ProviderCredentials
+                      host={connectionHost(bindings)}
+                      status={credentialStatus}
+                      rows={secrets}
+                      disabled={blocked}
+                      update={updateCredentials}
                     />
-                  ) : (
-                    <p>在主机上配置 API Key 或请求头。此页面不接收凭据。</p>
-                  )
+                  ) : undefined
+                }
+                auth={
+                  <>
+                    {!isModel && !credentialStatus && (
+                      <p className="muted">
+                        {changedTarget
+                          ? "请核对当前连接，原凭据草稿不会自动用于新目标。"
+                          : !state.credentialRead
+                            ? "当前主机或权限未开放连接凭据编辑。"
+                            : create && !providerId
+                              ? "请先在常规连接中填写提供商 ID。"
+                              : "请先核对提供商身份和当前配置，再编辑凭据。"}
+                      </p>
+                    )}
+                  </>
                 }
                 native={
                   missing ? (
@@ -980,12 +1131,43 @@ function ConnectionEditor({
                 reference={reference}
               />
             </fieldset>
+            {/* Outside the disabled editor: an ongoing login can still be checked or cancelled. */}
+            {account && !create && !isModel && (
+              <div hidden={category !== "auth"} className="mc-account">
+                <ProviderAuthentication
+                  key={account.id}
+                  c={bindings}
+                  p={account}
+                  current={identityKnown}
+                  locked={blocked}
+                  changed={() => tickAccounts((n) => n + 1)}
+                  refresh={async () => {
+                    tickDirectory((n) => n + 1);
+                  }}
+                />
+              </div>
+            )}
           </>
         )}
         {showDock && (
-          <section className="mc-save-dock" aria-label="配置保存">
+          <section ref={dock} className="mc-save-dock" aria-label="配置保存">
             <div className="mc-save-status">
-              <strong>{creating ? "创建中" : `${controls.length} 项待保存`}</strong>
+              {privateDraft && (
+                <small className="mc-credential-target">
+                  配置 · <bdi>{connectionHost(bindings)}</bdi> / <bdi>{privateDraft.provider}</bdi>
+                </small>
+              )}
+              <strong>
+                {state.pending ? "保存结果待核对" : creating ? "创建中" : `${count} 项待保存`}
+              </strong>
+              {privateDraft && (changedTarget || !credentialStatus) && (
+                <Button
+                  variant="ghost"
+                  label="撤下凭据修改"
+                  isDisabled={locked || !!next}
+                  onClick={() => updateCredentials([])}
+                />
+              )}
               {error && (
                 <p role="alert" className="error-text">
                   {error}
@@ -1010,12 +1192,39 @@ function ConnectionEditor({
                 />
               )}
             </div>
-            {!!controls.length && (
-              <details className="mc-diff-drawer">
-                <summary>逐字段 Diff（{controls.length} 项）</summary>
+            {!!count && (
+              <Collapsible
+                className="mc-diff-drawer"
+                defaultIsOpen={false}
+                trigger={`逐字段对照（${count} 项）`}
+              >
                 <ul>
+                  {secrets.map((row) => (
+                    <li key={row.id}>
+                      <code>{credentialLabel(row)}</code>
+                      <span>
+                        {row.value === null
+                          ? "移除"
+                          : row.kind === "new" || (row.kind === "key" && !credentialStatus?.apiKey)
+                            ? "设置新值"
+                            : "替换值"}
+                      </span>
+                      <Button
+                        label={`撤销 ${credentialLabel(row)}`}
+                        variant="ghost"
+                        isDisabled={locked || !!next}
+                        onClick={() => {
+                          updateCredentials(secrets.filter((r) => r !== row));
+                          restoreReviewFocus();
+                        }}
+                      />
+                    </li>
+                  ))}
                   {controls.map((c) => (
-                    <li key={fieldId(c.path)}>
+                    <li
+                      key={fieldId(c.path)}
+                      data-provider-compat={(!isModel && c.path[0] === "compat") || undefined}
+                    >
                       <code>{c.path.join(".")}</code>
                       <span className="mc-inline-diff">
                         <code>{literal(valueAt(readBase, c.path))}</code>
@@ -1026,12 +1235,12 @@ function ConnectionEditor({
                         label={`撤销 ${c.path.join(".")}`}
                         variant="ghost"
                         isDisabled={locked || !!next}
-                        onClick={() => discard(c.path)}
+                        onClick={() => undoFromReview(c.path)}
                       />
                     </li>
                   ))}
                 </ul>
-              </details>
+              </Collapsible>
             )}
             <div className="actions">
               <Button
@@ -1057,6 +1266,7 @@ function ConnectionEditor({
       </section>
       {next && (
         <AlertDialog
+          className="gui-modal"
           isOpen
           title={next.discard ? "放弃修改？" : "放弃修改并切换？"}
           description={`${[provider, model].filter(Boolean).join(" / ") || "新建提供商"} 的未保存修改将丢失，已保存的配置不受影响。`}

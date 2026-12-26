@@ -137,6 +137,9 @@ test("field index spans eight model categories, seven Thinking levels, and dynam
   assert.equal(fields.filter((f) => f.path[0] === "thinkingLevelMap").length, 7);
   assert.equal(fields.find((f) => f.path.join(".") === "cost.input").category, "cost");
   assert.equal(fields.find((f) => f.path.join(".") === "compat.supportsStore").category, "compat");
+  const provider = api.modelFieldIndex("openai-completions", false);
+  assert.equal(api.searchModelFields(provider, "常规连接")[0]?.categoryLabel, "常规连接");
+  assert.equal(api.searchModelFields(fields, "常规连接").length, 0);
   assert.equal(api.searchModelFields(fields, "上下文")[0].path[0], "contextWindow");
   assert.equal(api.searchModelFields(fields, "cost input")[0].path.join("."), "cost.input");
   assert.ok(api.searchModelFields(fields, "参考").some((f) => f.category === "reference"));
@@ -492,6 +495,61 @@ test(
       await wait('!document.querySelector("dialog[open]")');
       await click("搜字段 /");
       await wait('!!document.querySelector("dialog[open]")');
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 320,
+        height: 450,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      const surface = await evaluate(`(() => {
+        const dialog = document.querySelector('dialog[open]');
+        const input = dialog.querySelector('input');
+        const field = input.closest('.astryx-text-input');
+        const list = dialog.querySelector('[role=listbox]');
+        const option = document.getElementById(input.getAttribute('aria-activedescendant'));
+        const accent = getComputedStyle(option).borderInlineStartColor;
+        return {
+          ring: getComputedStyle(input).borderWidth,
+          focus: input === document.activeElement && list.contains(option),
+          field: field?.offsetHeight,
+          bounded: dialog.scrollWidth <= dialog.clientWidth && dialog.scrollHeight <= dialog.clientHeight && list.scrollWidth <= list.clientWidth,
+          border: getComputedStyle(dialog).borderWidth,
+          selected: getComputedStyle(option).borderInlineStartWidth === '3px' &&
+            getComputedStyle(option).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+            accent === getComputedStyle(option).color,
+        };
+      })()`);
+      assert.deepEqual(surface, {
+        ring: "0px",
+        focus: true,
+        field: 44,
+        bounded: true,
+        border: "0px",
+        selected: true,
+      });
+      await cdp("Emulation.setEmulatedMedia", {
+        features: [{ name: "forced-colors", value: "active" }],
+      });
+      await wait("matchMedia('(forced-colors: active)').matches");
+      assert.equal(
+        await evaluate("getComputedStyle(document.querySelector('dialog[open]')).outlineStyle"),
+        "solid",
+      );
+      await cdp("Emulation.setEmulatedMedia", { features: [] });
+      await cdp("Input.insertText", { text: "absent-field-404" });
+      await wait(
+        'document.querySelector("dialog footer [role=status]")?.textContent === "0 个字段"',
+      );
+      await click("清空搜索");
+      await wait(
+        'document.querySelector("dialog input") === document.activeElement && !document.activeElement.value',
+      );
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
       await evaluate(
         `(()=>{const input=document.querySelector('dialog input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'samplingParamsByThinkingLevel.high.seed');input.dispatchEvent(new Event('input',{bubbles:true}));})()`,
       );

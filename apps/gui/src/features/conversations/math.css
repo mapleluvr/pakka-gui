@@ -1,0 +1,27 @@
+.markdown-body .math-block {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.5em;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+.markdown-body .math-block .katex-display {
+  margin: 0;
+  width: max-content;
+  min-width: 100%;
+}
+.markdown-body .math-inline:has(.katex) {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.markdown-body .math-inline .katex {
+  font-size: 1.08em;
+}
+.markdown-body .katex {
+  overflow-wrap: normal;
+  word-break: normal;
+}

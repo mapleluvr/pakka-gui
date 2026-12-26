@@ -292,7 +292,10 @@ export function InputActivity({
               !!pending ||
               connection.person.role !== "admin"
             }
-            onClick={() => {
+            onClick={(event) => {
+              // Send and Stop share a target. The second tap of a double-click
+              // may land after handoff. Keep keyboard (0) and fresh clicks (1).
+              if (event.detail > 1) return;
               void control("abort");
             }}
           >

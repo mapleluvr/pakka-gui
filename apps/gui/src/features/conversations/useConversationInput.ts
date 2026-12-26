@@ -66,10 +66,17 @@ export function useConversationInput(
   const [activity, setActivity] = useState<"send" | "check" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ message: string } | null>(null);
+  // While a just-accepted prompt hands off to the live controls, the send
+  // target must not briefly turn into an actionable microphone.
+  const [handoff, setHandoff] = useState(false);
   useEffect(() => {
     if (!feedback) return;
-    const timer = window.setTimeout(() => setFeedback(null), 3200);
-    return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(() => setFeedback(null), 2200);
+    const unlock = window.setTimeout(() => setHandoff(false), 500);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(unlock);
+    };
   }, [feedback]);
   const admission = useRef(false);
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
@@ -101,6 +108,7 @@ export function useConversationInput(
     release(original.requestId);
     if (alive()) {
       const message = receiptFeedback(result.status, original.mode);
+      setHandoff(result.status === "placed" && original.mode === "prompt");
       setFeedback(message ? { message } : null);
       if (result.status === "unanswered")
         ui.notice({ key: original.requestId, tone: "warning", message: "这条消息未获作答" });
@@ -233,6 +241,7 @@ export function useConversationInput(
     pending,
     busy: !!activity,
     checking: activity === "check",
+    handoff: handoff && !!feedback,
     feedback: activity === "send" ? "正在发送…" : feedback?.message,
     error,
     submit,

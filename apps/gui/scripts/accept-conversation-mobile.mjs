@@ -9,6 +9,69 @@ console.log("Chromium touch emulation", folder);
 const fixture = (file, ready) => ({ entry: "scripts/fixtures/" + file + ".jsx", ready });
 const scenes = [
   {
+    name: "reply",
+    options: fixture("reading", '!!document.querySelector(".composer-draft textarea")'),
+    async run({ cdp, evaluate, wait, tap, capture }) {
+      const rect = (selector) =>
+        evaluate(
+          "document.querySelector(" +
+            JSON.stringify(selector) +
+            ").getBoundingClientRect().toJSON()",
+        );
+      const mic = await rect(".dictation button");
+      assert.ok(mic.width >= 44 && mic.height >= 44);
+      assert.ok((await rect(".dictation svg")).width >= 22);
+      await tap(".composer-draft textarea");
+      await cdp("Input.insertText", { text: "解释这个积分" });
+      await tap(".floating-composer button[type=submit]");
+      await wait("demo.writes===1");
+      await evaluate("demo.show([['user','解释这个积分']], '面积 $x^2$')");
+      await wait("!!document.querySelector('[data-streaming] math')");
+      await capture("live");
+      const formula = "$$\n" + Array(20).fill("x_i").join("+") + "\n$$";
+      await evaluate("demo.show([['user','解释这个积分']], " + JSON.stringify(formula) + ")");
+      await wait("!!document.querySelector('.math-block math')");
+      assert.ok(
+        await evaluate(
+          "document.querySelector('.math-block').scrollWidth>innerWidth&&document.querySelector('.conversation-reading').scrollWidth<=innerWidth",
+        ),
+      );
+      await capture("wide");
+      await tap(".transcript-tail-controls button");
+      await wait(
+        "document.querySelector('.transcript-tail-controls button').innerText.includes('最新')",
+      );
+      assert.equal(await evaluate("demo.writes"), 1);
+    },
+  },
+  {
+    name: "workspace",
+    options: fixture("reading", '!!document.querySelector(".composer-draft textarea")'),
+    async run({ evaluate, wait, tap, capture }) {
+      await evaluate("demo.create()");
+      const toggle = ".workspace-directory-advanced > button[aria-expanded]";
+      await tap(toggle);
+      await wait(
+        "document.querySelector('.workspace-directory-advanced > button').ariaExpanded==='true'",
+      );
+      await capture("expanded");
+      await tap(".directory-browse");
+      await wait("!!document.querySelector('.directory-row')");
+      await capture("directory");
+      await tap(".directory-row");
+      await wait("document.querySelector('.directory-address input').value.endsWith('笔记')");
+      await tap(".directory-picker-actions button:last-child", { scroll: false });
+      await wait("document.querySelector('.directory-field input').value.endsWith('笔记')");
+      await tap(toggle);
+      await tap(toggle);
+      assert.ok(
+        await evaluate("document.querySelector('.directory-field input').value.endsWith('笔记')"),
+      );
+      await capture("draft");
+      assert.equal(await evaluate("demo.writes"), 0);
+    },
+  },
+  {
     name: "parameters",
     async run({ evaluate, wait, tap, cdp, capture }) {
       await evaluate("shellProbe.setMobile(true)");
@@ -207,6 +270,11 @@ const scenes = [
     },
   },
 ];
+assert.equal(
+  new Set(scenes.map((scene) => scene.name)).size,
+  scenes.length,
+  "duplicate mobile scene",
+);
 const selected = process.argv.slice(2);
 for (const name of selected)
   assert.ok(

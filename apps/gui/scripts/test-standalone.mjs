@@ -43,6 +43,20 @@ test("model settings ship the local technical font with its license", async () =
   }
 });
 
+test("math layout ships its fonts locally and loads the renderer separately", async () => {
+  const dir = new URL("assets/app/", dist);
+  const main = (await readdir(dir)).find((name) => /^main-.*\.css$/.test(name));
+  const css = await readFile(new URL(main, dir), "utf8");
+  const fonts = [...css.matchAll(/url\(["']?([^"')]*KaTeX_[^"')]+)/g)].map((m) => m[1]);
+  assert.ok(fonts.some((font) => font.includes("KaTeX_Main-Regular")));
+  for (const font of fonts) {
+    assert.match(font, /^\.\/assets\/KaTeX_[\w-]+\.woff2$/);
+    assert.ok((await stat(new URL(font, dir))).isFile());
+  }
+  assert.ok((await readdir(new URL("chunks/", dir))).some((name) => /^katex-.*\.js$/.test(name)));
+  assert.ok((await readdir(new URL("licenses/", dir))).some((name) => name.startsWith("katex-")));
+});
+
 test("Tauri permits shared styles, blob modules and IPC within the restricted policy", async () => {
   const config = JSON.parse(
     await readFile(new URL("../../tauri/src-tauri/tauri.conf.json", import.meta.url)),

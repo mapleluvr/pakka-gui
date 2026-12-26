@@ -95,7 +95,12 @@
   background: transparent;
   color: inherit;
   padding: 8px 4px;
-  font: 13px/1.5 var(--font-family-mono, monospace);
+  font: 14px/1.5 var(--gui-technical-font);
+  font-variant-ligatures: none;
+}
+.directory-field input {
+  font-family: var(--gui-technical-font);
+  font-variant-ligatures: none;
 }
 .directory-address input:focus,
 .directory-filter input:focus {
@@ -363,7 +368,8 @@
   font-size: 11px;
 }
 .directory-selection strong {
-  font: 12px/1.5 var(--font-family-mono, monospace);
+  font: 13px/1.5 var(--gui-technical-font);
+  font-variant-ligatures: none;
   overflow-wrap: anywhere;
   max-height: 54px;
   overflow-y: auto;
@@ -414,7 +420,8 @@
     gap: 0;
   }
   .directory-address input {
-    font-size: 12px;
+    padding-inline: 1px;
+    font-size: 13px;
   }
   .directory-icon {
     padding: 0;
@@ -476,7 +483,7 @@
   .directory-selection strong {
     min-width: 0;
     flex: 1;
-    max-height: 36px;
+    max-height: 39px;
   }
   .directory-selection small {
     width: 100%;

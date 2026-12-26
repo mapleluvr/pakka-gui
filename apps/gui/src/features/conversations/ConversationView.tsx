@@ -1,3 +1,4 @@
+import { ComposerIcon } from "./ComposerIcons.js";
 import { ConversationUsage, UsageIcon } from "./ConversationUsage.js";
 import { NotebookTool } from "./notebook/NotebookTool.js";
 import type { EntryRef, SourceAction } from "./notebook/source-actions.js";
@@ -194,7 +195,13 @@ export function ConversationView({
             <UsageIcon />
           </button>
           <ReadingWidth preference={readingWidth} />
-          <div ref={setSearchTarget} className="conversation-search-controls" />
+          <div ref={setSearchTarget} className="conversation-search-controls">
+            {!page && resolution?.status === "loaded" && (
+              <button className="reader-action" aria-label="搜索本页预览" type="button" disabled>
+                <ComposerIcon name="search" />
+              </button>
+            )}
+          </div>
           <button
             className="reader-action"
             type="button"

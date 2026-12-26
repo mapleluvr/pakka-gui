@@ -6,6 +6,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { mathFonts } from "./math-fonts.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
 /** Isolated Chromium profile and ephemeral loopback listener; never connects to a Pakka instance. */
@@ -33,6 +34,7 @@ export async function withShellModelBrowser(run, options = {}) {
     loader: { ".svg": "dataurl", ".woff2": "file" },
     external: Object.keys(manifest.imports),
     plugins: [
+      mathFonts,
       {
         name: "fixture-fleet",
         setup(build) {
@@ -91,9 +93,12 @@ export async function withShellModelBrowser(run, options = {}) {
       "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--disable-sync",
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
-      `http://127.0.0.1:${port}/`,
+      "about:blank",
     ],
     { stdio: "ignore" },
   );
@@ -106,7 +111,7 @@ export async function withShellModelBrowser(run, options = {}) {
           await readFile(path.join(profile, "DevToolsActivePort"), "utf8")
         ).split("\n");
         const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
-        target = list.find((p) => p.type === "page" && p.url.includes(`:${port}/`));
+        target = list.find((p) => p.type === "page" && p.url === "about:blank");
       } catch {}
       if (!target) await new Promise((r) => setTimeout(r, 80));
     }
@@ -150,8 +155,20 @@ export async function withShellModelBrowser(run, options = {}) {
       }
       throw Error("Timed out: " + expression + "\n" + JSON.stringify(errors));
     };
+    // Attach before navigation: startup and fixture readiness have separate
+    // failure modes. Only navigate the new blank tab in this temporary profile.
     await cdp("Runtime.enable");
+    await cdp("Page.enable");
+    // A visible headless tab can still lack document focus. In that case
+    // focus() changes activeElement without sending focusin to the toolbar.
+    await cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const nav = await cdp("Page.navigate", { url: `http://127.0.0.1:${port}/` });
+    assert.ok(!nav.errorText, nav.errorText);
     await wait(options.ready ?? '!!window.shellProbe && !!document.querySelector(".mc-page")');
+    // Let mount effects bind their handlers before the first simulated input.
+    await evaluate(
+      "new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))",
+    );
     await run({ cdp, evaluate, wait });
     assert.deepEqual(errors, [], "no uncaught browser exceptions");
   } finally {

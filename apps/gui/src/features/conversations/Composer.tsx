@@ -1,5 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { composerDraft, saveComposerDraft, subscribeComposerDraft } from "../fleet/drafts.js";
+import { useFleet } from "../fleet/FleetContext.js";
+import { UiIcon } from "../../sdk/icons.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { Dictation } from "./Dictation.js";
 import { ThinkingPicker } from "./ThinkingPicker.js";
@@ -21,18 +24,23 @@ import { dispatchExtensionCommand } from "../../integrations/pakka/extensions.js
 import { useConversationConfiguration } from "./useConversationConfiguration.js";
 import { useExtensionCommand } from "./useExtensionCommand.js";
 import { ConversationSettings } from "./ConversationSettings.js";
-import {
-  useConversationInput,
-  type InputMode,
-} from "./useConversationInput.js";
+import { useConversationInput, type InputMode } from "./useConversationInput.js";
 
-import {
-  inputModeLabel,
-  inputModeDescription,
-  sendLabel,
-} from "./input-labels.js";
+import { inputModeLabel, inputModeDescription, sendLabel } from "./input-labels.js";
 
-export function Composer({
+export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
+  return (
+    <ScopedComposer
+      key={JSON.stringify([
+        props.connection.identity,
+        props.target.sessionId,
+        props.target.conversationId,
+      ])}
+      {...props}
+    />
+  );
+}
+function ScopedComposer({
   ui,
   connection,
   target,
@@ -40,9 +48,11 @@ export function Composer({
   onSubmitted,
   disabled,
   running,
+  feedbackTarget,
   settingsTarget,
   stopTarget,
 }: {
+  feedbackTarget: HTMLElement | null;
   settingsTarget: HTMLElement | null;
   stopTarget(element: HTMLDivElement | null): void;
   ui: UiContext;
@@ -54,18 +64,36 @@ export function Composer({
   running: boolean;
 }) {
   const config = useConversationConfiguration(ui, connection, target, changed);
-  const delivery = useConversationInput(ui, connection, target, changed);
-  const extensionCommand = useExtensionCommand(ui, connection, target, changed);
-  const [draft, setDraft] = useState(() => {
-    for (const pending of [delivery.pending, extensionCommand.pending]) {
-      if (pending && pending !== "unreadable") return pending.text;
-    }
-    return "";
+  const delivery = useConversationInput(ui, connection, target, changed, (text) => {
+    setDraft((current) => (current === text ? "" : current));
   });
+  const extensionCommand = useExtensionCommand(ui, connection, target, changed);
+  const { workspaces } = useFleet();
+  const key = useMemo(
+    () => ({
+      nodeId: connection.nodeId ?? "same-origin",
+      personId: connection.person.id,
+      sessionId: target.sessionId,
+      conversationId: target.conversationId,
+    }),
+    [connection.nodeId, connection.person.id, target.sessionId, target.conversationId],
+  );
+  const [draft, setDraft] = useState(() => composerDraft(workspaces, key));
+  useLayoutEffect(() => {
+    setDraft(composerDraft(workspaces, key));
+    return subscribeComposerDraft(workspaces, key, (next) => {
+      flushSync(() => {
+        setDraft(next);
+      });
+    });
+  }, [workspaces, key]);
+  useLayoutEffect(() => {
+    if (!connection.signal.aborted) {
+      saveComposerDraft(workspaces, key, draft);
+    }
+  }, [workspaces, key, draft, connection]);
   const [mode, setMode] = useState<InputMode>(() =>
-    delivery.pending && delivery.pending !== "unreadable"
-      ? delivery.pending.mode
-      : "prompt",
+    delivery.pending && delivery.pending !== "unreadable" ? delivery.pending.mode : "prompt",
   );
   const [picker, setPicker] = useState<"model" | "thinking" | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -78,12 +106,7 @@ export function Composer({
     () => AbortSignal.any([ui.signal, connection.signal]),
     [ui.signal, connection.signal],
   );
-  const busy =
-    disabled ||
-    config.busy ||
-    delivery.busy ||
-    extensionCommand.busy ||
-    resolving;
+  const busy = disabled || config.busy || delivery.busy || extensionCommand.busy || resolving;
   const configurable =
     !!config.configuration?.canConfigure &&
     config.supportsRequests &&
@@ -91,9 +114,26 @@ export function Composer({
     !busy &&
     !running;
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
+  const inlineError =
+    error ?? config.error ?? (delivery.pending ? null : delivery.error) ?? extensionCommand.error;
+  // A frame scheduled by the async write can run before React removes the modal.
+  // Restore focus in the close commit, and only for this composer's own trigger.
+  const previousPicker = useRef(picker);
+  useLayoutEffect(() => {
+    const closed = previousPicker.current === "model" && picker === null;
+    previousPicker.current = picker;
+    if (!closed || composerSignal.aborted) return;
+    const box = input.current;
+    const active = document.activeElement;
+    if (
+      box?.getClientRects().length &&
+      (active === document.body ||
+        (active?.matches(".composer-model-control") && box.form?.contains(active)))
+    )
+      box.focus({ preventScroll: true });
+  }, [picker, composerSignal]);
   function closePicker() {
     setPicker(null);
-    input.current?.focus();
   }
   async function choose(item: ModelCatalogItem, command = false) {
     const problem = modelSelectionProblem(item);
@@ -102,14 +142,15 @@ export function Composer({
       return;
     }
     if (await config.configure({ model: modelKey(item) })) {
-      if (command) setDraft("");
+      if (command) setDraft((current) => (current === draft ? "" : current));
       closePicker();
     }
   }
   const setThinkingOpen = useCallback((open: boolean) => {
-    setPicker((previous) =>
-      open ? "thinking" : previous === "thinking" ? null : previous,
-    );
+    setPicker((previous) => {
+      if (open) return "thinking";
+      return previous === "thinking" ? null : previous;
+    });
   }, []);
   function canChooseThinking() {
     if (!configurable) {
@@ -136,11 +177,7 @@ export function Composer({
     }
   }
   async function submit(selectedMode: InputMode = mode) {
-    if (
-      draft.trim() === "/model" &&
-      !delivery.pending &&
-      !extensionCommand.pending
-    ) {
+    if (draft.trim() === "/model" && !delivery.pending && !extensionCommand.pending) {
       setPicker("model");
       return;
     }
@@ -190,8 +227,7 @@ export function Composer({
           ui,
           text,
           config.currentTarget(),
-          (call, title, effect) =>
-            extensionCommand.run(call, draft, title, effect),
+          (call, title, effect) => extensionCommand.run(call, draft, title, effect),
         );
         if (!alive()) return;
         if (handled) {
@@ -216,9 +252,8 @@ export function Composer({
     if (!element) return;
     // Measure wrapping at the compact width so expanding cannot make the
     // same text collapse again on the next ResizeObserver callback.
-    const probe = element.cloneNode() as HTMLTextAreaElement;
-    probe.removeAttribute("id");
-    probe.removeAttribute("placeholder");
+    const probe = document.createElement("textarea");
+    probe.rows = 1;
     probe.setAttribute("aria-hidden", "true");
     probe.tabIndex = -1;
     probe.disabled = true;
@@ -243,12 +278,12 @@ export function Composer({
         .filter((width) => width > 0);
       const actionWidth =
         controls.reduce((sum, width) => sum + width, 0) +
-        Math.max(0, controls.length - 1) *
-          (parseFloat(getComputedStyle(actions).columnGap) || 0);
-      const compactWidth = matchMedia("(max-width: 700px)").matches
-        ? width
-        : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
-      probe.style.width = compactWidth + "px";
+        Math.max(0, controls.length - 1) * (parseFloat(getComputedStyle(actions).columnGap) || 0);
+      const compactWidth =
+        form.getBoundingClientRect().width <= 700
+          ? width
+          : Math.max(80, form.clientWidth - 24 - 44 - 8 - actionWidth);
+      probe.style.width = `${compactWidth}px`;
       probe.value = draft;
       const style = getComputedStyle(element);
       const singleLine =
@@ -256,13 +291,14 @@ export function Composer({
         parseFloat(style.paddingTop) +
         parseFloat(style.paddingBottom);
       setMultiline(
-        draft.length > 0 &&
-          (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
+        draft.length > 0 && (probe.scrollHeight > singleLine + 1 || draft.includes("\n")),
       );
+      const limit = Math.min(240, innerHeight * 0.28);
+      element.style.overflowY = "hidden";
       element.style.height = "0px";
-      element.style.height =
-        Math.min(element.scrollHeight, Math.min(240, innerHeight * 0.28)) +
-        "px";
+      const needed = Math.max(singleLine, element.scrollHeight) + 1;
+      element.style.height = Math.min(Math.ceil(needed), limit) + "px";
+      if (needed > limit) element.style.overflowY = "auto";
     };
     update();
     let lastWidth = element.clientWidth;
@@ -286,9 +322,12 @@ export function Composer({
     !draft.trim() ||
     !!delivery.pending ||
     !!extensionCommand.pending;
-  const modelLabel = config.configuration?.current?.model ?? "选择模型";
+  const selectedModel = config.configuration?.current?.model?.trim();
+  const modelLabel = selectedModel || "选择模型";
+  const separator = modelLabel.indexOf("/");
   return (
     <section className="composer flow" aria-label="Conversation 输入">
+      {feedbackTarget && delivery.feedback && createPortal(delivery.feedback, feedbackTarget)}
       {settingsTarget &&
         createPortal(
           <ConversationSettings
@@ -301,7 +340,7 @@ export function Composer({
           />,
           settingsTarget,
         )}
-      {config.unconfirmed && (
+      {config.unconfirmed && !config.busy && (
         <div role="status" className="flow compact">
           <p className="identifier">
             {config.pending === "unreadable"
@@ -318,6 +357,28 @@ export function Composer({
           />
         </div>
       )}
+      {running &&
+        !!draft.trim() &&
+        !draft.trimStart().startsWith("/") &&
+        !delivery.pending &&
+        !extensionCommand.pending && (
+          <div className="active-draft">
+            {(["steer", "followUp"] as const).map((value) => (
+              <button
+                type="button"
+                key={value}
+                disabled={cannotSend}
+                title={inputModeDescription[value]}
+                onClick={() => {
+                  input.current?.focus({ preventScroll: true });
+                  void submit(value);
+                }}
+              >
+                {inputModeLabel[value]}
+              </button>
+            ))}
+          </div>
+        )}
       <form
         className="floating-composer"
         data-multiline={multiline || undefined}
@@ -375,7 +436,7 @@ export function Composer({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             rows={1}
-            placeholder="Where all miracles begin."
+            placeholder={running ? "写下补充或后续任务…" : "输入消息或命令…"}
             autoComplete="off"
             onKeyDown={(event) => {
               if (
@@ -388,8 +449,11 @@ export function Composer({
                 !event.nativeEvent.isComposing &&
                 event.nativeEvent.keyCode !== 229
               ) {
+                // While busy, keep ordinary drafts editable. Only an explicit
+                // mode or a dedicated button can submit a second message.
+                if (running && mode === "prompt") return;
                 event.preventDefault();
-                if (!running || mode !== "prompt") void submit();
+                void submit();
               }
             }}
           />
@@ -409,10 +473,14 @@ export function Composer({
               type="button"
               className="toolbar-choice composer-model-control"
               onClick={() => setPicker("model")}
-              aria-label={`选择模型：${modelLabel}`}
+              data-empty={!selectedModel || undefined}
+              aria-haspopup="dialog"
+              aria-label={selectedModel ? `选择模型：${modelLabel}` : modelLabel}
               title={modelLabel}
             >
-              {modelLabel.slice(modelLabel.indexOf("/") + 1)}
+              <span>{modelLabel.slice(separator + 1)}</span>
+              {separator > 0 && <small>{modelLabel.slice(0, separator)}</small>}
+              {!selectedModel && <UiIcon name="chevron" width={14} height={14} />}
             </button>
             <ThinkingPicker
               owner={input}
@@ -459,6 +527,7 @@ export function Composer({
         </div>
       </form>
       <Dialog
+        className="gui-modal"
         isOpen={expanded}
         onOpenChange={setExpanded}
         aria-label="展开编辑消息"
@@ -481,8 +550,8 @@ export function Composer({
             isLabelHidden
             value={draft}
             onChange={setDraft}
-            rows={14}
-            placeholder="Where all miracles begin."
+            rows={6}
+            placeholder="输入消息或命令…"
           />
           <div className="actions">
             <Button
@@ -495,32 +564,21 @@ export function Composer({
           </div>
         </div>
       </Dialog>
-      {(error ?? config.error ?? delivery.error ?? extensionCommand.error) && (
+      {inlineError && (
         <p role="alert" className="error-text">
-          {error ?? config.error ?? delivery.error ?? extensionCommand.error}
+          {inlineError}
         </p>
       )}
       {extensionCommand.result && (
         <details className="pending-input-original command-result">
-          <summary>
-            命令已返回 · {extensionCommand.result.original.title}
-          </summary>
-          <p className="muted">
-            这里只确认命令返回；后续工作的状态请在所属页面核对。
-          </p>
-          <pre>
-            {JSON.stringify(extensionCommand.result.operation.value, null, 2)}
-          </pre>
-          <p className="identifier">
-            原请求 {extensionCommand.result.original.requestId}
-          </p>
+          <summary>命令已返回 · {extensionCommand.result.original.title}</summary>
+          <p className="muted">这里只确认命令返回；后续工作的状态请在所属页面核对。</p>
+          <pre>{JSON.stringify(extensionCommand.result.operation.value, null, 2)}</pre>
+          <p className="identifier">原请求 {extensionCommand.result.original.requestId}</p>
         </details>
       )}
       {extensionCommand.pending && (
-        <div
-          role="status"
-          className="input-pending flow compact command-pending"
-        >
+        <div role="status" className="input-pending flow compact command-pending">
           {extensionCommand.pending === "unreadable" ? (
             <p>本地命令原请求不可读。请保留记录，当前已阻止重复提交。</p>
           ) : (
@@ -529,9 +587,7 @@ export function Composer({
               <details className="pending-input-original">
                 <summary>原命令 · {extensionCommand.pending.title}</summary>
                 <pre>{extensionCommand.pending.text}</pre>
-                <p className="identifier">
-                  原请求 {extensionCommand.pending.requestId}
-                </p>
+                <p className="identifier">原请求 {extensionCommand.pending.requestId}</p>
               </details>
               <Button
                 label="核对命令原请求"
@@ -541,9 +597,7 @@ export function Composer({
                   setError(null);
                   void extensionCommand.check().then((acceptedText) => {
                     if (alive() && acceptedText !== undefined)
-                      setDraft((current) =>
-                        current === acceptedText ? "" : current,
-                      );
+                      setDraft((current) => (current === acceptedText ? "" : current));
                   });
                 }}
               />
@@ -552,46 +606,39 @@ export function Composer({
         </div>
       )}
       {delivery.pending && (!delivery.busy || delivery.checking) && (
-        <section
-          aria-label="待确认的消息"
-          className="input-pending flow compact"
-        >
+        <section aria-label="待确认的消息" className="input-pending flow compact">
           {delivery.pending === "unreadable" ? (
             <p>本地待核对记录不可读。请保留原记录，当前已阻止重复提交。</p>
           ) : (
             <>
-              <p>还不能确认这条消息是否已送达。</p>
+              <p>
+                {delivery.recovery === "checking"
+                  ? "正在确认这条消息是否送达…"
+                  : "暂时无法确认是否送达，消息已保留。"}
+              </p>
               <details className="pending-input-original">
                 <summary>
-                  {inputModeLabel[delivery.pending.mode]} · 「
-                  {delivery.pending.text.slice(0, 32)}
+                  {inputModeLabel[delivery.pending.mode]} · 「{delivery.pending.text.slice(0, 32)}
                   {delivery.pending.text.length > 32 ? "…" : ""}」
                 </summary>
                 <pre>{delivery.pending.text}</pre>
-                <p className="identifier">
-                  原请求 {delivery.pending.requestId}
-                </p>
+                <p className="identifier">请求 {delivery.pending.requestId}</p>
+                {delivery.error && <p className="muted">{delivery.error}</p>}
               </details>
               {delivery.pending.receiptId || delivery.pending.target ? (
                 <Button
-                  label={
-                    delivery.checking ? "正在查看发送状态…" : "查看发送状态"
-                  }
+                  label={delivery.checking ? "正在查看发送状态…" : "查看发送状态"}
                   variant="ghost"
                   isDisabled={busy}
                   onClick={() => {
                     void delivery.check().then((acceptedText) => {
                       if (alive() && acceptedText !== undefined)
-                        setDraft((current) =>
-                          current === acceptedText ? "" : current,
-                        );
+                        setDraft((current) => (current === acceptedText ? "" : current));
                     });
                   }}
                 />
               ) : (
-                <p className="muted">
-                  原记录缺少提交时的运行绑定，请保留原请求记录。
-                </p>
+                <p className="muted">原记录缺少提交时的运行绑定，请保留原请求记录。</p>
               )}
             </>
           )}
@@ -601,6 +648,14 @@ export function Composer({
         <ConversationModelPicker
           key={JSON.stringify(target)}
           currentModel={config.configuration?.current?.model}
+          changing={config.busy}
+          currentIssue={
+            config.pending === "unreadable"
+              ? "本地配置原请求不可读，请保留记录。当前对话已暂停配置更改。"
+              : config.unconfirmed
+                ? "配置结果尚未确认。关闭后，在输入区点「核对配置原请求」。"
+                : (config.error ?? (running ? "对话运行中，结束后可切换模型。" : null))
+          }
           connection={connection}
           ui={ui}
           close={closePicker}

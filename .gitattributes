@@ -1,0 +1,2 @@
+# Verify the vendored notices against the exact upstream bytes on every platform.
+apps/gui/licenses/*.txt text eol=lf

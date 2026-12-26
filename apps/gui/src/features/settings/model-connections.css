@@ -1,9 +1,12 @@
 .model-settings {
   overflow-wrap: anywhere;
 }
+/* Legacy native controls only. Astryx owns Button variants, including AlertDialog actions. */
 .model-settings
   button:not(
     :where(
+      .rail-dialog button,
+      .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
       .astryx-selector-search button
@@ -22,16 +25,18 @@
   button:hover:not(
     :disabled,
     :where(
+      .rail-dialog button,
+      .astryx-button,
       [role="tree"] button,
       .astryx-selector button,
       .astryx-selector-search button
     )
   ),
-.model-settings button[aria-pressed="true"] {
+.model-settings .mc-chips button[aria-pressed="true"] {
   background: var(--color-background-muted);
   border-color: var(--app-accent);
 }
-.model-settings button:disabled {
+.model-settings button:not(.astryx-button):disabled {
   opacity: 0.55;
 }
 .model-settings button.primary-action {
@@ -92,7 +97,6 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 14px 16px;
-  border: 1px solid var(--app-line);
   border-radius: 12px;
   background: var(--app-surface);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.08);
@@ -180,8 +184,11 @@
   display: grid;
   gap: 6px;
 }
+.protocol-field :is(button, input),
+.native-toolbar button {
+  scroll-margin-block: 90px 160px;
+}
 .protocol-options,
-.draft-guard,
 .sampling-row {
   padding: 12px;
   border-radius: 8px;
@@ -284,13 +291,18 @@
   justify-content: space-between;
   gap: 8px;
 }
-.native-explorer[open] > summary {
-  padding-inline-end: 8rem;
-  min-height: 54px;
-}
 .native-toolbar {
-  position: absolute;
-  inset: 4px 0 auto auto;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.native-value-type {
+  display: grid;
+  gap: 4px;
+}
+.native-explorer :is(.native-toolbar, .native-sheet) button:not([role="option"]),
+.native-sheet .field :is(input, textarea),
+.native-value-type .touch-control {
+  min-height: 44px;
 }
 .native-toolbar button,
 .native-branch-actions {
@@ -299,7 +311,7 @@
   gap: 5px;
 }
 .native-columns {
-  border: 1px solid var(--app-line);
+  border: 0;
   border-radius: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -389,23 +401,34 @@
   overscroll-behavior: contain;
   color: var(--app-text);
   background: var(--app-surface);
-  border: 1px solid var(--app-line);
+  border: 0;
   border-radius: 14px 14px 0 0;
   padding: 14px 16px max(env(safe-area-inset-bottom), 16px);
   overflow-wrap: anywhere;
 }
-.native-sheet::backdrop {
-  background: rgb(0 0 0 / 0.6);
-}
 
+/* The container chooses inline vs dialog. Only phone viewports use a bottom sheet. */
+@media (min-width: 761px) {
+  dialog.native-sheet {
+    inset: 0;
+    margin: auto;
+    width: min(496px, 100vw - 48px);
+    max-height: calc(100dvh - 48px);
+    padding: 16px 22px 22px;
+    border-radius: 16px;
+  }
+}
+.native-sheet .native-path {
+  margin-block: 0;
+}
 .native-tree [role="treeitem"] button[aria-labelledby] {
   justify-content: center;
 }
-.native-inspector,
 .native-sheet > .flow {
-  gap: 8px;
+  gap: 12px;
 }
 .native-inspector {
+  gap: 8px;
   position: sticky;
   top: 8px;
   max-height: calc(100dvh - 20px);

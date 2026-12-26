@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { UiContext } from "@pakka/webui-sdk";
 import type { PocketMessage } from "@pakka/protocol/pocket";
 import type { ConversationReference } from "@pakka/protocol/webui";
-import type { PakkaConnection } from "../../integrations/pakka/connection.js";
+import { describeFailure, type PakkaConnection } from "../../integrations/pakka/connection.js";
 import type { EntryRef } from "./notebook/source-actions.js";
 import "./conversation-usage.css";
 
@@ -279,7 +279,7 @@ export function ConversationUsage({
       }
     } catch (reason) {
       if (!signal.aborted) {
-        setError(reason instanceof Error ? reason.message : "无法读取调用记录");
+        setError(`调用记录未加载。${describeFailure(reason, "read")}`);
         setRows([]);
         setUnknownRecords(0);
       }
@@ -345,12 +345,12 @@ export function ConversationUsage({
       aria-labelledby="usage-heading"
     >
       <header className="usage-heading">
-        <button className="usage-back" onClick={close} type="button">
+        <button className="usage-back" aria-label="返回对话" onClick={close} type="button">
           <UsageIcon back />
           <span>返回对话</span>
         </button>
         <div>
-          <p>{title}</p>
+          <p title={title}>{title}</p>
           <h1 id="usage-heading">用量与调用</h1>
           <span>Conversation · 已持久保存的模型响应</span>
         </div>

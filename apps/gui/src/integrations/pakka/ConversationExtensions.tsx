@@ -186,6 +186,7 @@ export function ConversationExtensions({
         menuTarget,
       )}
       <Dialog
+        className="gui-modal"
         isOpen={open}
         onOpenChange={setOpen}
         width="min(600px, calc(100vw - 24px))"

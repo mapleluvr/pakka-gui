@@ -63,7 +63,7 @@ export function ModelDefaultsView({
           !ui.signal.aborted &&
           !connection.signal.aborted
         )
-          setCatalogError(describeFailure(reason));
+          setCatalogError(describeFailure(reason, "read"));
       });
     return () => controller.abort();
   }, [model, ui, connection]);

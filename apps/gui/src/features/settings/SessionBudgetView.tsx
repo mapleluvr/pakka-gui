@@ -67,7 +67,7 @@ export function SessionBudgetView({
         }
       })
       .catch((reason) => {
-        if (!signal.aborted) setError(describeFailure(reason));
+        if (!signal.aborted) setError(describeFailure(reason, "read"));
       });
     return () => controller.abort();
   }, [ui, bindings, refresh]);

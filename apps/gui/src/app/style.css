@@ -1,10 +1,33 @@
+@import "./overlays.css";
+
 :root {
+  --app-touch-target: 44px;
+  --app-layer-resident: 45;
+  --app-layer-open-menu: 50;
   font-size: 16px;
+  --gui-font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+:root,
+[data-astryx-theme="neutral"] {
+  --font-family-body: var(--gui-font);
+  --font-family-heading: var(--gui-font);
+}
+body {
+  font-family: var(--gui-font);
+  line-height: 1.6;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--gui-font);
+  line-height: 1.35;
+  letter-spacing: -0.015em;
 }
 .workspace,
 .dialog-content,
 .model-picker,
-.navigation-sheet {
+.navigation-sheet,
+.fleet-modal {
   --app-background: var(--color-background-body);
   --app-surface: var(--color-background-surface);
   --app-text: var(--color-text-primary);
@@ -47,7 +70,7 @@ button,
 .touch-control,
 .field > input,
 .field > select {
-  min-height: 44px;
+  min-height: var(--app-touch-target);
 }
 .touch-control input,
 .touch-control.astryx-selector {
@@ -55,7 +78,7 @@ button,
 }
 /* The rounded wrapper owns the hit area; inner triggers keep their token size. */
 .astryx-selector {
-  min-height: var(--app-selector-min-height, 44px);
+  min-height: var(--app-selector-min-height, var(--app-touch-target));
 }
 .astryx-selector > [role="combobox"] {
   min-height: 0;
@@ -77,15 +100,7 @@ button,
 /* A native control owns its ring. Astryx fields already focus their rounded
    wrapper; leave their inner input, selector trigger and icon actions to Astryx. */
 @layer native-focus {
-  :where(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    summary,
-    [role="separator"]
-  ):focus-visible {
+  :where(button, a, input, textarea, select, summary, [role="separator"]):focus-visible {
     outline: 2px solid var(--app-accent, Highlight);
     outline-offset: 2px;
   }
@@ -356,7 +371,28 @@ button.directory-choice {
   line-height: 1.4;
 }
 .markdown-body :is(ul, ol) {
-  padding-inline-start: 1.5em;
+  padding-inline-start: 1.75em;
+}
+.markdown-body ol {
+  list-style-type: decimal;
+}
+.markdown-body ul {
+  list-style-type: disc;
+}
+.markdown-body li {
+  display: list-item;
+}
+.markdown-body .task-list-item {
+  list-style: none;
+}
+.markdown-body li::marker {
+  color: var(--app-muted);
+}
+.markdown-body :not(pre) > code {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  padding: 0.1em 0.32em;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
 }
 .markdown-body a {
   color: var(--app-accent);
@@ -510,6 +546,19 @@ summary {
   padding: 24px;
   box-shadow: 0 2px 6px #192f4f04;
 }
+/* Settings group content through spacing and tone. Fields and focus keep their own edges. */
+.page[data-placement="settings"] .surface {
+  border: 0;
+  box-shadow: none;
+}
+
+/* Match Astryx ScrollableArea on existing native scrollers, including the document.
+   Keep the platform's thumb geometry and touch / high-contrast defaults. */
+@media (pointer: fine) and (forced-colors: none) {
+  :root {
+    scrollbar-color: var(--color-neutral) transparent;
+  }
+}
 .eyebrow {
   font-size: 0.78rem;
   letter-spacing: 0.06em;
@@ -574,56 +623,6 @@ summary {
 .skip-link:focus {
   top: 12px;
 }
-.model-picker {
-  width: 100%;
-  min-width: 0;
-  background: var(--app-surface);
-}
-.model-options {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.picker-target {
-  min-width: 0;
-  max-width: 100%;
-}
-.conversation-model-picker .model-options {
-  max-height: min(42dvh, 24rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.picker-default {
-  overflow-wrap: anywhere;
-  margin-bottom: 8px;
-}
-.picker-default p {
-  margin: 0;
-}
-.conversation-model-picker .model-options button {
-  touch-action: pan-y pinch-zoom;
-  user-select: none;
-  -webkit-touch-callout: none;
-}
-.model-options button {
-  display: grid;
-  gap: 4px;
-  text-align: start;
-  padding: 12px;
-  width: 100%;
-  border: 0;
-  border-radius: 8px;
-  color: var(--app-text);
-  background: transparent;
-}
-.model-options button[aria-selected="true"] {
-  background: var(--color-background-muted);
-  outline: 2px solid var(--app-accent);
-  outline-offset: -2px;
-}
-.model-options button:disabled {
-  opacity: 0.6;
-}
 .composer-actions {
   display: flex;
   align-items: center;
@@ -656,6 +655,26 @@ summary {
   }
   .surface {
     padding: 18px;
+  }
+}
+@media (max-width: 760px) {
+  .page {
+    padding: 18px 16px 32px;
+  }
+  .page h1 {
+    font-size: 1.25rem;
+  }
+  .page h2 {
+    font-size: 1rem;
+  }
+  .page .feature-heading {
+    gap: 8px;
+  }
+  .page .form-grid {
+    gap: 14px;
+  }
+  .page .surface {
+    padding: 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

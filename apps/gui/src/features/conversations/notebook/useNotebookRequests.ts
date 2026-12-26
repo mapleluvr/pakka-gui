@@ -32,7 +32,7 @@ export function useNotebookRequests(
   const prefix =
     JSON.stringify([
       "pakka-notebook",
-      connection.origin,
+      connection.nodeId ?? connection.origin,
       connection.person.id,
       target.sessionId,
       target.conversationId,

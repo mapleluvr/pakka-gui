@@ -20,6 +20,7 @@ import type { AgentRef } from "@pakka/protocol/pocket";
 import type { ExtensionSettingsBindings } from "./ExtensionSettingsView.js";
 import { extensionUiId } from "../../integrations/pakka/extensions.js";
 import "./plugins.css";
+import "./settings-patterns.css";
 
 export interface PluginItem {
   extension: string;
@@ -219,7 +220,7 @@ export function PluginManager({
             return (
               <button
                 type="button"
-                className="plugin-directory-row"
+                className="plugin-directory-row settings-rail-option"
                 key={id}
                 aria-pressed={selection === id}
                 onClick={() => select(id)}
@@ -244,7 +245,13 @@ export function PluginManager({
               </button>
             );
           })}
-          {!shown.length && <p className="muted">没有匹配的插件。</p>}
+          {!shown.length && (
+            <p className="muted">
+              {ids.length
+                ? "没有匹配的插件。试试清除搜索或切换状态。"
+                : "在主机端安装并启用插件后，点击刷新状态即可查看使用入口。"}
+            </p>
+          )}
         </div>
       </section>
       <section className="plugin-detail" aria-label="插件详情">
@@ -395,12 +402,11 @@ export function PluginManager({
             </div>
           </>
         ) : (
-          <p className="muted plugin-detail-empty">
-            选择插件，查看用途、使用入口与能力状态。
-          </p>
+          <p className="muted plugin-detail-empty">选择插件，查看用途、使用入口与能力状态。</p>
         )}
       </section>
       <Dialog
+        className="gui-modal"
         isOpen={!!choose}
         onOpenChange={(open) => {
           if (!open) {

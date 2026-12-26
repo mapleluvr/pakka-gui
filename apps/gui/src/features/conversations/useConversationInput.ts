@@ -1,16 +1,10 @@
-import { useRef, useState } from "react";
-import {
-  PocketRemoteError,
-  type AgentRef,
-  type PocketInputReceipt,
-} from "@pakka/client/pocket";
+import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
+import { useEffect, useRef, useState } from "react";
+import { receiptFeedback } from "./input-labels.js";
+import { PocketRemoteError, type AgentRef, type PocketInputReceipt } from "@pakka/client/pocket";
 import { decodeOriginalConversationInput } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
-import {
-  readPending,
-  claimPending,
-  clearPending,
-} from "../../integrations/pakka/pending.js";
+import { readPending, claimPending, clearPending } from "../../integrations/pakka/pending.js";
 import {
   describeFailure,
   requestSignal,
@@ -38,8 +32,7 @@ function decodeOriginalInput(value: unknown): OriginalInput {
     typeof value.text !== "string" ||
     !("mode" in value) ||
     !["prompt", "steer", "followUp"].includes(String(value.mode)) ||
-    ("receiptId" in value &&
-      (typeof value.receiptId !== "string" || !value.receiptId))
+    ("receiptId" in value && (typeof value.receiptId !== "string" || !value.receiptId))
   )
     throw new Error("原输入记录不可读。");
   if ("target" in value) {
@@ -59,10 +52,11 @@ export function useConversationInput(
   connection: PakkaConnection,
   target: AgentRef,
   changed: () => void,
+  recovered?: (text: string) => void,
 ) {
   const key = JSON.stringify([
     "pakka-input",
-    location.origin,
+    connection.nodeId ?? location.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,
@@ -71,6 +65,12 @@ export function useConversationInput(
 
   const [activity, setActivity] = useState<"send" | "check" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ message: string } | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
   const admission = useRef(false);
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
   function release(requestId: string) {
@@ -93,52 +93,22 @@ export function useConversationInput(
       throw new Error("原请求身份未得到确认。");
     if (result.status === "unknown") {
       const existing = restore(key);
-      if (
-        existing &&
-        existing !== "unreadable" &&
-        existing.requestId === original.requestId
-      )
-        sessionStorage.setItem(
-          key,
-          JSON.stringify({ ...original, receiptId: result.id }),
-        );
-      if (alive()) {
-        setPending(restore(key));
-        ui.notice({
-          key: original.requestId,
-          tone: "warning",
-          message: "还不能确认这条消息是否已送达",
-        });
-      }
+      if (existing && existing !== "unreadable" && existing.requestId === original.requestId)
+        sessionStorage.setItem(key, JSON.stringify({ ...original, receiptId: result.id }));
+      if (alive()) setPending(restore(key));
       return false;
     }
     release(original.requestId);
     if (alive()) {
-      const messages = {
-        placed:
-          original.mode === "steer"
-            ? "对话已收到你的补充说明"
-            : original.mode === "followUp"
-              ? "对话已收到你的后续消息"
-              : "对话已收到你的消息",
-        queued: "这条消息已进入队列",
-        done: "这条消息已处理完成",
-        unanswered: "这条消息未获作答",
-      };
-      ui.notice({
-        key: original.requestId,
-        tone: result.status === "unanswered" ? "warning" : "success",
-        message: messages[result.status],
-      });
+      const message = receiptFeedback(result.status, original.mode);
+      setFeedback(message ? { message } : null);
+      if (result.status === "unanswered")
+        ui.notice({ key: original.requestId, tone: "warning", message: "这条消息未获作答" });
       changed();
     }
     return result.status !== "unanswered";
   }
-  async function submit(
-    ref: AgentRef,
-    text: string,
-    mode: InputMode,
-  ): Promise<boolean> {
+  async function submit(ref: AgentRef, text: string, mode: InputMode): Promise<boolean> {
     if (admission.current || !alive()) return false;
     const existing = restore(key);
     if (existing) {
@@ -146,6 +116,7 @@ export function useConversationInput(
       return false;
     }
     admission.current = true;
+    setFeedback(null);
     setActivity("send");
     setError(null);
     const original: OriginalInput = {
@@ -157,11 +128,7 @@ export function useConversationInput(
     try {
       const reserved = claimPending(key, original, decodeOriginalInput);
       setPending(reserved);
-      if (
-        reserved === "unreadable" ||
-        reserved.requestId !== original.requestId
-      )
-        return false;
+      if (reserved === "unreadable" || reserved.requestId !== original.requestId) return false;
       const result = await connection.workbench.request(
         {
           op: "submit",
@@ -183,26 +150,14 @@ export function useConversationInput(
           /* Keep the original if local acknowledgement cannot be stored. */
         }
       }
-      if (alive()) {
-        if (
-          reason instanceof PocketRemoteError &&
-          reason.code === "UNKNOWN" &&
-          reason.outcome !== "denied"
-        )
-          ui.notice({
-            key: original.requestId,
-            tone: "warning",
-            message: "还不能确认这条消息是否已送达",
-          });
-        else setError(describeFailure(reason));
-      }
+      if (alive()) setError(describeFailure(reason));
       return false;
     } finally {
       admission.current = false;
       if (alive()) setActivity(null);
     }
   }
-  async function check() {
+  async function check(recoverySignal?: AbortSignal) {
     if (admission.current || !alive()) return;
     const original = restore(key);
     setPending(original);
@@ -215,7 +170,12 @@ export function useConversationInput(
     setActivity("check");
     setError(null);
     try {
-      const options = { signal: requestSignal(ui.signal, connection) };
+      const options = {
+        signal: AbortSignal.any([
+          requestSignal(ui.signal, connection),
+          ...(recoverySignal ? [recoverySignal] : []),
+        ]),
+      };
       if (original.receiptId) {
         const result = await connection.workbench.request(
           {
@@ -225,6 +185,7 @@ export function useConversationInput(
           },
           options,
         );
+        options.signal.throwIfAborted();
         if (result.kind !== "receipt") throw new Error("未收到原请求回执。");
         if (accept(result.receipt, original) && alive()) return original.text;
       } else if (original.target) {
@@ -242,23 +203,37 @@ export function useConversationInput(
           },
           options,
         );
+        options.signal.throwIfAborted();
         if (result.receipt) {
           if (accept(result.receipt, original) && alive()) return original.text;
-        } else if (alive())
-          setError("暂时没查到这条消息的回执，可以稍后再查看发送状态。");
+        } else if (alive()) setError("暂时没查到这条消息的回执，可以稍后再查看发送状态。");
       }
     } catch (reason) {
-      if (alive())
-        setError(`没能读取这条消息的发送状态。${describeFailure(reason)}`);
+      if (alive()) setError(`没能读取这条消息的发送状态。${describeFailure(reason, "read")}`);
     } finally {
       admission.current = false;
       if (alive()) setActivity(null);
     }
   }
+  const recovery = useOutcomeRecovery({
+    ui,
+    connection,
+    identity:
+      pending && pending !== "unreadable" && (pending.target || pending.receiptId)
+        ? JSON.stringify([key, pending.requestId])
+        : null,
+    blocked: () => admission.current,
+    lookup: async (signal) => {
+      const text = await check(signal);
+      if (!signal.aborted && text !== undefined) recovered?.(text);
+    },
+  });
   return {
+    recovery,
     pending,
     busy: !!activity,
     checking: activity === "check",
+    feedback: activity === "send" ? "正在发送…" : feedback?.message,
     error,
     submit,
     check,

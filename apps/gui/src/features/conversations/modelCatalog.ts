@@ -4,7 +4,7 @@ export const modelKey = (model: Pick<ModelCatalogItem, "provider" | "id">) =>
   `${model.provider}/${model.id}`;
 export function modelSelectionProblem(model: ModelCatalogItem): string | null {
   return model.authentication === "unconfigured"
-    ? `${modelKey(model)} 尚未配置认证，不能选择；请先由后端配置凭据。本地无鉴权端点也可能需要原生占位 key。`
+    ? `请先在「提供商与模型」检查 ${model.provider} 的登录状态或在主机配置凭据，再选择此模型。`
     : null;
 }
 export async function exactModel(
@@ -35,9 +35,7 @@ export async function exactModel(
       { signal },
     );
     if (page.status !== "ready") throw new Error("模型目录当前不可得。");
-    const found = page.models.find(
-      (model) => model.provider === provider && model.id === id,
-    );
+    const found = page.models.find((model) => model.provider === provider && model.id === id);
     if (found) return found;
     if (page.nextOffset === null) break;
     offset = page.nextOffset;

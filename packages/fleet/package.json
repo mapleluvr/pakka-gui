@@ -13,9 +13,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@csstools/css-tokenizer": "4.0.3",
+    "es-module-lexer": "2.3.2",
     "@pakka/client": "0.1.0",
     "@pakka/protocol": "0.1.0"
   }

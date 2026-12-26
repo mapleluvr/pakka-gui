@@ -1,6 +1,7 @@
 import type { ViewTarget } from "@pakka/webui-sdk";
 
 /** Stable UI addresses carry references, never credentials or filesystem paths. */
+export const HOME_HREF = "#/";
 export function viewHref(target: ViewTarget): string {
   const path = `#/plugins/${encodeURIComponent(target.plugin)}/${encodeURIComponent(target.view)}`;
   const resource = target.resource;

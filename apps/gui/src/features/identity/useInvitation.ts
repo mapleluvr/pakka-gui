@@ -19,7 +19,7 @@ import {
 
 export function useInvitation(ui: UiContext, connection: PakkaConnection) {
   const key = JSON.stringify([
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     "people-invitation",
   ]);

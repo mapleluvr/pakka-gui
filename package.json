@@ -1,30 +1,41 @@
 {
   "name": "pakka-gui-workspace",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1-alpha22",
   "type": "module",
   "workspaces": [
     "packages/sdk",
     "packages/fleet",
-    "apps/gui"
+    "apps/gui",
+    "apps/tauri/bridge"
   ],
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build:sdk": "npm run build -w @pakka/gui-sdk",
+    "build:runtime": "node apps/gui/scripts/build-runtime.mjs",
+    "build:app": "node apps/gui/scripts/build-app.mjs && node --test apps/gui/scripts/test-standalone.mjs",
+    "build": "npm run build:sdk && npm run build -w @pakka/gui-fleet && npm run build:runtime && npm run build:app",
     "check": "npm run check --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "verify:mobile": "node apps/gui/scripts/accept-conversation-mobile.mjs",
+    "tauri": "tauri",
+    "tauri:icons": "node apps/tauri/scripts/generate-icons.mjs",
+    "tauri:windows": "npm run build && cd apps/tauri && tauri build --bundles nsis,msi",
+    "tauri:android:apk": "npm run build && node apps/tauri/scripts/generate-icons.mjs --sync-android && cd apps/tauri && tauri android build --apk --split-per-abi --target aarch64",
+    "tauri:android:apk:debug": "npm run build && node apps/tauri/scripts/generate-icons.mjs --sync-android && cd apps/tauri && tauri android build --debug --apk --split-per-abi --target x86_64",
     "format:check": "prettier --check packages apps docs README.md AGENTS.md *.json"
   },
   "devDependencies": {
     "@astryxdesign/core": "0.7.15",
     "@astryxdesign/theme-neutral": "0.7.15",
-    "@pakka/client": "file:vendor/pakka-client-b39255c7bd39cd70.tgz",
-    "@pakka/protocol": "file:vendor/pakka-protocol-803b11d5ab709291.tgz",
-    "@types/node": "26.6.4",
+    "@pakka/client": "file:vendor/pakka-client-0.1.0-credentials-908cf1ee91c8.tgz",
+    "@pakka/protocol": "file:vendor/pakka-protocol-0.1.0-credentials-5e694d825d7c.tgz",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-virtual": "3.13.12",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",

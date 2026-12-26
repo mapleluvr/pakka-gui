@@ -1,1 +1,10 @@
 export const GUI_FLEET_SCHEMA = 1 as const;
+export * from "./protocol.js";
+export * from "./tofu.js";
+export * from "./endpoints.js";
+export * from "./bundle-store.js";
+export * from "./modpack.js";
+export * from "./fleet-manager.js";
+export * from "./attention-inbox.js";
+export * from "./workspaces.js";
+export { FleetError, sha256Hex, type DigestProvider, type FleetSubtleCrypto } from "./transport.js";

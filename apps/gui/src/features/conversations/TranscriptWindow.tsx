@@ -137,7 +137,8 @@ export function TranscriptWindow({
   }, [followRevision]);
   useLayoutEffect(() => {
     if (searchQuery !== null) setFollowing(false);
-  }, [searchQuery]);
+    if (searchQuery && virtual.options.count) virtual.scrollToIndex(0, { align: "start" });
+  }, [searchQuery, virtual]);
   useLayoutEffect(() => {
     if (following && visible && rows.length)
       virtual.scrollToIndex(rows.length - 1, { align: "end" });

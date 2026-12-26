@@ -96,7 +96,6 @@
   font: inherit;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--app-line);
   padding: 10px 8px;
   cursor: pointer;
 }
@@ -125,8 +124,12 @@
 .plugin-registered-entry > svg {
   flex-shrink: 0;
 }
-.plugin-directory-row[aria-pressed="true"],
-.plugin-directory-row:hover,
+.plugin-registered-entry {
+  border-bottom: 1px solid var(--app-line);
+}
+.plugin-directory-row[aria-pressed="true"] strong {
+  font-weight: 600;
+}
 .plugin-registered-entry:hover {
   background: color-mix(in srgb, var(--app-accent) 7%, transparent);
 }

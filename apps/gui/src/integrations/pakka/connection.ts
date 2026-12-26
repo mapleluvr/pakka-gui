@@ -1,21 +1,41 @@
 import type { PeopleSettings } from "@pakka/protocol/webui";
-import { POCKET_VERSION } from "@pakka/protocol/pocket";
+import { POCKET_VERSION, type PocketErrorCode } from "@pakka/protocol/pocket";
 import {
   createPocketClient,
   PocketRemoteError,
   type PocketClient,
   type PocketPerson,
 } from "@pakka/client/pocket";
-import {
-  createWebUiServiceClient,
-  type WebUiServiceClient,
-} from "@pakka/client/webui";
-import {
-  createExtensionClient,
-  type ExtensionClient,
-} from "@pakka/client/extensions";
+import { createWebUiServiceClient, type WebUiServiceClient } from "@pakka/client/webui";
+import { createExtensionClient, type ExtensionClient } from "@pakka/client/extensions";
+
+import type { GuiNativeHost } from "@pakka/gui-tauri-bridge";
+
+import type { ContentAddressedBundleStore } from "@pakka/gui-fleet";
+import type { NodeModpackReport } from "./modpack.js";
+import type { Ping } from "@pakka/gui-tauri-bridge";
+
+export interface FleetConnectionOptions {
+  nodeId: string;
+  nodeName: string;
+  activeEndpoint: string;
+  host: GuiNativeHost;
+  bundles?: ContentAddressedBundleStore;
+  protocol?: Ping["protocol"];
+  isStopping?(): boolean;
+  onModpackUpdate?(snap: NodeModpackReport | null): void;
+}
 
 export interface PakkaConnection {
+  readonly bundles?: ContentAddressedBundleStore;
+  readonly protocol?: Ping["protocol"];
+  readonly modpack?: NodeModpackReport;
+  onModpackUpdate?(snap: NodeModpackReport | null): void;
+  readonly nodeId?: string;
+  readonly nodeName?: string;
+  readonly activeEndpoint?: string;
+  readonly hostBridge?: GuiNativeHost;
+  readonly providerAccountFetch?: typeof fetch;
   readonly identity: string;
   readonly origin: string;
   readonly person: PocketPerson;
@@ -27,6 +47,7 @@ export interface PakkaConnection {
   readonly extensions: ExtensionClient;
   readonly peopleSettings: PeopleSettings;
   readonly serviceFeatures: readonly string[];
+  isStopping?(): boolean;
   refreshPeopleSettings(): Promise<PeopleSettings>;
   subscribePeopleSettings(listener: () => void): () => void;
 }
@@ -43,20 +64,64 @@ export function csrf(): string | null {
 
 /** Explicit application connection, with one immutable handshake identity per lifetime. */
 export async function connectPakka(
-  origin: string,
+  sameOrigin: string,
   signal: AbortSignal,
   expired: (message?: string) => void,
+  node?: FleetConnectionOptions,
 ): Promise<PakkaConnection> {
+  let identity: { nodeId: string; personId?: string; serverId?: string } | undefined = node && {
+    nodeId: node.nodeId,
+  };
+  let modpack: NodeModpackReport | undefined;
+  const origin = node ? new URL(node.activeEndpoint).origin : sameOrigin;
+  const hostFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    if (!node || url.origin !== origin || !url.pathname.startsWith("/pakka-webui/"))
+      throw Error("请求与节点端点不符。");
+    const active = AbortSignal.any([request.signal, signal]);
+    const body = request.body ? await request.text() : undefined;
+    active.throwIfAborted();
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      abort = () => reject(active.reason);
+      active.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      const reply = await Promise.race([
+        cancelled,
+        node.host.request(node.nodeId, request.method, url.pathname + url.search, body, identity),
+      ]);
+      return new Response([204, 205, 304].includes(reply.status) ? null : reply.bytes.slice(), {
+        status: reply.status,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : String(error);
+      if (
+        !active.aborted &&
+        ["UNAUTHENTICATED", "FINGERPRINT_MISMATCH", "INVALID_PING"].includes(code)
+      )
+        expired(code);
+      throw error;
+    } finally {
+      active.removeEventListener("abort", abort);
+    }
+  };
+  const transport = node ? { externalAuth: true, fetch: hostFetch } : { csrf };
   const workbench = createPocketClient({
     endpoint: `${origin}/pakka-webui/rpc`,
-    csrf,
+    ...transport,
   });
-  const probe = () =>
-    createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, csrf });
+  const probe = () => createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, ...transport });
   const hello = await workbench.request({ op: "hello" }, { signal });
   if (hello.kind !== "hello") throw new Error("Pakka 身份握手未得到确认。");
+  if (node) {
+    if (hello.nodeId && hello.nodeId !== node.nodeId) throw Error("FINGERPRINT_MISMATCH");
+    identity = { nodeId: node.nodeId, personId: hello.person.id, serverId: hello.serverId };
+  }
   const binding = {
-    csrf,
+    ...transport,
     personId: () => hello.person.id,
     serverId: () => hello.serverId,
   };
@@ -64,10 +129,10 @@ export async function connectPakka(
     ...binding,
     endpoint: `${origin}/pakka-webui/services`,
   });
-  const capabilities = await services.request(
-    { op: "capabilities" },
-    { signal },
-  );
+  const [capabilities, initialPeopleSettings] = await Promise.all([
+    services.request({ op: "capabilities" }, { signal }),
+    services.request({ op: "people.settings" }, { signal }),
+  ]);
   if (
     capabilities.capabilities.workbench !== POCKET_VERSION ||
     capabilities.capabilities.extensions !== 3
@@ -78,11 +143,7 @@ export async function connectPakka(
     try {
       return await operation();
     } catch (reason) {
-      if (
-        !signal.aborted &&
-        reason instanceof PocketRemoteError &&
-        reason.code === "UNAUTHORIZED"
-      )
+      if (!signal.aborted && reason instanceof PocketRemoteError && reason.code === "UNAUTHORIZED")
         expired();
       throw reason;
     }
@@ -113,22 +174,35 @@ export async function connectPakka(
     endpoint: `${origin}/pakka-webui/extensions/rpc`,
   });
   const protectedServices: WebUiServiceClient = {
-    request: (command, options) =>
-      guarded(() => services.request(command, options)),
+    request: (command, options) => guarded(() => services.request(command, options)),
   };
-  let peopleSettings = (
-    await services.request({ op: "people.settings" }, { signal })
-  ).settings;
-  signal.throwIfAborted();
+  let peopleSettings = initialPeopleSettings.settings;
+  let inflightList: Promise<Awaited<ReturnType<PocketClient["request"]>>> | null = null;
+  function awaitWithSignal<T>(promise: Promise<T>, callerSignal?: AbortSignal): Promise<T> {
+    if (!callerSignal) return promise;
+    if (callerSignal.aborted) return Promise.reject(callerSignal.reason);
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = () => reject(callerSignal.reason);
+      callerSignal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (value) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        (error) => {
+          callerSignal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
+    });
+  }
   const settingsListeners = new Set<() => void>();
   async function refreshPeopleSettings() {
-    const result = await guarded(() =>
-      services.request({ op: "people.settings" }, { signal }),
-    );
+    const result = await guarded(() => services.request({ op: "people.settings" }, { signal }));
     signal.throwIfAborted();
     if (result.settings.version >= peopleSettings.version) {
       peopleSettings = result.settings;
-      settingsListeners.forEach((listener) => listener());
+      for (const listener of settingsListeners) listener();
     }
     return peopleSettings;
   }
@@ -159,7 +233,26 @@ export async function connectPakka(
       };
     },
     serviceFeatures: capabilities.capabilities.features,
-    identity: JSON.stringify([hello.serverId, hello.person.id]),
+    identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
+    ...(node && {
+      nodeId: node.nodeId,
+      nodeName: node.nodeName,
+      activeEndpoint: origin,
+      hostBridge: node.host,
+      providerAccountFetch: hostFetch,
+      bundles: node.bundles,
+      protocol: node.protocol,
+      isStopping: node.isStopping,
+      onModpackUpdate(snap: NodeModpackReport | null) {
+        if (!signal.aborted) {
+          modpack = snap ?? undefined;
+          node.onModpackUpdate?.(snap);
+        }
+      },
+    }),
+    get modpack() {
+      return modpack;
+    },
     origin,
     person: hello.person,
     serverId: hello.serverId,
@@ -169,6 +262,19 @@ export async function connectPakka(
       request: (command, options) =>
         guarded(async () => {
           if (command.op === "hello") return verifyProbe(probe(), options);
+          if (command.op === "list") {
+            let pending = inflightList;
+            if (!pending) {
+              pending = workbench
+                .request(command, { signal })
+                .then((res) => checkServer(res))
+                .finally(() => {
+                  if (inflightList === pending) inflightList = null;
+                });
+              inflightList = pending;
+            }
+            return awaitWithSignal(pending, options?.signal);
+          }
           const result = checkServer(await workbench.request(command, options));
           if (
             !signal.aborted &&
@@ -193,16 +299,11 @@ export async function connectPakka(
         guarded(async () => {
           const client = probe();
           await verifyProbe(client, options);
-          const list = checkServer(
-            await client.request({ op: "list" }, options),
-          );
+          const list = checkServer(await client.request({ op: "list" }, options));
           if (
             list.kind !== "list" ||
-            new Set(
-              list.conversations.map((r) =>
-                JSON.stringify([r.sessionId, r.conversationId]),
-              ),
-            ).size !== list.conversations.length
+            new Set(list.conversations.map((r) => JSON.stringify([r.sessionId, r.conversationId])))
+              .size !== list.conversations.length
           )
             throw new Error("对话列表未得到确认。");
           return list;
@@ -211,15 +312,12 @@ export async function connectPakka(
     services: protectedServices,
     extensions: {
       assetUrl: extensions.assetUrl,
-      list: (target, options) =>
-        guarded(() => extensions.list(target, options)),
+      list: (target, options) => guarded(() => extensions.list(target, options)),
       call: (call, options) => guarded(() => extensions.call(call, options)),
-      operation: (id, options) =>
-        guarded(() => extensions.operation(id, options)),
+      operation: (id, options) => guarded(() => extensions.operation(id, options)),
       operationByRequest: (request, options) =>
         guarded(() => extensions.operationByRequest(request, options)),
-      control: (change, options) =>
-        guarded(() => extensions.control(change, options)),
+      control: (change, options) => guarded(() => extensions.control(change, options)),
       controlByRequest: (original, options) =>
         guarded(() => extensions.controlByRequest(original, options)),
     },
@@ -253,23 +351,73 @@ export async function exchangeCredential(
 export function requestSignal(ui: AbortSignal, connection: PakkaConnection) {
   return AbortSignal.any([ui, connection.signal]);
 }
-export function describeFailure(error: unknown): string {
+// The older form and content helpers throw plain Errors. Only fixed local
+// instructions can cross this boundary; arbitrary exception bodies may contain
+// credentials, paths, or plugin output, even when written in the UI language.
+const localInstructions = new Set([
+  "登录凭据已失效，请取得新的凭据。",
+  "登录未得到确认，请检查 Pakka 连接后重试身份验证。",
+  "请输入完整模型身份，例如 /model openai/gpt-4o。",
+  "图片原文不完整或超过展开上限，请下载核对。",
+  "当前浏览器无法复制，请下载原文。",
+  "此原文超过复制上限，请下载完整原文。",
+  "请输入 1–512 个字符，按原样区分大小写搜索。",
+  "此原 Conversation 当前不可用于通知设置，请先核对读取权限与加载状态。",
+  "命令读取未确认，可重新读取；原稿已保留。",
+  "命令结果尚未确认，请核对原请求。",
+  "请先核对已有命令原请求。",
+  "请在发起命令的 Conversation 中核对已有命令原请求。",
+  "原输入仍是未知结果，请核对回执。",
+  "此对象已有未确认请求，请查询原回执。",
+  "尚未找到回执，保留原请求，不会重发。",
+  "原生配置校验未通过，请检查端点、协议与模型参数。",
+  "原控制回执参数不符，继续保留待核对请求。",
+  "启用上限时请填写正整数。",
+  "预算原请求与回执不匹配，继续保留待核对状态。",
+]);
+
+export function describeFailure(error: unknown, operation: "read" | "change" = "change"): string {
+  const unknown =
+    operation === "read"
+      ? "本次读取中断。请检查与主机的连接，再重新读取。"
+      : "未收到完整结果。请重新连接后核对原操作，避免重复提交。";
   if (error instanceof PocketRemoteError) {
-    const messages: Record<string, string> = {
-      UNAUTHORIZED: "尚未登录或登录已过期。",
+    // A permission error during publication does not prove that the write failed.
+    if (operation === "change" && error.outcome === "unknown") return unknown;
+    const messages: Record<PocketErrorCode, string> = {
+      UNAUTHORIZED: "登录已失效。请重新登录或配对当前主机。",
       FORBIDDEN: "当前身份没有此操作的权限。",
-      VERSION_MISMATCH: "前端与服务版本不兼容。",
+      VERSION_MISMATCH: "客户端和主机版本不兼容。请在「设置」→「Pakka 版本与运行」核对更新。",
       CONFLICT: "配置已经变化，请重新读取后再编辑。",
-      CONVERSATION_UNAVAILABLE: "原 Conversation 当前不可得。",
+      CONVERSATION_UNAVAILABLE: "无法打开原对话。请在「管理 Session 与对话」核对原会话状态和访问权限。",
       CAPACITY: "服务正忙，请稍后读取状态。",
-      UNSUPPORTED: "当前服务不支持此能力。",
+      UNSUPPORTED: "当前主机未提供此能力。请在「设置」→「Pakka 版本与运行」检查可用更新。",
       INVALID_REQUEST: "请求未通过校验，请检查输入。",
-      UNKNOWN:
-        "暂时无法确认服务状态。请检查连接；如果刚刚提交了更改，请勿重复提交。",
+      UNKNOWN: unknown,
     };
     return messages[error.code] ?? "操作未能完成。";
   }
   if (error instanceof Error && error.name === "AbortError")
-    return "界面读取已结束。";
-  return error instanceof Error ? error.message : "操作未能完成。";
+    return operation === "read" ? "读取已取消，可重新读取。" : unknown;
+  const code = error instanceof Error ? error.message : error;
+  if (code === "UNAUTHENTICATED" || code === "HTTP_401") return "登录已失效。请重新登录或配对当前主机。";
+  if (code === "FINGERPRINT_MISMATCH" || code === "INVALID_PING")
+    return "主机身份无法确认。请在「主机与连接」核对地址和指纹。";
+  if (code === "PAYLOAD_TOO_LARGE") return "内容过大。请缩小读取范围或选择更小的文件。";
+  if (code === "HTTP_403" || code === "FORBIDDEN") return "当前身份没有访问权限，请核对设备和会话授权。";
+  if (code === "HTTP_429" && operation === "read") return "主机请求过多，请稍后重新读取。";
+  if (code === "Pakka 服务身份已变化，原请求仍需核对。" || code === "登录身份已变化。")
+    return operation === "read"
+      ? "主机或登录身份已变化，请重新连接后再读取。"
+      : "主机或登录身份已变化，请重新连接并核对原请求，避免重复提交。";
+  if (typeof code === "string" && localInstructions.has(code)) return code;
+  if (code === "当前对话暂未加载。" || code === "原 Conversation 当前未加载。")
+    return "对话尚未加载。请在「管理 Session 与对话」打开原会话后重新读取。";
+  if (code === "模型目录当前不可得。") return "模型目录不可用。请在「提供商与模型」核对连接，再重新读取。";
+  if (code === "原文字符游标已失效。") return "上次阅读的位置已失效。请重新打开原文。";
+  if (typeof code === "string" && /^下载失败 \(HTTP [1-5]\d{2}\)$/.test(code))
+    return code + "。请核对原文是否仍可访问。";
+  if (typeof code === "string" && code.startsWith("未找到完整模型身份 ") && code.endsWith("；请检查提供商与 model ID。"))
+    return "模型目录中找不到指定的模型。请核对提供商与完整 model ID。";
+  return unknown;
 }

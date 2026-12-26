@@ -141,8 +141,7 @@ export function NativeValueEditor({
               )}
             </label>
           )}
-          <details>
-            <summary>更改值类型</summary>
+          <div className="native-value-type">
             <Selector
               label="值类型"
               value={type}
@@ -161,7 +160,8 @@ export function NativeValueEditor({
                 .filter(([t]) => t !== "group")
                 .map(([value, label]) => ({ value, label }))}
             />
-          </details>
+            <small>更换类型会重置本层值，保存前可撤销这项修改。</small>
+          </div>
         </>
       )}
       {change?.error && (

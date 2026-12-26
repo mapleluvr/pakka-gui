@@ -264,6 +264,8 @@ export function FieldInspector({
   native,
   reference,
   auth,
+  credentialFields,
+  credentialCounts,
   defaults,
   identity,
   nonChat,
@@ -284,6 +286,8 @@ export function FieldInspector({
   native: ReactNode;
   reference: ReactNode;
   auth: ReactNode;
+  credentialFields?: ReactNode;
+  credentialCounts?: { saved: number; pending: number };
   defaults: ReactNode;
   identity: ReactNode;
   nonChat: boolean;
@@ -399,10 +403,12 @@ export function FieldInspector({
         aria-label={model ? "模型字段分类" : "提供商字段分类"}
       >
         {categories.map((c) => {
-          const configured = index.filter(
-            (f) => f.category === c.id && form.value(f.path) !== undefined,
-          ).length;
-          const dirty = controls.filter((f) => categoryFor(f.path) === c.id).length;
+          const counts = c.id === "auth" ? credentialCounts : undefined;
+          const configured =
+            counts?.saved ??
+            index.filter((f) => f.category === c.id && form.value(f.path) !== undefined).length;
+          const dirty =
+            counts?.pending ?? controls.filter((f) => categoryFor(f.path) === c.id).length;
           return (
             <Button
               key={c.id}
@@ -456,11 +462,20 @@ export function FieldInspector({
             </>
           )}
         </section>
-        <section hidden={category !== "auth"} role="tabpanel" aria-label="认证与宿主边界">
-          <h3>认证与宿主边界</h3>
+        <section
+          className="mc-auth-fields"
+          hidden={category !== "auth"}
+          role="tabpanel"
+          aria-label="认证与宿主边界"
+        >
+          <h3 tabIndex={-1}>认证与宿主边界</h3>
+          {credentialFields ?? (
+            <>
+              {row(["apiKey"], "API 密钥", null, true)}
+              {row(["headers"], "请求头", null, true)}
+            </>
+          )}
           {auth}
-          {row(["apiKey"], "API 密钥", null, true)}
-          {row(["headers"], "请求头", null, true)}
         </section>
         {model && (
           <>

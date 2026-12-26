@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useLayoutEffect, useEffect, useRef, useState, type Ref } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import type { ProviderFlow, ProviderAccount } from "@pakka/protocol/webui";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
-import { accountLabel, accountRequest } from "./providerAccounts.js";
+import { accountLabel, accountRequest, connectionHost } from "./providerAccounts.js";
 function PromptChoice({
   label,
   options,
@@ -33,12 +33,7 @@ function LoginLink({ url, label }: { url: string; label: string }) {
     if (dest.protocol !== "https:" || dest.username || dest.password)
       return <small>请在宿主确认登录地址。</small>;
     return (
-      <a
-        target="_blank"
-        rel="noopener noreferrer"
-        referrerPolicy="no-referrer"
-        href={dest.href}
-      >
+      <a target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" href={dest.href}>
         {label}{" "}
         <svg
           width="16"
@@ -61,22 +56,29 @@ export function ProviderAuthentication({
   c,
   p,
   current,
+  locked,
   changed,
   refresh,
 }: {
   c: PakkaConnection;
   p: ProviderAccount;
   current: boolean;
+  locked: boolean;
   changed: () => void;
   refresh: () => Promise<void>;
 }) {
   const [flow, setFlow] = useState<ProviderFlow | null>(null),
-    [confirm, setConfirm] = useState<"api_key" | "oauth" | "remove" | null>(
-      null,
-    ),
+    [confirm, setConfirm] = useState<"api_key" | "oauth" | "remove" | null>(null),
     [msg, setMsg] = useState(""),
     [busy, setBusy] = useState(false),
     [retry, setRetry] = useState(0);
+  // Recheck after prepare. Status and cancellation remain available during recovery.
+  const blocked = locked || !current;
+  const gate = useRef(blocked);
+  useLayoutEffect(() => {
+    gate.current = blocked;
+    if (blocked) setConfirm(null);
+  }, [blocked]);
   const life = useRef<AbortController | null>(null),
     flowId = useRef(""),
     lock = useRef(false),
@@ -100,11 +102,7 @@ export function ProviderAuthentication({
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const r = await accountRequest(
-          c,
-          { op: "auth.state", id: flow!.id },
-          ctl.signal,
-        );
+        const r = await accountRequest(c, { op: "auth.state", id: flow!.id }, ctl.signal);
         if (ctl.signal.aborted || r.kind !== "auth") return;
         const f = r.flow;
         setFlow(f);
@@ -116,7 +114,7 @@ export function ProviderAuthentication({
               ? "登录完成。"
               : f.phase === "cancelled"
                 ? "已取消。"
-                : "登录结果未确认，请核对本机凭据。",
+                : "登录结果未确认，请核对账户凭据。",
           );
           finish.current.changed();
           if (f.phase === "complete") await finish.current.refresh();
@@ -124,8 +122,7 @@ export function ProviderAuthentication({
         }
         timer = setTimeout(() => void poll(), 650);
       } catch {
-        if (!ctl.signal.aborted)
-          setMsg("未能核对这次登录。可重查原登录进度，不会再次提交。");
+        if (!ctl.signal.aborted) setMsg("未能核对这次登录。可重查原登录进度，不会再次提交。");
       }
     }
     void poll();
@@ -154,35 +151,37 @@ export function ProviderAuthentication({
   }
   async function start(type: "api_key" | "oauth", signal: AbortSignal) {
     setConfirm(null);
-    const r = await accountRequest(
-      c,
-      { op: "auth.prepare", provider: p.id, type },
-      signal,
-    );
+    const r = await accountRequest(c, { op: "auth.prepare", provider: p.id, type }, signal);
     if (signal.aborted || r.kind !== "auth") return;
+    if (gate.current) {
+      await accountRequest(c, { op: "auth.cancel", id: r.flow.id }, signal);
+      return;
+    }
     flowId.current = r.flow.id;
     setFlow(r.flow);
     await accountRequest(c, { op: "auth.start", id: r.flow.id }, signal);
   }
   function promptLabel(type: "api_key" | "oauth", name: string) {
-    if (type === "api_key") return "使用 API Key";
+    if (type === "api_key") return "用 API Key 登录账户";
     if (p.id === "openai") return "使用 ChatGPT 登录";
     if (p.id === "openai-codex") return "使用 ChatGPT Plus / Pro 登录";
     return name;
   }
-  useEffect(() => {
-    if (!current) setConfirm(null);
-  }, [current]);
   if (!current && !flow && !busy) return null;
   const prompt = flow?.prompt;
   return (
     <section className="provider-account flow compact" aria-label="账户与连接">
       <div className="directory-heading">
-        <h3>账户与连接</h3>
-        <span>{current ? accountLabel(p) : "账户状态待核对"}</span>
+        <h3>账户登录</h3>
+        <span>{current ? `凭据来源：${accountLabel(p)}` : "账户状态待核对"}</span>
       </div>
+      <small>
+        <bdi>{connectionHost(c)}</bdi> / <bdi>{p.id}</bdi> · 账户凭据单独保存在主机的 auth.json，
+        优先于连接配置密钥。登录和移除账户凭据独立提交，不会修改连接配置。
+      </small>
+      {locked && <small role="status">请先核对连接配置，再更改账户登录。</small>}
       {p.id === "openai" ? (
-        <small>用于 OpenAI API。此 ID 的两种登录方式共用一份本机凭据。</small>
+        <small>用于 OpenAI API。此 ID 的两种登录方式共用一份账户凭据。</small>
       ) : p.id === "openai-codex" ? (
         <small>使用 ChatGPT Plus / Pro 订阅，凭据与 OpenAI API 独立。</small>
       ) : null}
@@ -191,24 +190,16 @@ export function ProviderAuthentication({
           {p.methods.map((m) => (
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || blocked}
               key={m.type}
-              onClick={() =>
-                p.stored
-                  ? setConfirm(m.type)
-                  : void act((s) => start(m.type, s))
-              }
+              onClick={() => (p.stored ? setConfirm(m.type) : void act((s) => start(m.type, s)))}
             >
               {promptLabel(m.type, m.name)}
             </button>
           ))}
           {p.stored && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirm("remove")}
-            >
-              移除本机凭据
+            <button type="button" disabled={busy || blocked} onClick={() => setConfirm("remove")}>
+              移除账户凭据
             </button>
           )}
         </div>
@@ -217,31 +208,23 @@ export function ProviderAuthentication({
         <div className="flow compact">
           <p>
             {confirm === "remove"
-              ? "移除这份本机凭据？其他共用 Pi 配置的应用也会受到影响；环境或主机凭据仍可能生效。"
-              : "继续登录会替换此提供商的本机凭据，影响共用 Pi 配置的应用。"}
+              ? "移除这份账户凭据？其他共用 Pi 配置的应用也会受到影响；环境或连接配置凭据仍可能生效。"
+              : "继续登录会替换此提供商的账户凭据，影响共用 Pi 配置的应用。"}
           </p>
           <div className="actions">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirm(null)}
-            >
+            <button type="button" disabled={busy} onClick={() => setConfirm(null)}>
               取消
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || blocked}
               onClick={() =>
                 void act(async (s) => {
                   if (confirm !== "remove") return start(confirm, s);
                   setConfirm(null);
-                  await accountRequest(
-                    c,
-                    { op: "auth.logout", provider: p.id },
-                    s,
-                  );
+                  await accountRequest(c, { op: "auth.logout", provider: p.id }, s);
                   if (!s.aborted) {
-                    setMsg("已移除本机凭据。");
+                    setMsg("已移除账户凭据。");
                     changed();
                     await refresh();
                   }
@@ -275,11 +258,7 @@ export function ProviderAuthentication({
                   {e.message}
                   {e.type === "info" &&
                     e.links?.map((k) => (
-                      <LoginLink
-                        key={k.url}
-                        url={k.url}
-                        label={k.label ?? "打开链接"}
-                      />
+                      <LoginLink key={k.url} url={k.url} label={k.label ?? "打开链接"} />
                     ))}
                 </>
               )}
@@ -299,11 +278,7 @@ export function ProviderAuthentication({
                 <input
                   autoComplete="off"
                   spellCheck={false}
-                  type={
-                    flow.type === "api_key" || prompt.type !== "text"
-                      ? "password"
-                      : "text"
-                  }
+                  type={flow.type === "api_key" || prompt.type !== "text" ? "password" : "text"}
                   ref={(v) => {
                     input.current = v;
                   }}
@@ -315,7 +290,7 @@ export function ProviderAuthentication({
             {prompt && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || blocked}
                 onClick={() =>
                   void act(async (s) => {
                     if (!input.current) return;
@@ -343,11 +318,7 @@ export function ProviderAuthentication({
               disabled={busy}
               onClick={() =>
                 void act(async (s) => {
-                  await accountRequest(
-                    c,
-                    { op: "auth.cancel", id: flow.id },
-                    s,
-                  );
+                  await accountRequest(c, { op: "auth.cancel", id: flow.id }, s);
                   if (!s.aborted) setRetry((n) => n + 1);
                 })
               }

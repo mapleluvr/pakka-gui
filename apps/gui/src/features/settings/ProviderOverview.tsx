@@ -198,6 +198,7 @@ export function ProviderOverview({
           c={c}
           p={account}
           current={identityKnown}
+          locked={locked}
           changed={changed}
           refresh={() => request(false)}
         />

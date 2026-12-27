@@ -35,6 +35,7 @@ node -e "const m=require('./apps/gui/dist/assets/runtime/asset-manifest.json'); 
 | 在同一行输入并执行操作 | [模型目录](../../apps/gui/src/features/settings/ProviderOverview.tsx) 的 `TextInput` + `Button`，用 [`settings-action-row`](../../apps/gui/src/features/settings/settings-patterns.css) 共享局部触控尺寸 | 量可见输入框外沿与相邻动作的高度、基线，排除标签和内部文字框；变窄后允许整项换行 |
 | 丢弃当前编辑再返回或切换 | [模型编辑器](../../apps/gui/src/features/settings/ModelConnectionsView.tsx) 统一处理会丢草稿的导航，Astryx `AlertDialog` 承接决定 | 从直接放弃、返回、选另一对象和以当前内容新建进入；先聚焦保留，Esc / 取消保留草稿并回焦，危险动作与取消可辨，确认只影响说明中的对象，待核对写入受保护 |
 | 看设置、编辑字段、滚动长内容 | [设置与原生滚动](../../apps/gui/src/app/style.css)：内容分组用间距和表面层次，字段保留轮廓。新滚动区域先查 `ScrollableArea`，已有原生滚动区沿用主题滑块色和透明轨道 | 对照「模型与 Thinking」和选择框；保留焦点、命中范围、滚动机制及触摸与强制色回退。无界只针对内容外框和轨道底色 |
+| 从本人回执核对一项工作 | [InputActivity](../../apps/gui/src/features/conversations/InputActivity.tsx) 复用 ConversationPanel，宽屏并列清单和 [工作记录](../../apps/gui/src/features/conversations/WorkInspection.tsx)，窄屏单列返回。沿用阅读区 `details`、`reader-action`、工具原文定位和 Astryx Button | 后来的答复不覆盖前条未决；工具回执与成功分列。Esc 退回原行，再退回工具入口；同文恢复稿先保留再明确发送。见[交互契约](GUI-EXPERIENCE.md#从发送状态核对工作) |
 | 在阅读中打开协作 | [对话操作](../../apps/gui/src/features/conversations/ConversationView.tsx) 安排位置，[协作](../../apps/gui/src/features/conversations/Collaboration.tsx) 持有草稿和核对入口 | 收起不挤占正文；菜单内同类动作对齐；把可拖动的驻留入口移到动作下，检查展开时能点到动作、收起后原处能点到插件；关闭回到触发位置，有未决工作仍能找到，个人模式不新增入口 |
 
 ### 浮层反向登记

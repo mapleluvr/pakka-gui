@@ -206,11 +206,19 @@ export function ConversationView({
           </button>
           {resolution?.status === "loaded" && (
             <InputActivity
+              key={JSON.stringify([
+                bindings.identity,
+                bindings.nodeId,
+                bindings.person.id,
+                resolution.target,
+              ])}
               stopTarget={stopTarget}
               ui={ui}
               connection={bindings}
               target={resolution.target}
               page={inputs}
+              entries={history?.status === "loaded" ? history.snapshot.entries : []}
+              locate={(source) => void locate(source)}
               setPage={setInputs}
               revision={refresh}
               running={running}

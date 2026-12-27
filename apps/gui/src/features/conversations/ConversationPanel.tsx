@@ -108,6 +108,8 @@ export function ConversationPanel({
   subtitle,
   trigger,
   initialFocus,
+  onBack,
+  detail,
   onClose,
   children,
   actions,
@@ -119,6 +121,8 @@ export function ConversationPanel({
   subtitle?: string;
   trigger: RefObject<HTMLButtonElement | null>;
   initialFocus?: RefObject<HTMLInputElement | null>;
+  onBack?: () => void;
+  detail?: ReactNode;
   onClose(): void;
   children: ReactNode;
   actions?: ReactNode;
@@ -130,6 +134,7 @@ export function ConversationPanel({
   const toolbar = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
   const dismissHidden = useEffectEvent(onClose);
+  const split = !!detail;
   const place = useCallback(
     (move?: Point) => {
       const node = box.current,
@@ -154,7 +159,7 @@ export function ConversationPanel({
           `${Math.max(96, top + height + inset - anchor.bottom - 4)}px`,
         );
       }
-      node.style.width = `${compact ? width : Math.min(width, kind === "search" ? 380 : 480)}px`;
+      node.style.width = `${compact ? width : Math.min(width, kind === "search" ? 380 : split && width >= 760 ? 840 : 480)}px`;
       // On small screens reserve reading space; keep the header above the scrolling contents.
       node.style.maxHeight = `${Math.min(height, Math.max(96, height * (compact ? 0.66 : 0.76)))}px`;
       const rect = node.getBoundingClientRect();
@@ -168,7 +173,7 @@ export function ConversationPanel({
       node.style.top = `${y}px`;
       if (move && !compact) positions.current[kind] = { x, y };
     },
-    [kind, positions, trigger],
+    [kind, positions, trigger, split],
   );
   useLayoutEffect(() => {
     const node = box.current,
@@ -214,6 +219,11 @@ export function ConversationPanel({
     trigger.current?.focus({ preventScroll: true });
   }
   if (!layer) return null;
+  const body = (
+    <div className="conversation-panel-body" tabIndex={-1}>
+      {children}
+    </div>
+  );
   return createPortal(
     <dialog
       open
@@ -230,7 +240,8 @@ export function ConversationPanel({
         if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          if (onBack) onBack();
+          else close();
         }
       }}
     >
@@ -317,9 +328,14 @@ export function ConversationPanel({
           <ComposerIcon name="close" />
         </button>
       </div>
-      <div className="conversation-panel-body" tabIndex={-1}>
-        {children}
-      </div>
+      {kind === "history" ? (
+        <div className="input-columns" data-detail={split || undefined}>
+          {body}
+          {detail}
+        </div>
+      ) : (
+        body
+      )}
       {footer && <footer className="conversation-panel-footer">{footer}</footer>}
     </dialog>,
     layer,

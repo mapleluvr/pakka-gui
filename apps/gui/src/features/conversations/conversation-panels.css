@@ -146,6 +146,119 @@
   color: var(--app-text);
   font-family: var(--font-family-mono, monospace);
 }
+.draft-adoption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.draft-adoption p {
+  margin: 0;
+}
+.draft-adoption button {
+  flex: none;
+  min-height: 44px;
+}
+.input-columns {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.input-columns[data-detail] > .conversation-panel-body {
+  display: none;
+}
+@media (min-width: 784px) {
+  .input-columns[data-detail] {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: 8px;
+  }
+  .input-columns[data-detail] > .conversation-panel-body {
+    display: grid;
+  }
+  .input-receipt[data-selected] {
+    background: var(--color-background-muted);
+    border-radius: 12px;
+    padding: 12px;
+  }
+}
+.input-columns .reader-action,
+.work-back,
+.work-inspection summary {
+  min-height: 44px;
+}
+.inspect-work,
+.work-back,
+.work-pages .reader-action {
+  padding-inline: 12px;
+  font-weight: 550;
+}
+.work-inspection {
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.work-inspection > header,
+.work-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.work-inspection > header {
+  font-size: 0.9375rem;
+}
+.work-inspection .input-preview {
+  color: var(--app-muted);
+  font-size: inherit;
+}
+.work-summary {
+  margin-block: 12px 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-background-muted);
+}
+.work-summary > strong {
+  font-size: 1rem;
+}
+.work-summary p {
+  margin: 4px 0 0;
+}
+.work-inspection summary {
+  padding-block: 12px 6px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.work-inspection ol {
+  padding: 0;
+  list-style: none;
+}
+.work-inspection li {
+  padding-block: 8px;
+}
+.work-inspection .work-result {
+  color: var(--app-text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding-inline: 10px;
+  background: var(--color-background-muted);
+}
+.work-inspection dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.work-inspection .panel-details dl {
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-inspection small {
+  display: block;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
 .input-receipts {
   list-style: none;
   margin: 0;

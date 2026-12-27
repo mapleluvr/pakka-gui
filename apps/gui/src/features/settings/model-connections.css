@@ -31,10 +31,13 @@
       .astryx-selector button,
       .astryx-selector-search button
     )
-  ),
-.model-settings .mc-chips button[aria-pressed="true"] {
+  ) {
   background: var(--color-background-muted);
   border-color: var(--app-accent);
+}
+.model-settings .mc-chips button[aria-pressed="true"] {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
 }
 .model-settings button:not(.astryx-button):disabled {
   opacity: 0.55;

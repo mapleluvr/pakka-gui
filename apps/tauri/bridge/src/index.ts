@@ -159,7 +159,22 @@ export interface GuiHostManagement {
   connect(nodeId: string, sessionId: string, identity: IdentityBinding): Promise<ManagementBinding>;
   request(nodeId: string, sessionId: string, body: Record<string, unknown>): Promise<unknown>;
 }
+/** Reference an event from the active login. The native host retrieves its destination. */
+export interface ProviderLinkRef {
+  flowId: string;
+  provider: string;
+  type: "api_key" | "oauth";
+  kind: "auth_url" | "device_code" | "info";
+  eventIndex: number;
+  linkIndex?: number;
+  digest: number[];
+}
 export interface GuiNativeHost {
+  openProviderLink?(
+    nodeId: string,
+    identity: IdentityBinding,
+    link: ProviderLinkRef,
+  ): Promise<void>;
   readonly management?: GuiHostManagement;
   readonly local?: GuiLocalSupervisor;
   approveEndpoint(nodeId: string, endpoint: string): Promise<void>;
@@ -231,6 +246,24 @@ export function createTauriNativeHost(ipc: NativeIpc): GuiNativeHost {
     parsePairUri: (uri) => call("gui_pair_uri_parse", { uri }),
     previewCapture: (id) => call("gui_pair_uri_parse", { id }),
     exchange: (id, endpoint) => call("gui_exchange_and_vault_token", { id, endpoint }),
+    async openProviderLink(nodeId, identity, link) {
+      const bound = checkedIdentity(identity, nodeId);
+      if (!bound?.personId || !bound.serverId) throw Error("INVALID_INPUT");
+      const { flowId, provider, type, kind, eventIndex, linkIndex, digest } = link;
+      return call<void>("gui_open_provider_link", {
+        nodeId,
+        identity: bound,
+        link: {
+          flowId,
+          provider,
+          type,
+          kind,
+          eventIndex,
+          digest,
+          ...(linkIndex === undefined ? {} : { linkIndex }),
+        },
+      });
+    },
     async request(nodeId, method, path, body, identity) {
       return reply("gui_native_request", {
         nodeId,

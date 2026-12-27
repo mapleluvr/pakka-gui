@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { discoveryFailure, catalogFilter } from "./providerCatalog.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ModelCatalogItem, ProviderAccount } from "@pakka/protocol/webui";
 import { record, type Json } from "./modelFields.js";
 import type { Target } from "./connectionDraft.js";
@@ -89,6 +90,7 @@ export function ProviderOverview({
     overrides = record(config.modelOverrides);
   const [filter, search] = useState(""),
     [source, setSource] = useState("all"),
+    [refreshed, setRefreshed] = useState(false),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const [discovered, setDiscovered] = useState<readonly string[] | null>(null),
@@ -101,12 +103,31 @@ export function ProviderOverview({
     active.current = ctl;
     return () => ctl.abort();
   }, [c, provider]);
+  // A preview belongs to one account snapshot. A late discovery must never feed another account.
+  const discovery = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const ctl = new AbortController();
+    discovery.current = ctl;
+    setMessage("");
+    setDiscovered(null);
+    setSelected(new Set());
+    if (!identityKnown) setRefreshed(false);
+    return () => ctl.abort();
+  }, [c, provider, account, identityKnown]);
   async function request(discover: boolean) {
-    if (refreshing.current || !active.current) return;
+    if (refreshing.current || !active.current || (discover && (!identityKnown || locked))) return;
     refreshing.current = true;
     setBusy(true);
     setMessage("");
-    const signal = AbortSignal.any([active.current.signal, c.signal]);
+    const lifetime = active.current.signal;
+    const signal = AbortSignal.any([
+      lifetime,
+      c.signal,
+      ...(discover && discovery.current ? [discovery.current.signal] : []),
+    ]);
+    setDiscovered(null);
+    setSelected(new Set());
+    if (!discover) setRefreshed(false);
     try {
       if (discover) {
         const result = await c.services.request(
@@ -115,7 +136,7 @@ export function ProviderOverview({
         );
         signal.throwIfAborted();
         setDiscovered([...new Set(result.ids)]);
-        setSelected(new Set());
+        if (!result.ids.length) setMessage("提供商此次未列出模型。主机目录保持不变。");
       } else {
         const r = await c.services.request(
           { op: "model-catalog.refresh", provider, allowNetwork: true },
@@ -124,18 +145,18 @@ export function ProviderOverview({
         signal.throwIfAborted();
         if (r.status !== "ready") throw Error();
         updated();
-        setMessage("已刷新 Pi 目录。");
+        setRefreshed(true);
       }
-    } catch {
+    } catch (reason) {
       if (!signal.aborted)
         setMessage(
           discover
-            ? "未能获取列表，请检查提供商的模型列表接口、连接地址和凭据。"
+            ? discoveryFailure(reason, account)
             : "目录更新未确认，保留上次读取的目录和本机设置。",
         );
     } finally {
       refreshing.current = false;
-      if (!signal.aborted) setBusy(false);
+      if (!lifetime.aborted) setBusy(false);
     }
   }
   type Row = {
@@ -176,15 +197,13 @@ export function ProviderOverview({
   const selection = [...selected].filter((id) => fresh.includes(id));
   const canMerge =
     custom && !locked && !busy && typeof config.api === "string" && !!config.api.trim();
+  const query = catalogFilter(provider, filter);
   const filtered = list.filter(
     (r) =>
       (!builtin ||
         source === "all" ||
         (source === "override" ? r.layer === "override" : r.layer === "new-override")) &&
-      [r.id, r.values.name, r.item?.name]
-        .join(" ")
-        .toLowerCase()
-        .includes(filter.trim().toLowerCase()),
+      [r.id, r.values.name, r.item?.name].join(" ").toLowerCase().includes(query),
   );
   return (
     <article className="flow provider-overview">
@@ -215,7 +234,9 @@ export function ProviderOverview({
         />
         <Button
           label="获取提供商模型列表"
-          isDisabled={locked || busy || !c.serviceFeatures.includes("provider-models.list")}
+          isDisabled={
+            locked || busy || !identityKnown || !c.serviceFeatures.includes("provider-models.list")
+          }
           onClick={() => void request(true)}
         />
         {identityKnown && (
@@ -236,7 +257,7 @@ export function ProviderOverview({
             <Button
               key={value}
               label={label!}
-              variant="ghost"
+              variant={source === value ? "secondary" : "ghost"}
               aria-pressed={source === value}
               onClick={() => setSource(value!)}
             />
@@ -246,14 +267,27 @@ export function ProviderOverview({
       {!c.serviceFeatures.includes("provider-models.list") && (
         <small>此节点需更新 Pakka 后才能获取提供商模型列表。</small>
       )}
-      {message && <p role="status">{message}</p>}
-      {discovered && (
+      {message ? (
+        <p role="status">{message}</p>
+      ) : (
+        refreshed &&
+        builtin &&
+        catalogReady &&
+        !busy && <p role="status">Pi 目录已刷新 · {byId.size} 个聊天模型</p>
+      )}
+      {discovered && discovered.length > 0 && (
         <section className="mc-discovery flow compact" aria-label="端点发现预览">
-          <h3>端点发现预览</h3>
+          <div className="directory-heading">
+            <h3>端点发现预览</h3>
+            <Button label="收起预览" variant="ghost" onClick={() => setDiscovered(null)} />
+          </div>
           <p>
-            端点返回 {discovered.length} · 已在目录 {discovered.length - fresh.length} · 新发现{" "}
-            {fresh.length}
+            端点返回 {discovered.length} · 已在目录或本地配置 {discovered.length - fresh.length} ·
+            新发现 {fresh.length}
           </p>
+          {builtin && (
+            <p>在线列表仅供核对。请刷新 Pi 目录，主机载入聊天模型定义后才能在对话中选择。</p>
+          )}
           {custom && (
             <>
               <div className="actions">
@@ -370,12 +404,18 @@ export function ProviderOverview({
         })}
       </div>
       {!filtered.length && (
-        <p>
+        <p role="status">
           {!custom && !catalogReady
             ? catalogReady === undefined
               ? "正在读取目录…"
-              : "目录暂不可读，本地无匹配项。"
-            : "没有匹配的模型。"}
+              : "目录暂不可读，本地无匹配项。请重新读取配置。"
+            : builtin && source !== "all"
+              ? "当前筛选没有匹配的模型，请切换到「全部」。"
+              : builtin && query
+                ? refreshed
+                  ? "刷新后仍无匹配。请核对模型 ID 和主机版本。"
+                  : "主机目录中没有匹配的模型。请核对模型 ID，或刷新 Pi 目录。"
+                : "没有匹配的模型。"}
         </p>
       )}
       {filtered.length > limit && (

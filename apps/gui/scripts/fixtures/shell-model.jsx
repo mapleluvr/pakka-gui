@@ -38,6 +38,7 @@ let pendingReceipt;
 let credentialMode;
 let nextRead;
 const authCalls = [];
+let demoReplies, browserFlow;
 let prepareBarrier;
 const credentialRows = [
   { provider: "custom", apiKey: true, headerNames: ["X-Tenant"], headersEditable: true },
@@ -81,11 +82,14 @@ async function providerAccountFetch(_url, init) {
       throw Error("unexpected account command");
     authCalls.push(command.op);
     if (command.op === "auth.prepare") await prepareBarrier;
-    const flow = {
+    if (browserFlow && command.op === "auth.start") browserFlow.phase = "waiting";
+    if (browserFlow && command.op === "auth.cancel") browserFlow.phase = "unconfirmed";
+    if (browserFlow && command.op === "auth.answer") browserFlow.phase = "complete";
+    const flow = browserFlow ?? {
       id: "login",
       provider: "openai",
       type: "api_key",
-      phase: "waiting",
+      phase: command.op === "auth.prepare" ? "prepared" : "waiting",
       events: [],
       prompt: { type: "password", id: "question", message: "账户 API Key" },
     };
@@ -151,7 +155,28 @@ const connection = {
               load,
             },
           };
+        case "model-catalog.refresh":
+          return { status: "ready" };
         case "model-catalog.read":
+          if (demoReplies && request.query.provider === "openai")
+            return {
+              page: {
+                status: "ready",
+                revision: "catalog-2",
+                models: [
+                  {
+                    id: "test-chat",
+                    name: "Chat model",
+                    provider: "openai",
+                    type: "chat",
+                    api: "openai-responses",
+                    input: ["text"],
+                    parameters: {},
+                  },
+                ],
+                nextOffset: null,
+              },
+            };
           return {
             page: {
               status: "ready",
@@ -176,6 +201,12 @@ const connection = {
             },
           };
         case "provider-models.list":
+          if (demoReplies) {
+            const action = demoReplies.shift();
+            if (typeof action === "string")
+              throw new PocketRemoteError(action, "fixture-only error detail");
+            return { ids: action ?? [] };
+          }
           return { ids: ["model-one", "discovered-a", "discovered-a", "discovered-b"] };
         case "model-connections.validate":
           if (request.change.credentials && credentialMode === "refused")
@@ -337,6 +368,35 @@ function Fixture() {
         window.continueLogin = resolve;
       });
     },
+    loginExample() {
+      const redirect = "http://127.0.0.1:1455/auth/callback";
+      browserFlow = {
+        id: "simulated",
+        provider: "openai",
+        type: "oauth",
+        phase: "prepared",
+        prompt: { type: "manual_code", id: "fixture", message: "Redirect", placeholder: redirect },
+        events: [
+          {
+            type: "auth_url",
+            url:
+              "https://auth.openai.com/api/accounts/authorize?state=fixture&redirect_uri=" +
+              encodeURIComponent(redirect),
+          },
+        ],
+      };
+      connection.hostBridge = {
+        openProviderLink: async () => {
+          authCalls.push("simulated.open");
+        },
+      };
+      this.catalogExample();
+      this.credentials();
+    },
+    catalogExample() {
+      demoReplies = [["test-chat", "future-chat", "future-chat"], "UNSUPPORTED", "CONFLICT", []];
+      this.builtinFirst("oauth");
+    },
     builtinFirst(stored = false) {
       documentValue.providers = { openai: {}, ...documentValue.providers };
       accounts = async () => [
@@ -345,8 +405,12 @@ function Fixture() {
           name: "OpenAI",
           builtin: true,
           configured: true,
-          ...(stored ? { source: "stored", stored: "api_key" } : { source: "models_json_key" }),
-          methods: [{ type: "api_key", name: "API Key" }],
+          ...(stored
+            ? { source: "stored", stored: stored === "oauth" ? "oauth" : "api_key" }
+            : { source: "models_json_key" }),
+          methods: browserFlow
+            ? [{ type: "oauth", name: "ChatGPT" }]
+            : [{ type: "api_key", name: "API Key" }],
         },
         custom,
       ];

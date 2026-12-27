@@ -616,7 +616,7 @@ function ScopedComposer({
       )}
       {needsAdoption && (
         <section className="draft-adoption" role="status">
-          <p>同文消息已送达。请先修改或确认保留。</p>
+          <p>草稿含已送达的消息。请先修改或确认保留。</p>
           <Button
             label="保留为新草稿"
             variant="ghost"

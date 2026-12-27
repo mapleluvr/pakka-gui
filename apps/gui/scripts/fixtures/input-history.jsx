@@ -98,7 +98,7 @@ const entries = [
 
 function result(command, status) {
   const { target, receiptId, cursor } = command;
-  const done = receiptId === "receipt-0";
+  const done = receiptId === "receipt-0" || probe.phase?.status === "done";
   const unresolved = !done && status !== "local";
   const workId = "work-" + receiptId,
     revision = "revision-1",
@@ -128,10 +128,11 @@ function result(command, status) {
         status: "found",
         workId,
         revision,
-        entryId: done ? "user-0" : "user-1",
+        entryId: receiptId === "receipt-0" ? "user-0" : (probe.phase?.entryId ?? "user-1"),
         unresolved,
-        eligibility:
-          status === "local"
+        eligibility: probe.limit
+          ? { status: "denied", reason: probe.limit }
+          : status === "local"
             ? { status: "continue", reason: "local-refusal" }
             : { status: "denied", reason: done ? "settled" : "unresolved" },
         attemptCount: attempts.length,
@@ -145,6 +146,31 @@ function result(command, status) {
 const probe = (window.workProbe = {
   entries,
   items,
+  parts(kind = "full") {
+    const m = entries[2].messages[0];
+    entries[1].messages[0].content[0].name = m.toolName = "codemode";
+    m.isError = true;
+    const parts = [
+      "Script failed\nWall time 1.2 seconds\nOutput:\n",
+      "中间输出",
+      "Script error:\n检查未通过",
+    ];
+    m.content = parts.slice(0, kind === "title" ? 1 : 3).map((text, i) => ({
+      type: "text",
+      text,
+      contentReference:
+        kind === "gap" && i === 1
+          ? undefined
+          : {
+              ...m.contentReference,
+              id: "part-" + i,
+              path: "content/" + i,
+              revision: "v1",
+              byteLength: new TextEncoder().encode(text).length,
+            },
+    }));
+    delete m.contentReference;
+  },
   calls: [],
   mode: "found",
   deferred: [],
@@ -191,16 +217,50 @@ const connection = {
               },
             },
           };
+        case "resource.content": {
+          const parts = entries[2].messages[0].content;
+          const part =
+            Array.isArray(parts) && parts.find((p) => p.contentReference?.id === c.content.id);
+          if (!part || c.range.offset !== 0) throw Error("missing result part");
+          const bytes = new TextEncoder().encode(part.text);
+          const nextOffset = Math.min(bytes.length, c.range.length);
+          return {
+            kind: "resource-content",
+            reference: c.reference,
+            chunk: {
+              reference: c.content,
+              offset: 0,
+              nextOffset,
+              complete: nextOffset === bytes.length,
+              text: new TextDecoder().decode(bytes.slice(0, nextOffset)),
+            },
+          };
+        }
         case "input.history":
-          return { page: { items } };
+          return {
+            page: {
+              items: probe.phase
+                ? items.map((item, i) =>
+                    i === 1
+                      ? {
+                          ...item,
+                          receipt: { ...item.receipt, entryId: undefined, ...probe.phase },
+                        }
+                      : item,
+                  )
+                : items,
+            },
+          };
         case "conversation-configuration.read":
           return {
             view: { configuration: { ref: target, current: {}, canConfigure: false }, presets: [] },
           };
         case "primary-work.read": {
           if (probe.mode === "stale" && c.cursor) return result(c, "stale");
-          if (probe.mode === "hold")
-            return new Promise((resolve) => probe.deferred.push(() => resolve(result(c, "found"))));
+          if (probe.mode === "hold") {
+            const snapshot = result(c, "found");
+            return new Promise((resolve) => probe.deferred.push(() => resolve(snapshot)));
+          }
           if (probe.mode === "denied")
             throw new PocketRemoteError("FORBIDDEN", "denied", "fixture");
           if (probe.mode === "offline") throw new TypeError("offline");

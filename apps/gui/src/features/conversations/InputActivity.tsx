@@ -364,7 +364,15 @@ export function InputActivity({
           detail={
             inspected && (
               <WorkInspection
-                key={JSON.stringify([inspected.receipt.id, inspected.receipt.target])}
+                key={JSON.stringify([
+                  inspected.receipt.id,
+                  inspected.receipt.requestId,
+                  inspected.receipt.target.sessionId,
+                  inspected.receipt.target.conversationId,
+                  inspected.receipt.target.profile,
+                  inspected.receipt.target.key,
+                  inspected.receipt.target.incarnation,
+                ])}
                 ui={ui}
                 connection={connection}
                 item={inspected}

@@ -166,3 +166,60 @@ test("IME and key repeat do not send, a deliberate Enter does; direct unanswered
     assert.equal(await evaluate(box + ".value"), "");
   }, options);
 });
+
+for (const legacy of [false, true]) {
+  test(
+    "shared appends cannot authorize resending " +
+      (legacy ? "an ambiguous restored draft" : "the pending original"),
+    async () => {
+      await withShellModelBrowser(async (browser) => {
+        const { evaluate, wait } = browser;
+        if (legacy) await evaluate("inputProbe.legacy()");
+        else await lose(browser);
+        await wait("!!inputProbe.reply");
+        await evaluate("inputProbe.share('B');inputProbe.reply=null;inputProbe.mount()");
+        await wait(
+          "document.querySelector('.workspace')?.dataset.generation==='" + (legacy ? 3 : 2) + "'",
+        );
+        await confirm(browser);
+        await enter(browser);
+        const initial = legacy ? 0 : 1;
+        assert.equal(await evaluate("inputProbe.writes.length"), initial);
+        assert.equal(await evaluate(box + ".value"), "A\n\nB");
+        await evaluate("inputProbe.share('C')");
+        await enter(browser);
+        assert.equal(await evaluate("inputProbe.writes.length"), initial);
+        assert.equal(await evaluate(box + ".value"), "A\n\nB\n\nC");
+        if (legacy) await evaluate(retained + ".click()");
+        else await type(browser, "B 和 C");
+        assert.equal(await evaluate("inputProbe.writes.length"), initial);
+        await enter(browser);
+        await wait("inputProbe.writes.length===" + (initial + 1));
+        assert.equal(
+          await evaluate("inputProbe.writes.at(-1).input.text"),
+          legacy ? "A\n\nB\n\nC" : "B 和 C",
+        );
+      }, options);
+    },
+  );
+}
+test("ordinary edits and independent shared drafts stay sendable", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await lose(browser);
+    await type(browser, "B");
+    await type(browser, "A");
+    await evaluate("inputProbe.share('C')");
+    await confirm(browser);
+    await evaluate("inputProbe.direct='done'");
+    await enter(browser);
+    await wait(box + ".value===''");
+    await evaluate("inputProbe.share('D')");
+    await enter(browser);
+    assert.deepEqual(await evaluate("inputProbe.writes.map(c=>c.input.text)"), [
+      "A",
+      "A\n\nC",
+      "D",
+    ]);
+  }, options);
+});

@@ -11,6 +11,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 import { inputStatus } from "./input-labels.js";
 import { ReadingIcon } from "./ReadingIcons.js";
+import { codeEnvelope } from "./codemode-preview.js";
 
 type Row = ConversationInputHistory["items"][number];
 type Result = WebUiResults["primary-work.read"];
@@ -45,8 +46,8 @@ const conditions: Record<Found["eligibility"]["reason"], string> = {
   "input-limit": "输入超限，当前不能直接继续。",
   "route-changed": "模型路由已变化。",
   unresolved: "尚不能确认上次尝试的结果。",
-  queue: "队列中还有输入。",
-  active: "工作仍在进行。",
+  queue: "对话中有输入在排队，未指明是哪条输入。",
+  active: "对话中有工作正在进行，未指明是哪项工作。",
   stale: "工作位置已变化。",
   incomplete: "工作记录不完整。",
   settled: "本次工作已结束。",
@@ -93,65 +94,71 @@ export function WorkInspection({
   connection: PakkaConnection;
   item: Row;
 }) {
-  const [query, setQuery] = useState<Query>({});
-  const [loaded, setLoaded] = useState<Load>();
+  const stamp = JSON.stringify([item.receipt.status, item.receipt.entryId]);
+  const [{ stamp: observed, query, loaded }, setView] = useState<{
+    stamp: string;
+    query: Query;
+    loaded?: Load;
+  }>({ stamp, query: {} });
   const region = useRef<HTMLElement>(null);
-  const read = useEffectEvent(async (current: Query, signal: AbortSignal) => {
-    const { id, target } = item.receipt;
-    const result = await connection.services.request(
-      {
-        op: "primary-work.read",
-        target,
-        receiptId: id,
-        ...current,
-      },
-      { signal },
-    );
-    if (signal.aborted) return;
-    if (!matches(result, item, current)) {
-      setLoaded({ message: "工作记录与原输入或查看范围不符。请返回输入清单重新核对。" });
-      return;
-    }
-    const page = result.inspection;
-    switch (page.status) {
-      case "found":
-        setLoaded({ page });
-        return;
-      case "stale":
-        // At most one restart. Never mix a stale page with the new history.
-        if (current.cursor) setQuery({ workId: current.workId });
-        else setLoaded({ message: "原工作记录已变化，请返回输入清单重新核对。" });
-        return;
-      case "unlinked":
-        setLoaded({ message: "尚未找到关联工作。输入可能仍在排队，或原记录缺少关联。" });
-        return;
-      case "unavailable":
-        setLoaded({ message: "当前来源无法核对这条输入的工作。仍可查看输入回执。" });
-    }
-  });
+  const page = loaded && "page" in loaded ? loaded.page : null;
+  const workId = page?.workId ?? query.workId;
+  // A receipt can move from queued to placed to answered without changing its ID.
+  // Discard the old page before painting the new status, but retain a known work.
+  if (stamp !== observed) setView({ stamp, query: workId ? { workId } : {} });
+
+  const read = useEffectEvent(
+    async (current: Query, signal: AbortSignal): Promise<Load | "restart"> => {
+      const { id, target } = item.receipt;
+      const result = await connection.services.request(
+        { op: "primary-work.read", target, receiptId: id, ...current },
+        { signal },
+      );
+      if (!matches(result, item, current))
+        return { message: "工作记录与原输入或查看范围不符。请返回输入清单重新核对。" };
+      const next = result.inspection;
+      switch (next.status) {
+        case "found":
+          return { page: next };
+        case "stale":
+          // At most one restart. Never mix a stale page with the new history.
+          return current.cursor
+            ? "restart"
+            : { message: "原工作记录已变化，请返回输入清单重新核对。" };
+        case "unlinked":
+          return { message: "尚未找到关联工作。输入可能仍在排队，或原记录缺少关联。" };
+        case "unavailable":
+          return { message: "当前来源无法核对这条输入的工作。仍可查看输入回执。" };
+      }
+    },
+  );
   useEffect(() => {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, requestSignal(ui.signal, connection)]);
-    setLoaded(undefined);
+    function finish(result: Load | "restart") {
+      if (signal.aborted) return;
+      setView((current) => {
+        if (current.query !== query) return current;
+        return result === "restart"
+          ? { stamp: current.stamp, query: { workId: query.workId } }
+          : { ...current, loaded: result };
+      });
+    }
     if (region.current) region.current.scrollTop = 0;
-    void read(query, signal).catch((error) => {
-      if (!signal.aborted)
-        setLoaded({
-          message:
-            error instanceof PocketRemoteError && error.code === "UNSUPPORTED"
-              ? "当前主机不支持查看工作。仍可查看输入回执。"
-              : describeFailure(error, "read"),
-        });
-    });
+    void read(query, signal).then(finish, (error) =>
+      finish({
+        message:
+          error instanceof PocketRemoteError && error.code === "UNSUPPORTED"
+            ? "当前主机不支持查看工作。仍可查看输入回执。"
+            : describeFailure(error, "read"),
+      }),
+    );
     return () => controller.abort();
   }, [ui, connection, query]);
-  const page = loaded && "page" in loaded ? loaded.page : null;
-  const workId = page?.workId ?? query.workId;
   function request(cursor?: Result["cursor"]) {
-    if (!loaded || !workId) return;
+    if (!loaded) return;
     region.current?.focus({ preventScroll: true });
-    setLoaded(undefined);
-    setQuery({ workId, ...(cursor ? { cursor } : {}) });
+    setView({ stamp, query: workId ? { workId, ...(cursor ? { cursor } : {}) } : {} });
   }
   return (
     <section className="work-inspection" aria-label="工作记录" ref={region} tabIndex={-1}>
@@ -163,7 +170,7 @@ export function WorkInspection({
           aria-label="重新核对工作"
           title="重新核对工作"
           disabled={!loaded}
-          onClick={() => (workId ? request() : setQuery({}))}
+          onClick={() => request()}
         >
           <ReadingIcon name={loaded ? "refresh" : "processing"} />
         </button>
@@ -182,6 +189,7 @@ export function WorkInspection({
         <>
           <WorkEvidence
             page={page}
+            status={item.receipt.status}
             earlier={!!query.cursor}
             entries={entries}
             locate={locate}
@@ -216,7 +224,15 @@ type Target = Row["receipt"]["target"];
 function resultLocations(entries: Location["entries"], target: Target) {
   const { sessionId, conversationId } = target;
   const calls = new Map<string, string | null>();
-  const results = new Map<string, { source: EntryRef; name: string } | null>();
+  const results = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      failed: boolean;
+      parts: { title: boolean; source?: EntryRef }[];
+    } | null
+  >();
   for (const entry of entries) {
     if (
       entry.conversationId !== conversationId ||
@@ -230,25 +246,44 @@ function resultLocations(entries: Location["entries"], target: Target) {
       }
       if (message.role !== "toolResult" || !message.toolCallId) continue;
       const id = message.toolCallId;
-      const ref =
-        typeof message.content === "string"
-          ? message.contentReference
-          : message.content.find((p) => p.type === "text")?.contentReference;
-      if (
-        !calls.get(id) ||
-        results.has(id) ||
-        ref?.source !== "entry" ||
-        ref.encoding !== "text" ||
-        ref.entryId !== entry.id ||
-        ref.callId !== id ||
-        (ref.sourceConversationId ?? conversationId) !== conversationId
-      ) {
+      if (!calls.get(id) || results.has(id)) {
         results.set(id, null);
         continue;
       }
+      const name = message.toolName ?? "工具";
+      const failed = Boolean(message.isError);
+      const parts =
+        typeof message.content === "string"
+          ? [
+              {
+                type: "text" as const,
+                text: message.content,
+                contentReference: message.contentReference,
+              },
+            ]
+          : message.content;
+      const titled = name === "codemode" && !!codeEnvelope(parts, failed);
       results.set(id, {
-        name: message.toolName ?? "工具",
-        source: { kind: "tool-result", sessionId, conversationId, content: ref },
+        id,
+        name,
+        failed,
+        parts: parts.map((part, index) => {
+          const title = titled && index === 0;
+          const ref = part.contentReference;
+          if (
+            part.type !== "text" ||
+            ref?.source !== "entry" ||
+            ref.encoding !== "text" ||
+            ref.entryId !== entry.id ||
+            ref.callId !== id ||
+            (ref.sourceConversationId ?? conversationId) !== conversationId
+          )
+            return { title };
+          return {
+            title,
+            source: { kind: "tool-result", sessionId, conversationId, content: ref },
+          };
+        }),
       });
     }
   }
@@ -261,16 +296,28 @@ function WorkEvidence({
   earlier,
   entries,
   target,
+  status,
   locate,
-}: Location & { page: Found; earlier: boolean; target: Target }) {
+}: Location & { page: Found; earlier: boolean; target: Target; status: Row["receipt"]["status"] }) {
   const locations = useMemo(() => resultLocations(entries, target), [entries, target]);
   const last = page.attempts.at(-1);
   const groups = page.toolGroups;
+  const reason = page.eligibility.reason;
+  const conversationLimit = reason === "active" || reason === "queue";
   return (
     <>
       <div className="work-summary" role="status">
-        <strong>{page.unresolved ? "结果未决" : conditions[page.eligibility.reason]}</strong>
-        {page.unresolved && <p>{conditions[page.eligibility.reason]} 请勿据此重复发送。</p>}
+        <strong>
+          {page.unresolved
+            ? "结果未决"
+            : conversationLimit
+              ? "本条输入 · " + inputStatus[status]
+              : conditions[reason]}
+        </strong>
+        {page.unresolved && (
+          <p>{conversationLimit ? conditions.unresolved : conditions[reason]} 请勿据此重复发送。</p>
+        )}
+        {conversationLimit && <p>{conditions[reason]}</p>}
         <p>
           共 {page.attemptCount} 次尝试 · {page.groupCount} 组工具
         </p>
@@ -287,24 +334,44 @@ function WorkEvidence({
         <p>「已配对」表示调用均有回执。请查看原结果确认是否成功。</p>
         <ol>
           {groups.map((g) => {
-            const links = locations(g.entryId);
+            const receipts = locations(g.entryId);
             return (
               <li key={g.position}>
                 第 {g.position} 组 · {g.resultCount} 条回执 · {g.complete ? "已配对" : "配对不全"}
                 <small className="identifier">调用位置 {g.entryId}</small>
-                {links.length <= g.resultCount &&
-                  links.map(({ name, source }) => (
-                    <button
-                      key={source.content.id}
-                      type="button"
-                      className="reader-action work-result"
-                      aria-label={`查看 ${name} 结果 · 第 ${g.position} 组 · ${source.content.callId}`}
-                      onClick={() => locate(source)}
-                    >
-                      查看 {name} 结果
-                    </button>
+                {receipts.length <= g.resultCount &&
+                  receipts.map(({ id, name, failed, parts }) => (
+                    <div key={id} className="work-result-parts">
+                      {failed && <small>{name} 报告失败</small>}
+                      {!parts.length && <small>当前历史页没有结果片段。</small>}
+                      {parts.length === 1 && parts[0]?.title && (
+                        <small>只有标题，未见输出正文。</small>
+                      )}
+                      {parts.map(({ source, title }, index) => {
+                        const label = title
+                          ? "标题"
+                          : parts.length === 1
+                            ? "结果"
+                            : "第 " + (index + 1) + " 段";
+                        return source ? (
+                          <button
+                            key={index}
+                            type="button"
+                            className="reader-action work-result"
+                            aria-label={`查看 ${name} ${label} · 第 ${g.position} 组 · ${id}`}
+                            onClick={() => locate(source)}
+                          >
+                            查看 {name} {label}
+                          </button>
+                        ) : (
+                          <small key={index}>
+                            {name} {label} · 当前页无法定位原文。
+                          </small>
+                        );
+                      })}
+                    </div>
                   ))}
-                {links.length !== g.resultCount && <small>当前历史页无法定位全部结果。</small>}
+                {receipts.length !== g.resultCount && <small>当前历史页无法定位全部结果。</small>}
               </li>
             );
           })}

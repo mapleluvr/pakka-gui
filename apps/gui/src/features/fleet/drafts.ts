@@ -7,7 +7,9 @@ type Listener = (shared: boolean) => void;
 function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
   const listeners = new Set<Listener>();
   let revision = 0;
-  let binding: { requestId: string; revision: number; submittedHere: boolean } | undefined;
+  // Shared delivery updates the rendered buffer but cannot grant consent to resend its prefix.
+  let edit = 0;
+  let binding: { requestId: string; edit: number; submittedHere: boolean } | undefined;
   let ambiguous = false;
 
   function publish(shared = false) {
@@ -18,7 +20,10 @@ function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
     const current = store.get(key);
     if (text === current.draft) return;
     store.set(key, { ...current, draft: text });
-    ambiguous = false;
+    if (!shared) {
+      edit++;
+      ambiguous = false;
+    }
     publish(shared);
   }
   return {
@@ -29,19 +34,20 @@ function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
     },
     save,
     submitted(requestId: string) {
-      binding = { requestId, revision, submittedHere: true };
+      binding = { requestId, edit, submittedHere: true };
     },
     observe(requestId: string) {
-      if (binding?.requestId !== requestId) binding = { requestId, revision, submittedHere: false };
+      if (binding?.requestId !== requestId) binding = { requestId, edit, submittedHere: false };
     },
     accepted(requestId: string, text: string) {
-      if (binding?.requestId !== requestId || binding.revision !== revision) return;
-      const submittedHere = binding.submittedHere;
+      if (binding?.requestId !== requestId) return;
+      const submitted = binding;
       binding = undefined;
-      if (!text || store.get(key).draft !== text) return;
-      if (submittedHere) save("");
-      else {
-        // A restored request with matching text could equally be a later rewrite.
+      if (submitted.edit !== edit || !text) return;
+      const draft = store.get(key).draft;
+      if (submitted.submittedHere && draft === text) save("");
+      else if (draft === text || draft.startsWith(text + "\n\n")) {
+        // Keep both the received message and any shares until an explicit edit or adoption.
         ambiguous = true;
         publish();
       }

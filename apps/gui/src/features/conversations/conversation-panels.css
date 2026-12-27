@@ -239,6 +239,13 @@
 .work-inspection li {
   padding-block: 8px;
 }
+.work-inspection .work-result-parts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block: 4px;
+}
 .work-inspection .work-result {
   color: var(--app-text);
   max-width: 100%;

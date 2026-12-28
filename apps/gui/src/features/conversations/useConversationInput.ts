@@ -1,5 +1,6 @@
 import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { DraftBuffer } from "../fleet/drafts.js";
 import { receiptFeedback } from "./input-labels.js";
 import { PocketRemoteError, type AgentRef, type PocketInputReceipt } from "@pakka/client/pocket";
 import { decodeOriginalConversationInput } from "@pakka/protocol/webui";
@@ -52,7 +53,7 @@ export function useConversationInput(
   connection: PakkaConnection,
   target: AgentRef,
   changed: () => void,
-  recovered?: (text: string) => void,
+  buffer?: DraftBuffer,
 ) {
   const key = JSON.stringify([
     "pakka-input",
@@ -62,6 +63,10 @@ export function useConversationInput(
     target.conversationId,
   ]);
   const [pending, setPending] = useState<Pending>(() => restore(key));
+
+  useLayoutEffect(() => {
+    if (pending && pending !== "unreadable") buffer?.observe(pending.requestId);
+  }, [buffer, pending]);
 
   const [activity, setActivity] = useState<"send" | "check" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +93,7 @@ export function useConversationInput(
     if (
       result.actorId !== connection.person.id ||
       result.requestId !== original.requestId ||
+      (original.receiptId && result.id !== original.receiptId) ||
       result.target.sessionId !== target.sessionId ||
       result.target.conversationId !== target.conversationId ||
       (original.target &&
@@ -98,23 +104,35 @@ export function useConversationInput(
           result.target.conversationId !== original.target.conversationId))
     )
       throw new Error("原请求身份未得到确认。");
+    if (!alive()) return false;
+    const existing = restore(key);
+    if (!existing || existing === "unreadable" || existing.requestId !== original.requestId) {
+      setPending(existing);
+      return false;
+    }
+    if (existing.receiptId && existing.receiptId !== result.id)
+      throw new Error("未收到原请求回执。");
     if (result.status === "unknown") {
-      const existing = restore(key);
-      if (existing && existing !== "unreadable" && existing.requestId === original.requestId)
-        sessionStorage.setItem(key, JSON.stringify({ ...original, receiptId: result.id }));
+      sessionStorage.setItem(key, JSON.stringify({ ...original, receiptId: result.id }));
       if (alive()) setPending(restore(key));
       return false;
     }
     release(original.requestId);
+    // Delivery is final even when no answer was produced. Only retire its own draft.
+    buffer?.accepted(original.requestId, original.text);
     if (alive()) {
       const message = receiptFeedback(result.status, original.mode);
       setHandoff(result.status === "placed" && original.mode === "prompt");
       setFeedback(message ? { message } : null);
       if (result.status === "unanswered")
-        ui.notice({ key: original.requestId, tone: "warning", message: "这条消息未获作答" });
+        ui.notice({
+          key: original.requestId,
+          tone: "warning",
+          message: "这条消息未获作答，可到「我的输入」核对。",
+        });
       changed();
     }
-    return result.status !== "unanswered";
+    return true;
   }
   async function submit(ref: AgentRef, text: string, mode: InputMode): Promise<boolean> {
     if (admission.current || !alive()) return false;
@@ -137,6 +155,7 @@ export function useConversationInput(
       const reserved = claimPending(key, original, decodeOriginalInput);
       setPending(reserved);
       if (reserved === "unreadable" || reserved.requestId !== original.requestId) return false;
+      buffer?.submitted(original.requestId);
       const result = await connection.workbench.request(
         {
           op: "submit",
@@ -195,7 +214,7 @@ export function useConversationInput(
         );
         options.signal.throwIfAborted();
         if (result.kind !== "receipt") throw new Error("未收到原请求回执。");
-        if (accept(result.receipt, original) && alive()) return original.text;
+        accept(result.receipt, original);
       } else if (original.target) {
         const result = await connection.services.request(
           {
@@ -212,9 +231,8 @@ export function useConversationInput(
           options,
         );
         options.signal.throwIfAborted();
-        if (result.receipt) {
-          if (accept(result.receipt, original) && alive()) return original.text;
-        } else if (alive()) setError("暂时没查到这条消息的回执，可以稍后再查看发送状态。");
+        if (result.receipt) accept(result.receipt, original);
+        else if (alive()) setError("暂时没查到这条消息的回执，可以稍后再查看发送状态。");
       }
     } catch (reason) {
       if (alive()) setError(`没能读取这条消息的发送状态。${describeFailure(reason, "read")}`);
@@ -231,10 +249,7 @@ export function useConversationInput(
         ? JSON.stringify([key, pending.requestId])
         : null,
     blocked: () => admission.current,
-    lookup: async (signal) => {
-      const text = await check(signal);
-      if (!signal.aborted && text !== undefined) recovered?.(text);
-    },
+    lookup: check,
   });
   return {
     recovery,

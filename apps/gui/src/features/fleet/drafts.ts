@@ -1,35 +1,76 @@
 import type { WorkspaceKey, WorkspaceStore } from "@pakka/gui-fleet";
 
-export type ComposerDraftListener = (draft: string) => void;
+type Listener = (shared: boolean) => void;
 
-const listenersByStore = new WeakMap<WorkspaceStore, Map<string, Set<ComposerDraftListener>>>();
+// A WorkspaceStore lives across view remounts, but not a device/session transfer.
+// Keep the request binding with the buffer, without persisting another copy of its text.
+function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
+  const listeners = new Set<Listener>();
+  let revision = 0;
+  // Shared delivery updates the rendered buffer but cannot grant consent to resend its prefix.
+  let edit = 0;
+  let binding: { requestId: string; edit: number; submittedHere: boolean } | undefined;
+  let ambiguous = false;
 
-function compositeId(key: WorkspaceKey): string {
-  return JSON.stringify([
-    key.nodeId,
-    key.personId ?? "",
-    key.sessionId,
-    key.conversationId,
-  ]);
+  function publish(shared = false) {
+    revision++;
+    for (const notify of [...listeners]) notify(shared);
+  }
+  function save(text: string, shared = false) {
+    const current = store.get(key);
+    if (text === current.draft) return;
+    store.set(key, { ...current, draft: text });
+    if (!shared) {
+      edit++;
+      ambiguous = false;
+    }
+    publish(shared);
+  }
+  return {
+    version: () => revision,
+    subscribe(notify: Listener) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+    save,
+    submitted(requestId: string) {
+      binding = { requestId, edit, submittedHere: true };
+    },
+    observe(requestId: string) {
+      if (binding?.requestId !== requestId) binding = { requestId, edit, submittedHere: false };
+    },
+    accepted(requestId: string, text: string) {
+      if (binding?.requestId !== requestId) return;
+      const submitted = binding;
+      binding = undefined;
+      if (submitted.edit !== edit || !text) return;
+      const draft = store.get(key).draft;
+      if (submitted.submittedHere && draft === text) save("");
+      else if (draft === text || draft.startsWith(text + "\n\n")) {
+        // Keep both the received message and any shares until an explicit edit or adoption.
+        ambiguous = true;
+        publish();
+      }
+    },
+    needsAdoption: () => ambiguous,
+    adopt() {
+      if (!ambiguous) return;
+      ambiguous = false;
+      publish();
+    },
+  };
 }
 
-function listenerSet(
-  workspaces: WorkspaceStore,
-  id: string,
-  create: boolean,
-): Set<ComposerDraftListener> | undefined {
-  let byKey = listenersByStore.get(workspaces);
-  if (!byKey) {
-    if (!create) return undefined;
-    byKey = new Map();
-    listenersByStore.set(workspaces, byKey);
-  }
-  let set = byKey.get(id);
-  if (!set && create) {
-    set = new Set();
-    byKey.set(id, set);
-  }
-  return set;
+export type DraftBuffer = ReturnType<typeof createBuffer>;
+const buffers = new WeakMap<WorkspaceStore, Map<string, DraftBuffer>>();
+
+export function draftBuffer(store: WorkspaceStore, key: WorkspaceKey): DraftBuffer {
+  let rows = buffers.get(store);
+  if (!rows) buffers.set(store, (rows = new Map()));
+  const id = JSON.stringify([key.nodeId, key.personId ?? "", key.sessionId, key.conversationId]);
+  let row = rows.get(id);
+  if (!row) rows.set(id, (row = createBuffer(store, key)));
+  return row;
 }
 
 export function composerDraft(workspaces: WorkspaceStore, key: WorkspaceKey): string {
@@ -41,46 +82,17 @@ export function saveComposerDraft(
   key: WorkspaceKey,
   draft: string,
 ): void {
-  const current = workspaces.get(key);
-  if (current.draft === draft) return;
-  workspaces.set(key, { ...current, draft });
+  draftBuffer(workspaces, key).save(draft);
 }
 
-export function subscribeComposerDraft(
-  workspaces: WorkspaceStore,
-  key: WorkspaceKey,
-  listener: ComposerDraftListener,
-): () => void {
-  const id = compositeId(key);
-  const set = listenerSet(workspaces, id, true);
-  if (!set) return () => {};
-  set.add(listener);
-  return () => {
-    set.delete(listener);
-    if (set.size === 0) {
-      listenersByStore.get(workspaces)?.delete(id);
-    }
-  };
-}
-
-/**
- * Atomically appends shared text into WorkspaceStore and notifies any mounted
- * ScopedComposer for the exact 4-part (nodeId, personId, sessionId, conversationId) key
- * BEFORE the caller acknowledges the share item.
- */
+/** Commit the append and synchronously update mounted editors before acknowledging the share. */
 export function deliverSharedDraft(
   workspaces: WorkspaceStore,
   key: WorkspaceKey,
   sharedText: string,
 ): string {
-  const current = workspaces.get(key);
-  const merged = current.draft ? `${current.draft}\n\n${sharedText}` : sharedText;
-  workspaces.set(key, { ...current, draft: merged });
-  const set = listenerSet(workspaces, compositeId(key), false);
-  if (set) {
-    for (const notify of [...set]) {
-      notify(merged);
-    }
-  }
+  const current = composerDraft(workspaces, key);
+  const merged = current ? `${current}\n\n${sharedText}` : sharedText;
+  draftBuffer(workspaces, key).save(merged, true);
   return merged;
 }

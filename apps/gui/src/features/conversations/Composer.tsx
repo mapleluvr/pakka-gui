@@ -1,6 +1,13 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal, flushSync } from "react-dom";
-import { composerDraft, saveComposerDraft, subscribeComposerDraft } from "../fleet/drafts.js";
+import { composerDraft, draftBuffer } from "../fleet/drafts.js";
 import { useFleet } from "../fleet/FleetContext.js";
 import { UiIcon } from "../../sdk/icons.js";
 import { ComposerIcon } from "./ComposerIcons.js";
@@ -33,6 +40,8 @@ export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
     <ScopedComposer
       key={JSON.stringify([
         props.connection.identity,
+        props.connection.nodeId,
+        props.connection.person.id,
         props.target.sessionId,
         props.target.conversationId,
       ])}
@@ -64,9 +73,6 @@ function ScopedComposer({
   running: boolean;
 }) {
   const config = useConversationConfiguration(ui, connection, target, changed);
-  const delivery = useConversationInput(ui, connection, target, changed, (text) => {
-    setDraft((current) => (current === text ? "" : current));
-  });
   const extensionCommand = useExtensionCommand(ui, connection, target, changed);
   const { workspaces } = useFleet();
   const key = useMemo(
@@ -78,20 +84,20 @@ function ScopedComposer({
     }),
     [connection.nodeId, connection.person.id, target.sessionId, target.conversationId],
   );
-  const [draft, setDraft] = useState(() => composerDraft(workspaces, key));
-  useLayoutEffect(() => {
-    setDraft(composerDraft(workspaces, key));
-    return subscribeComposerDraft(workspaces, key, (next) => {
-      flushSync(() => {
-        setDraft(next);
-      });
-    });
-  }, [workspaces, key]);
-  useLayoutEffect(() => {
-    if (!connection.signal.aborted) {
-      saveComposerDraft(workspaces, key, draft);
-    }
-  }, [workspaces, key, draft, connection]);
+  const buffer = useMemo(() => draftBuffer(workspaces, key), [workspaces, key]);
+  const subscribe = useCallback(
+    (notify: () => void) => buffer.subscribe((shared) => (shared ? flushSync(notify) : notify())),
+    [buffer],
+  );
+  const edit = useSyncExternalStore(subscribe, buffer.version);
+  const draft = composerDraft(workspaces, key);
+  const delivery = useConversationInput(ui, connection, target, changed, buffer);
+  const needsAdoption = buffer.needsAdoption();
+  function setDraft(next: string | ((current: string) => string)) {
+    if (connection.signal.aborted || ui.signal.aborted) return;
+    if (typeof next === "string") buffer.save(next);
+    else if (edit === buffer.version()) buffer.save(next(draft));
+  }
   const [mode, setMode] = useState<InputMode>(() =>
     delivery.pending && delivery.pending !== "unreadable" ? delivery.pending.mode : "prompt",
   );
@@ -177,6 +183,7 @@ function ScopedComposer({
     }
   }
   async function submit(selectedMode: InputMode = mode) {
+    if (edit !== buffer.version() || buffer.needsAdoption()) return;
     if (draft.trim() === "/model" && !delivery.pending && !extensionCommand.pending) {
       setPicker("model");
       return;
@@ -242,10 +249,11 @@ function ScopedComposer({
         if (alive()) setResolving(false);
       }
     }
-    if (await delivery.submit(config.currentTarget(), draft, selectedMode)) {
-      setDraft((current) => (current === draft ? "" : current));
+    if (
+      edit === buffer.version() &&
+      (await delivery.submit(config.currentTarget(), draft, selectedMode))
+    )
       onSubmitted?.();
-    }
   }
   useLayoutEffect(() => {
     const element = input.current;
@@ -317,6 +325,7 @@ function ScopedComposer({
     };
   }, [draft, expanded]);
   const cannotSend =
+    needsAdoption ||
     busy ||
     !!config.unconfirmed ||
     !draft.trim() ||
@@ -616,6 +625,19 @@ function ScopedComposer({
           )}
         </div>
       )}
+      {needsAdoption && (
+        <section className="draft-adoption" role="status">
+          <p>草稿含已送达的消息。请先修改或确认保留。</p>
+          <Button
+            label="保留为新草稿"
+            variant="ghost"
+            onClick={() => {
+              buffer.adopt();
+              input.current?.focus();
+            }}
+          />
+        </section>
+      )}
       {delivery.pending && (!delivery.busy || delivery.checking) && (
         <section aria-label="待确认的消息" className="input-pending flow compact">
           {delivery.pending === "unreadable" ? (
@@ -642,10 +664,7 @@ function ScopedComposer({
                   variant="ghost"
                   isDisabled={busy}
                   onClick={() => {
-                    void delivery.check().then((acceptedText) => {
-                      if (alive() && acceptedText !== undefined)
-                        setDraft((current) => (current === acceptedText ? "" : current));
-                    });
+                    void delivery.check();
                   }}
                 />
               ) : (

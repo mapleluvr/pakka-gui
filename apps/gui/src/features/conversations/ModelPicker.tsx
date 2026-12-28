@@ -371,6 +371,9 @@ export function ModelPicker({
               <div className="picker-empty" role="status" aria-busy={loading}>
                 <UiIcon name="search" />
                 <strong>{catalog.emptyScope ?? "没有匹配的模型"}</strong>
+                {catalog.missingBuiltin && !catalog.issue && (
+                  <p>请核对模型 ID，或在「提供商与模型」刷新 Pi 目录。</p>
+                )}
                 {!catalog.emptyScope ? (
                   <Button
                     label="清空搜索"

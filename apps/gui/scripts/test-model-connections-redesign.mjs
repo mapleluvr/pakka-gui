@@ -26,6 +26,127 @@ const view = {
     },
   },
 };
+test("the original cancellation receipt and refreshed credential source fit together on a short screen", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 320,
+      height: 450,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await evaluate("shellProbe.setMobile(true);shellProbe.loginExample()");
+    const press = async (label) => {
+      const b =
+        "[...document.querySelectorAll('button')].find(b=>b.innerText.trim()===" +
+        JSON.stringify(label) +
+        " && b.getClientRects().length && !b.disabled)";
+      await wait("!!" + b);
+      await evaluate(b + ".scrollIntoView({block:'center'});" + b + ".click()");
+    };
+    await wait("!!document.querySelector('.provider-overview .provider-account button')");
+    await evaluate("document.querySelector('.provider-navigation [aria-label=openai]')?.click()");
+    await press("使用 ChatGPT 登录");
+    await press("继续登录");
+    await wait("document.body.innerText.includes('重新打开')");
+    await press("取消登录");
+    await wait(
+      "document.body.innerText.includes('已停止等待登录') && document.body.innerText.includes('凭据来源：OAuth 登录')",
+    );
+    const visible = await evaluate(`(async()=>{
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    return [...document.querySelectorAll(".provider-account .directory-heading span,.provider-account [role=status]")].map(e=>{
+      const r=e.getBoundingClientRect();
+      return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    });
+  })()`);
+    assert.deepEqual(visible, [true, true]);
+    assert.deepEqual(await evaluate("shellProbe.authCalls.filter(c=>c!=='auth.state')"), [
+      "auth.prepare",
+      "auth.start",
+      "simulated.open",
+      "auth.cancel",
+    ]);
+  });
+});
+
+test("host search, local filters and online discovery remain separate after refusal", async () => {
+  await withShellModelBrowser(async ({ evaluate, wait, cdp }) => {
+    const has = (s) =>
+      "document.querySelector('.provider-overview')?.innerText.includes(" + JSON.stringify(s) + ")";
+    const click = async (s) => {
+      const b =
+        "[...document.querySelectorAll('.provider-overview button')].find(b=>b.innerText.trim()===" +
+        JSON.stringify(s) +
+        " && !b.disabled && b.getAttribute('aria-disabled')!=='true')";
+      await wait("!!" + b);
+      await evaluate(b + ".click()");
+    };
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate(
+      "shellProbe.setMobile(false);shellProbe.catalogExample();shellProbe.credentials()",
+    );
+    await wait(has("test-chat"));
+    await click("有本地覆盖");
+    await wait(has("没有匹配"));
+    assert.equal(
+      await evaluate("document.querySelector('.mc-chips [aria-pressed=true]')?.innerText.trim()"),
+      "有本地覆盖",
+    );
+    assert.ok(await evaluate(has("切换到「全部」")));
+    await click("全部");
+    const filter = async (s) => {
+      const input = "document.querySelector('.provider-overview input[type=search]')";
+      await evaluate(input + ".focus();" + input + ".select()");
+      assert.equal(await evaluate(input + "===document.activeElement"), true);
+      await cdp("Input.insertText", { text: s });
+      assert.equal(await evaluate(input + ".value"), s);
+    };
+    await filter("OPENAI/test-chat");
+    await wait(has("test-chat"));
+    assert.equal(await evaluate("shellProbe.calls.some(c=>c.op==='provider-models.list')"), false);
+    await click("获取提供商模型列表");
+    await wait(has("future-chat"));
+    assert.ok(await evaluate(has("仅供核对")));
+    assert.equal(
+      await evaluate(
+        "!!document.querySelector('.provider-overview button[aria-label=future-chat]')",
+      ),
+      false,
+    );
+    await click("获取提供商模型列表");
+    await wait(has("未取得在线列表"));
+    assert.match(
+      await evaluate("document.querySelector('.provider-overview').innerText"),
+      /ChatGPT.*主机目录/,
+    );
+    assert.doesNotMatch(
+      await evaluate("document.body.innerText"),
+      /future-chat|fixture-only error/,
+    );
+    await click("获取提供商模型列表");
+    await wait(has("重新加载主机配置"));
+    await click("获取提供商模型列表");
+    await wait(has("此次未列出模型"));
+    await filter("openai/missing");
+    await wait(has("主机目录中没有匹配"));
+    await click("刷新 Pi 目录");
+    await wait(has("刷新后仍无匹配"));
+    assert.equal(
+      await evaluate("shellProbe.calls.filter(c=>c.op==='model-catalog.refresh').length"),
+      1,
+    );
+    assert.equal(
+      await evaluate("shellProbe.calls.some(c=>c.op==='model-connections.write')"),
+      false,
+    );
+  });
+});
+
 test("discovery merge preserves existing models, deduplicates IDs and appends contiguous public leaf edits", () => {
   const original = structuredClone(view);
   const edits = api.buildBatchDiscoveryEdits(view, "custom", ["kept", "new", "new", "next"], {

@@ -1,6 +1,6 @@
 # Pakka GUI 当前契约状态
 
-仓库根目录执行 `npm ci` 和 `npm run build` 可生成 `apps/gui/dist/index.html`。静态站点和 Tauri 壳共用该目录。`@pakka/gui-sdk` 与 `@pakka/webui-sdk` 的根入口、`/react` 和 `/icons` 分别解析到同一共享模块。
+仓库根目录执行 `npm ci` 和 `npm run build` 可生成 `apps/gui/dist/index.html`。静态站点和 Tauri 壳共用该目录。Runtime 以固定前端接入时，另附覆盖入口与全部静态资源的顶层 `asset-manifest.json` 并固定其 SHA-256；`assets/runtime/asset-manifest.json` 描述共享运行时资源，不能代替整站清单。`@pakka/gui-sdk` 与 `@pakka/webui-sdk` 的根入口、`/react` 和 `/icons` 分别解析到同一共享模块。
 
 Pakka GUI native 应用和前端应用共用 [apps/gui/package.json](../../apps/gui/package.json) 中的产品版本。Windows 原生包通过 `npm run tauri:windows` 生成，预发布命名与 PR 编译要求见 [仓库规范](../../AGENTS.md#2-native-版本与-pr-编译)。
 

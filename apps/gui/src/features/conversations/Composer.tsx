@@ -327,7 +327,14 @@ function ScopedComposer({
   const separator = modelLabel.indexOf("/");
   return (
     <section className="composer flow" aria-label="Conversation 输入">
-      {feedbackTarget && delivery.feedback && createPortal(delivery.feedback, feedbackTarget)}
+      {feedbackTarget &&
+        delivery.feedback &&
+        createPortal(
+          <span key={delivery.feedback} data-sending={delivery.busy || undefined}>
+            {delivery.feedback}
+          </span>,
+          feedbackTarget,
+        )}
       {settingsTarget &&
         createPortal(
           <ConversationSettings
@@ -495,21 +502,25 @@ function ScopedComposer({
               signal={composerSignal}
             />
           </div>
-          {!running && (
-            <Dictation
-              compact
-              key={JSON.stringify(config.currentTarget())}
-              box={input}
-              signal={composerSignal}
-              enabled={
-                !busy &&
-                !config.unconfirmed &&
-                !delivery.pending &&
-                !extensionCommand.pending &&
-                !expanded
-              }
-              onText={setDraft}
-            />
+          {!running && delivery.handoff && !draft.trim() ? (
+            <div className="composer-handoff" aria-hidden="true" />
+          ) : (
+            !running && (
+              <Dictation
+                compact
+                key={JSON.stringify(config.currentTarget())}
+                box={input}
+                signal={composerSignal}
+                enabled={
+                  !busy &&
+                  !config.unconfirmed &&
+                  !delivery.pending &&
+                  !extensionCommand.pending &&
+                  !expanded
+                }
+                onText={setDraft}
+              />
+            )
           )}
           <div className="composer-primary-slot" ref={stopTarget}>
             {!running && !!draft.trim() && (

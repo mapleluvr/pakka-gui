@@ -71,6 +71,13 @@ export function DirectoryField({
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<PocketDirectoryView | null>(null);
   const [address, setAddress] = useState("");
+  const locationInput = useRef<HTMLInputElement>(null);
+  // Preserve the editable address and caret. When browsing, show the leaf on
+  // narrow screens; breadcrumbs and the selection below retain the full path.
+  useEffect(() => {
+    const input = locationInput.current;
+    if (view && input && document.activeElement !== input) input.scrollLeft = input.scrollWidth;
+  }, [view]);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -290,6 +297,7 @@ export function DirectoryField({
               <UiIcon name="chevron" />
             </button>
             <input
+              ref={locationInput}
               aria-label="目录路径"
               disabled={creating}
               value={address}

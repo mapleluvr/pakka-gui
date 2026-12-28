@@ -104,6 +104,17 @@ export function HistoryBody({
     () => transcriptRows(entries, live, bindings.conversation),
     [entries, live, bindings.conversation],
   );
+  // One live reply may contain several text fragments separated by tools or thought.
+  // Derive the active fragment before filtering; an older search hit cannot take over.
+  const tail = rows.at(-1);
+  const streaming =
+    processingLive &&
+    !query &&
+    tail?.kind === "message" &&
+    tail.isLive &&
+    tail.message.role === "assistant"
+      ? tail.key
+      : undefined;
   const statusByEntry = useMemo(
     () =>
       ownEntryStatuses(
@@ -194,14 +205,16 @@ export function HistoryBody({
           </details>
         </ConversationPanel>
       )}
-      {!rows.length && (canStart ? (
+      {!rows.length && canStart && followRevision === 0 && (
         <div className="conversation-start">
           <strong>从一条消息开始</strong>
           <p>在下方输入任务，按 Enter 发送。</p>
         </div>
-      ) : (
-        <p className="muted">此页还没有保存的内容。</p>
-      ))}
+      )}
+      {!rows.length && !canStart && <p className="muted">此页还没有保存的内容。</p>}
+      <span className="visually-hidden" role="status">
+        {streaming && "助手正在回复"}
+      </span>
       <TranscriptWindow
         locateKey={destination}
         searchQuery={searchOpen ? query : null}
@@ -294,7 +307,10 @@ export function HistoryBody({
                 </div>
               )}
               {row.kind === "message" && (
-                <div className={`message message-${row.message.role}`}>
+                <div
+                  className={`message message-${row.message.role}`}
+                  data-streaming={row.key === streaming || undefined}
+                >
                   <MessageBody
                     heading={
                       <>
@@ -314,10 +330,6 @@ export function HistoryBody({
                             )}
                           </span>
                         )}
-                        {row.message.role === "assistant" &&
-                          row.isLive &&
-                          live?.busy &&
-                          " · 正在生成"}
                       </>
                     }
                     extraActions={menu}

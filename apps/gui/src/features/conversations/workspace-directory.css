@@ -391,13 +391,12 @@ button.workspace-directory-icon,
 .workspace-directory-dialog .actions {
   justify-content: flex-end;
 }
-.workspace-directory-advanced summary {
+.workspace-directory-advanced > button[aria-expanded] {
   min-height: 44px;
-  padding: 10px 0;
-  cursor: pointer;
+  padding-inline: 0;
 }
-.workspace-directory-advanced > .flow {
-  padding-top: 10px;
+.workspace-directory-advanced .flow {
+  min-width: 0;
 }
 .workspace-directory-folders > li {
   display: flex;

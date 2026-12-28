@@ -24,14 +24,9 @@
   line-height: 1.5;
   color: var(--app-muted);
 }
-@font-face {
-  font-family: "Maple Mono CN";
-  src: url("../../assets/maple-mono/MapleMono-CN-Regular.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
+
 .mc-page [data-provider-compat] code {
-  font-family: "Maple Mono CN", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--gui-technical-font);
   font-variant-ligatures: none;
 }
 .mc-page code,

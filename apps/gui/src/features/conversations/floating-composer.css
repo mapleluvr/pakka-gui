@@ -69,7 +69,9 @@
   color: var(--app-muted);
 }
 .composer-feedback {
-  margin-right: auto;
+  min-width: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
   font-size: 0.85rem;
   color: var(--app-muted);
   align-self: center;
@@ -102,7 +104,51 @@
   background: transparent;
   border: 0;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: 44px;
+  width: 100%;
+  max-width: 968px;
+  margin-inline: auto;
   padding-inline: 24px;
+}
+/* Keep one stable slot through first submit, follow/pause and reconnect. */
+.conversation-reading-controls .conversation-follow-controls {
+  min-inline-size: min(8.5rem, 50%);
+  text-align: end;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .composer-feedback > span {
+    animation: receipt-confirmed 2.2s ease-out both;
+  }
+  .composer-feedback > [data-sending] {
+    animation: receipt-sending 140ms ease-out 180ms backwards;
+  }
+}
+@keyframes receipt-sending {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes receipt-confirmed {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  5%,
+  94% {
+    opacity: 1;
+  }
+}
+.conversation-compose .floating-composer .dictation > button {
+  padding: 0;
+  width: 44px;
+  height: 44px;
+}
+.conversation-compose .floating-composer .dictation svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 .conversation-compose {
   border: 0;
@@ -561,6 +607,10 @@
   }
   .conversation-reading-controls {
     padding-inline: 12px;
+  }
+  .conversation-compose .floating-composer .dictation svg {
+    width: 22px;
+    height: 22px;
   }
   .floating-composer .thinking-control {
     min-width: 44px;

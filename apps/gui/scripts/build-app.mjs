@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { mathFonts } from "./math-fonts.mjs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,7 @@ export async function buildApplication() {
     assetNames: "assets/[name]-[hash]",
     loader: { ".svg": "file", ".woff2": "file" },
     bundle: true,
+    plugins: [mathFonts],
     splitting: true,
     format: "esm",
     platform: "browser",

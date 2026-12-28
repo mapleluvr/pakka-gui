@@ -89,7 +89,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .message-input-status[data-state="processing"] .reading-icon {
-    animation: reading-input-spin 1.4s linear infinite;
+    animation: reading-input-spin 1.4s linear 2;
   }
 }
 @keyframes reading-input-spin {
@@ -236,7 +236,7 @@
 }
 .conversation-reading-controls:has(> .conversation-follow-controls:empty):has(
     > .composer-feedback:empty
-  ) {
+  ):not(:has(+ .compose-pane)) {
   display: none;
 }
 .conversation-reading-controls {
@@ -247,6 +247,10 @@
   border-top: 1px solid var(--app-line);
   padding-inline: clamp(12px, 3vw, 40px);
   background: var(--app-surface);
+}
+.composer-handoff {
+  flex: 0 0 44px;
+  height: 44px;
 }
 .conversation-follow-controls {
   flex-shrink: 0;
@@ -799,6 +803,37 @@ details[open] > summary > .activity-chevron {
 }
 .conversation-reading .message-assistant .message-label::before {
   background: #9561e9;
+}
+.conversation-reading .message-assistant[data-streaming] .message-label::before {
+  background: linear-gradient(#9561e9 0 6px, transparent 6px) 0 0 / 100% 9px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-reading .message-assistant[data-streaming] .message-label::before {
+    animation: reply-progress 1.4s ease-in-out 2;
+  }
+  .activity-strip .activity-mark {
+    transition: color 160ms ease-out;
+  }
+  .transcript:has([data-streaming], .activity-strip[data-running])
+    .message-input-status[data-state="processing"]
+    .reading-icon {
+    animation: none;
+  }
+  .message-input-status,
+  .composer-primary > svg,
+  .floating-composer .dictation > button > svg {
+    animation: reply-appear 150ms ease-out;
+  }
+}
+@keyframes reply-progress {
+  to {
+    background-position-y: 9px;
+  }
+}
+@keyframes reply-appear {
+  from {
+    opacity: 0.25;
+  }
 }
 @media (max-width: 760px) {
   .conversation-heading {

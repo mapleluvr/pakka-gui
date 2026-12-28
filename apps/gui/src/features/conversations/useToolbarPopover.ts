@@ -1,9 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /** A transient toolbar disclosure yields to the next task, including keyboard navigation. */
 export function useToolbarPopover() {
   const node = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
+  // Install before the first paint: focus may move as soon as the toolbar mounts.
+  useLayoutEffect(() => {
     function outside(event: Event) {
       const panel = node.current;
       if (panel?.open && !event.composedPath().includes(panel)) panel.open = false;

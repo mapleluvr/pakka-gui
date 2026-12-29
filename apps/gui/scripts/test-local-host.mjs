@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { withShellModelBrowser } from "./shell-model-browser.mjs";
 
 const srcDir = fileURLToPath(new URL("../src", import.meta.url));
 const distDir = fileURLToPath(new URL("../dist", import.meta.url));
@@ -37,6 +38,144 @@ async function loadFleetModule() {
     "data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64")
   );
 }
+
+const remoteHost = (run) =>
+  withShellModelBrowser(run, {
+    entry: "scripts/fixtures/remote-host.jsx",
+    ready: 'window.remote?.verdict()?.includes("主机已停止")',
+  });
+const selectUpdate = `{
+  const select = document.querySelector(".host-release-choice select");
+  select.selectedIndex = 1;
+  select.dispatchEvent(new Event("change", {bubbles:true}));
+}`;
+const settled = 'remote.button("刷新状态")?.matches(":enabled:not([aria-disabled=true])")';
+
+test("remote upgrade: recover a lost result after reopen; only an explicit new request starts the original Session", () =>
+  remoteHost(async ({ evaluate, wait }) => {
+    await evaluate(`remote.drop = true; ${selectUpdate}`);
+    await evaluate('remote.button("更新到所选发行…").click()');
+    await wait(`remote.button("核对原操作") && ${settled}`);
+    const original = await evaluate("localStorage.getItem(remote.key)");
+    assert.ok(original);
+    await evaluate("remote.mount()");
+    await wait(`remote.calls.length === 3 && remote.button("核对原操作") && ${settled}`);
+    await evaluate('remote.button("核对原操作").click()');
+    await wait(`remote.calls.length >= 5 && ${settled}`);
+    assert.match(await evaluate("remote.verdict()"), /未切换/);
+    assert.match(await evaluate("remote.verdict()"), /预检/);
+    assert.equal(await evaluate("localStorage.getItem(remote.key)"), null);
+    assert.equal(await evaluate('document.querySelector(".host-release-choice select").value'), "");
+    assert.deepEqual(await evaluate("remote.calls.map(c => c.op)"), [
+      "status",
+      "update",
+      "status",
+      "lookup",
+      "status",
+    ]);
+    assert.equal(await evaluate("remote.calls[3].requestId"), original);
+    await evaluate('remote.button("启动原实例…").click()');
+    await wait("remote.calls.length === 6");
+    const last = await evaluate("remote.calls.at(-1)");
+    assert.equal(last.op, "start");
+    assert.notEqual(last.requestId, original);
+  }));
+
+test("remote upgrade: refusal survives an unavailable status read without enabling stale actions", () =>
+  remoteHost(async ({ evaluate, wait }) => {
+    await evaluate(`remote.offline = true; ${selectUpdate}`);
+    await evaluate('remote.button("更新到所选发行…").click()');
+    await wait(`remote.calls.length >= 2 && ${settled}`);
+    assert.match(await evaluate("remote.verdict()"), /未切换/);
+    assert.equal(await evaluate('!!remote.button("启动原实例…")'), false);
+    assert.ok(
+      await evaluate('remote.button("更新到所选发行…").matches(":disabled,[aria-disabled=true]")'),
+    );
+    await evaluate('remote.button("更新到所选发行…").click()');
+    assert.equal(await evaluate("localStorage.getItem(remote.key)"), null);
+    await evaluate(
+      'remote.offline = false; remote.state = "running"; remote.button("刷新状态").click()',
+    );
+    await wait(settled);
+    assert.match(await evaluate("remote.verdict()"), /正在运行/);
+    assert.match(await evaluate("remote.verdict()"), /未切换/);
+    assert.ok(
+      await evaluate('remote.button("停止此实例…").matches(":enabled:not([aria-disabled=true])")'),
+    );
+    assert.deepEqual(await evaluate("remote.calls.map(c => c.op)"), [
+      "status",
+      "update",
+      "status",
+      "status",
+    ]);
+  }));
+
+test("remote upgrade: unconfirmed, held, unrelated and out-of-date results never release a different request", () =>
+  remoteHost(async ({ evaluate, wait }) => {
+    await evaluate(`localStorage.setItem(remote.key, "original"); remote.mount()`);
+    await wait(`remote.calls.length >= 2 && remote.button("核对原操作") && ${settled}`);
+    for (const result of [
+      { phase: "accepted" },
+      { phase: "unknown" },
+      { phase: "failed-held" },
+      { id: "other", phase: "not-activated" },
+      { intent: JSON.stringify({ op: "stop" }), phase: "not-activated" },
+    ]) {
+      await evaluate(
+        `remote.receipt = ${JSON.stringify(result)}; remote.button("核对原操作").click()`,
+      );
+      await wait(settled);
+      assert.equal(await evaluate("localStorage.getItem(remote.key)"), "original");
+      assert.equal(await evaluate('!!remote.button("启动原实例…")'), false);
+      const verdict = await evaluate("remote.verdict()");
+      assert.doesNotMatch(verdict, /未切换/);
+      if (result.phase === "accepted") assert.match(verdict, /已接纳/);
+      if (result.phase === "unknown") assert.match(verdict, /尚未确认/);
+      if (result.phase === "failed-held") assert.match(verdict, /维护门禁/);
+    }
+    await evaluate(
+      `localStorage.setItem(remote.key, "newer"); remote.receipt = {phase:"not-activated"}; remote.button("核对原操作").click()`,
+    );
+    await wait(settled);
+    assert.equal(await evaluate("localStorage.getItem(remote.key)"), "newer");
+    assert.equal(await evaluate('!!remote.button("启动原实例…")'), false);
+    await evaluate('remote.receipt = {phase:"completed"}; remote.button("核对原操作").click()');
+    await wait(settled);
+    assert.equal(
+      await evaluate("remote.calls.filter(c => c.op === 'lookup').at(-1).requestId"),
+      "newer",
+    );
+    assert.equal(await evaluate("localStorage.getItem(remote.key)"), null);
+    assert.equal(
+      await evaluate("remote.calls.every(c => ['status','lookup'].includes(c.op))"),
+      true,
+    );
+  }));
+
+test("remote upgrade: resolving a legacy ID preserves another target and never starts on its status", () =>
+  remoteHost(async ({ evaluate, wait }) => {
+    await evaluate(
+      `localStorage.setItem(remote.legacy, "old"); localStorage.setItem(remote.otherKey, "other"); remote.pauseStatus = true; remote.mount()`,
+    );
+    await wait(`remote.calls.length === 2 && remote.button("核对原操作") && ${settled}`);
+    await evaluate('remote.statusTarget = "another-session"; remote.button("核对原操作").click()');
+    await wait(`remote.calls.length === 4 && ${settled}`);
+    // A delayed status from before lookup cannot override the failed fresh read.
+    await evaluate(
+      "remote.resumeStatus(); new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+    );
+    assert.match(await evaluate("remote.verdict()"), /未切换/);
+    assert.equal(await evaluate('!!remote.button("启动原实例…")'), false);
+    assert.equal(await evaluate("localStorage.getItem(remote.legacy)"), null);
+    assert.equal(await evaluate("localStorage.getItem(remote.otherKey)"), "other");
+    assert.deepEqual(await evaluate("remote.calls.map(c => c.op)"), [
+      "status",
+      "status",
+      "lookup",
+      "status",
+    ]);
+    assert.equal(await evaluate("remote.calls[2].requestId"), "old");
+  }));
 
 function createMemoryStorage() {
   const map = new Map();

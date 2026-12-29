@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import type {
   ManagementBinding,
@@ -20,19 +20,55 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
     [error, setError] = useState<string | null>(null),
     [release, setRelease] = useState("");
   const keyFor = (targetId: string) => `pakka.host-operation.v2:${nodeId}:${targetId}`;
+  const legacyKey = `pakka.host-operation.v1:${nodeId}`;
+  const pendingFor = (targetId: string) =>
+    localStorage.getItem(keyFor(targetId)) ?? localStorage.getItem(legacyKey);
   const [pending, setPending] = useState<string | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [grantUnavailable, setGrantUnavailable] = useState(false);
   const node = fleet.nodes.find((n) => n.nodeId === nodeId);
+  // Lookup may finish before the initial status. Only the newest observation can enable actions.
+  const statusRead = useRef(0);
   async function refresh(b = binding) {
     if (!b || !management) return;
+    const read = ++statusRead.current;
     setStatus(null);
-    const result = (await management.request(nodeId, b.targetId, {
-      op: "status",
-      requestId: crypto.randomUUID(),
-    })) as ManagementStatus;
-    if (result.targetId !== b.targetId) throw Error("INVALID_INPUT");
-    setStatus(result);
+    try {
+      const result = (await management.request(nodeId, b.targetId, {
+        op: "status",
+        requestId: crypto.randomUUID(),
+      })) as ManagementStatus;
+      if (read !== statusRead.current) return;
+      if (result.targetId !== b.targetId) throw Error("INVALID_INPUT");
+      setStatus(result);
+    } catch (e) {
+      if (read === statusRead.current) throw e;
+    }
+  }
+  // A late lookup must not retire a newer request or an unrelated legacy record.
+  function finish(targetId: string, id: string) {
+    for (const key of [keyFor(targetId), legacyKey]) {
+      if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+    }
+    const remaining = pendingFor(targetId);
+    setPending(remaining);
+    if (remaining) setReceipt(null);
+  }
+  function acceptReceipt(b: ManagementBinding, id: string, result: ManagementReceipt, op?: string) {
+    if (result.id !== id) throw Error("INVALID_INPUT");
+    if (result.phase === "not-activated") {
+      // The management service only issues this terminal result for an update.
+      if (
+        (op && op !== "update") ||
+        (result.intent !== undefined && JSON.parse(result.intent)?.op !== "update")
+      )
+        throw Error("INVALID_INPUT");
+      setRelease("");
+    }
+    setReceipt(result);
+    if (result.phase !== "completed" && result.phase !== "not-activated") return false;
+    finish(b.targetId, id);
+    return true;
   }
   async function query(b = binding) {
     if (!b || !management || !pending) return;
@@ -40,14 +76,9 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
       op: "lookup",
       requestId: pending,
     })) as ManagementReceipt;
-    if (result.id !== pending) throw Error("INVALID_INPUT");
-    setReceipt(result);
+    acceptReceipt(b, pending, result);
+    // A failed status read cannot undo a confirmed outcome or authorize a start.
     await refresh(b);
-    if (result.phase === "completed") {
-      localStorage.removeItem(keyFor(b.targetId));
-      localStorage.removeItem(`pakka.host-operation.v1:${nodeId}`);
-      setPending(null);
-    }
   }
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -68,10 +99,7 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
         if (!alive) return;
         setBinding(b ?? null);
         if (b) {
-          setPending(
-            localStorage.getItem(keyFor(b.targetId)) ??
-              localStorage.getItem(`pakka.host-operation.v1:${nodeId}`),
-          );
+          setPending(pendingFor(b.targetId));
           setInitializing(false);
           await refresh(b);
         } else setInitializing(false);
@@ -81,6 +109,7 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
     })();
     return () => {
       alive = false;
+      statusRead.current++;
     };
   }, [nodeId]);
   async function connect() {
@@ -101,37 +130,53 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
       }
       throw e;
     }
-    setPending(localStorage.getItem(keyFor(b.targetId)));
+    setPending(pendingFor(b.targetId));
+    setReceipt(null);
+    setRelease("");
     setBinding(b);
     setInitializing(false);
     await refresh(b);
   }
   async function operate(op: "start" | "stop" | "update") {
-    if (!binding || !management || pending || initializing || !status) return;
+    if (!binding || !management || pending || initializing || busy || !status) return;
+    const outstanding = pendingFor(binding.targetId);
+    if (outstanding) {
+      setPending(outstanding);
+      setReceipt(null);
+      return;
+    }
     const requestId = crypto.randomUUID();
     localStorage.setItem(keyFor(binding.targetId), requestId);
     setPending(requestId);
     setReceipt(null);
+    statusRead.current++;
     setStatus(null);
+    let result: ManagementReceipt;
     try {
-      const r = (await management.request(nodeId, binding.targetId, {
+      result = (await management.request(nodeId, binding.targetId, {
         op,
         requestId,
         ...(op === "update" ? { releaseId: release } : {}),
       })) as ManagementReceipt;
-      setReceipt(r);
     } catch (e) {
       if (
         ["LOCAL_ACTION_DECLINED", "HTTP_403", "HTTP_400", "HTTP_409", "INVALID_INPUT"].includes(
           String(e),
         )
       ) {
-        localStorage.removeItem(keyFor(binding.targetId));
-        setPending(null);
+        finish(binding.targetId, requestId);
       }
       throw e;
     }
+    if (acceptReceipt(binding, requestId, result, op)) await refresh(binding);
   }
+  const notActivated = receipt?.phase === "not-activated";
+  const pendingText =
+    receipt?.phase === "failed-held"
+      ? "原操作未完成，已保持维护门禁。请在目标主机处理原维护记录。"
+      : receipt?.phase === "accepted"
+        ? "原操作已接纳，正在处理。"
+        : "原操作结果尚未确认。";
   return (
     <ModalShell
       label="主机版本与运行"
@@ -148,12 +193,16 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
                   ? "主机正在运行"
                   : status?.state === "stopped"
                     ? "主机已停止"
-                    : "尚未核对管理通道"}
+                    : notActivated
+                      ? "主机状态待核对"
+                      : "尚未核对管理通道"}
             </h2>
             <p>
               {pending
-                ? `原操作${receipt?.phase === "completed" ? "已完成" : receipt?.phase === "failed-held" ? "未完成，已保持维护门禁，请在目标机处理原维护记录" : receipt?.phase === "accepted" ? "已接纳，正在处理" : "结果尚未确认"}，查询不会再次执行。`
-                : "管理通道在 Runtime 停止后仍可使用；权限随这份登录撤销或过期而失效。"}
+                ? `${pendingText}查询不会再次执行。`
+                : notActivated
+                  ? "本次更新未切换版本。请在目标主机核对升级预检、原配置和授权。"
+                  : "管理通道在 Runtime 停止后仍可使用；权限随这份登录撤销或过期而失效。"}
             </p>
           </div>
         </div>
@@ -230,10 +279,7 @@ export function RemoteHostModal({ nodeId, onClose }: { nodeId: string; onClose()
               </select>
             </label>
             <p>
-              {status?.state === "stopped"
-                ? "此实例已停止；更新将执行冷备份与离线检查，通过后切换入口。"
-                : "更新前正常停机，执行冷备份与离线检查，通过后切换入口。"}
-              失败保持原维护门禁；不会执行模型任务。
+              更新需停机、冷备份和离线检查，通过后才切换版本。若维护门禁仍在，请在目标主机处理原维护记录。
             </p>
             <div className="host-version-actions">
               <Button

@@ -30,6 +30,35 @@ async function confirm({ wait, evaluate }, status = "unanswered") {
   await evaluate(`inputProbe.reply("${status}")`);
   await wait("!inputProbe.pending() && !" + pending);
 }
+test("a received item protects the pending original and cannot be submitted with Enter even after a remount", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { wait, evaluate } = browser;
+    await lose(browser);
+    await wait("!!inputProbe.reply");
+    await evaluate("inputProbe.attach('first')");
+    await wait("document.body.innerText.includes('草稿材料 · 1')");
+    await enter(browser);
+    assert.equal(await evaluate("inputProbe.writes.length"), 1);
+    await confirm(browser);
+    assert.equal(await evaluate(box + ".value"), "A");
+    await wait("!!" + retained);
+    await evaluate("inputProbe.mount()");
+    await wait("document.querySelector('[data-generation=\\\"2\\\"] .draft-materials')!==null");
+    await enter(browser);
+    assert.equal(await evaluate("inputProbe.writes.length"), 1);
+    await evaluate("inputProbe.remove('first')");
+    await wait("!document.body.innerText.includes('草稿材料 · 1')");
+    await enter(browser);
+    assert.equal(await evaluate("inputProbe.writes.length"), 1);
+    assert.equal(await evaluate(box + ".value"), "A");
+    await type(browser, "B");
+    await type(browser, "A");
+    await evaluate("inputProbe.attach('again')");
+    await enter(browser);
+    assert.equal(await evaluate("inputProbe.writes.length"), 1);
+    assert.equal(await evaluate("inputProbe.reads.length"), 1);
+  }, options);
+});
 test("lost response → unanswered: Enter on the idle composer cannot send A again", async () => {
   await withShellModelBrowser(async (browser) => {
     const { evaluate } = browser;

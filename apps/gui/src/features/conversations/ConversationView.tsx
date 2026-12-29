@@ -440,6 +440,7 @@ export function ConversationView({
         <footer className="compose-pane">
           <div className="conversation-compose">
             <Composer
+              conversationTitle={title}
               feedbackTarget={feedbackTarget}
               settingsTarget={settingsTarget}
               stopTarget={setStopTarget}

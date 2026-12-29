@@ -18,6 +18,7 @@ import { WorkspaceNavigation } from "./WorkspaceNavigation.js";
 import { HomeView } from "./HomeView.js";
 import { FleetUiProvider } from "../features/fleet/FleetUiContext.js";
 import { FleetExperienceOverlays, MobileCompanionBar } from "../features/fleet/FleetExperience.js";
+import { MaterialReview } from "../features/materials/MaterialReview.js";
 import "./workspace.css";
 
 const narrow = matchMedia("(max-width:760px)");
@@ -189,6 +190,9 @@ function ApplicationShell({
         />
         <MobileCompanionBar activeView={navigation.active} />
       </div>
+      {identity.connection && (
+        <MaterialReview key={identity.connection.identity} connection={identity.connection} />
+      )}
       <FleetExperienceOverlays connection={identity.connection} />
       {identityControls.dialog}
     </>

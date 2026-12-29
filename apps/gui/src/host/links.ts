@@ -1,4 +1,4 @@
-import type { ViewTarget } from "@pakka/webui-sdk";
+import type { ViewTarget } from "@pakka/gui-sdk";
 
 /** Stable UI addresses carry references, never credentials or filesystem paths. */
 export const HOME_HREF = "#/";

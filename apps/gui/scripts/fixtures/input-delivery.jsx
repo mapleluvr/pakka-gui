@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
+import { registryFor } from "../../src/features/materials/registry.js";
 import { WorkspaceStore } from "@pakka/gui-fleet";
 import { Composer } from "../../src/features/conversations/Composer.js";
 import { deliverSharedDraft } from "../../src/features/fleet/drafts.js";
@@ -102,6 +103,25 @@ function mount(conversationId = "c") {
       },
     },
   };
+  const editor = () => registryFor(connection).getSnapshot().editors[0];
+  probe.attach = async (id) => {
+    const { journal } = editor();
+    const ticket = await journal.begin(await journal.capture(), id, "publish-" + id);
+    await journal.accept(
+      ticket,
+      {
+        id,
+        source: { resource: "fixture", revision: id },
+        actorId: "me",
+        target: ref,
+        mediaType: "text/plain",
+        mode: "snapshot",
+      },
+      new TextEncoder().encode("public"),
+      () => true,
+    );
+  };
+  probe.remove = (id) => editor().journal.remove(id);
   root.render(
     <Theme theme={neutralTheme} mode="dark">
       <div className="workspace" data-generation={generation}>

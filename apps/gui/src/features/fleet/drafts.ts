@@ -10,6 +10,7 @@ function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
   // Shared delivery updates the rendered buffer but cannot grant consent to resend its prefix.
   let edit = 0;
   let binding: { requestId: string; edit: number; submittedHere: boolean } | undefined;
+  const incarnation = crypto.randomUUID();
   let ambiguous = false;
 
   function publish(shared = false) {
@@ -28,6 +29,20 @@ function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
   }
   return {
     version: () => revision,
+    incarnation,
+    text: () => store.get(key).draft,
+    restoreMaterialDraft(text: string, review: boolean) {
+      const current = store.get(key);
+      if (current.draft !== text) store.set(key, { ...current, draft: text });
+      if (binding) binding.submittedHere = false;
+      ambiguous = review;
+      publish();
+    },
+    materialChanged() {
+      // A late receipt belongs to the original text-only edit, not the combined draft.
+      if (binding) binding.submittedHere = false;
+      publish();
+    },
     subscribe(notify: Listener) {
       listeners.add(notify);
       return () => listeners.delete(notify);
@@ -53,6 +68,8 @@ function createBuffer(store: WorkspaceStore, key: WorkspaceKey) {
       }
     },
     needsAdoption: () => ambiguous,
+    // sessionStorage does not carry an unresolved send to a second window.
+    reviewOnRestore: () => ambiguous || !!binding,
     adopt() {
       if (!ambiguous) return;
       ambiguous = false;

@@ -15,6 +15,7 @@ import {
 } from "@pakka/protocol/extensions";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import { viewHref } from "../../host/links.js";
+import { registryFor } from "../../features/materials/registry.js";
 import { createConversationChecks, type ConversationChecks } from "./admission.js";
 import type { EntryItem, UiRegistry } from "../../host/registry.js";
 import { requestSignal, type PakkaConnection } from "./connection.js";
@@ -307,9 +308,25 @@ export function attachPakkaExtensions(
             admission: checks.bind(row.manifest.id, module.modOffers, active),
           })
         : service;
+      const materialView = (module.materialSource as { view?: unknown } | undefined)?.view;
+      const page = views.find((view) => view.slot === "page" && view.id === materialView);
+      const handoff =
+        !scope && requirement.api === 2
+          ? registryFor(connection).register(
+              {
+                extension: row.manifest.id,
+                generation: row.generation,
+                plugin: id,
+                title: page?.title ?? row.manifest.title,
+                view: page?.id ?? "",
+                signal: active,
+              },
+              module,
+            )
+          : undefined;
       registry.publish({
         plugin,
-        bindings,
+        bindings: handoff ? Object.freeze({ ...bindings, handoff }) : bindings,
         generation: row.generation,
         organizationId: extensionUiId(row.manifest.id),
         rediscoverable: scope?.independentPage,

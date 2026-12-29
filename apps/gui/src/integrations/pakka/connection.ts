@@ -177,7 +177,21 @@ export async function connectPakka(
       endpoint: `${origin}/pakka-webui/extensions/rpc`,
     });
     const admission = extensions.admission;
+    const materials = extensions.materials;
     return {
+      ...(materials &&
+        capabilities.capabilities.features.includes("materialApi:1") && {
+          materials: {
+            head: (input, options) => guarded(() => materials.head(input, options)),
+            publish: (input, options) => guarded(() => materials.publish(input, options)),
+            lookup: (input, options) => guarded(() => materials.lookup(input, options)),
+            read: (handle, options) => guarded(() => materials.read(handle, options)),
+            check: (handle, options) => guarded(() => materials.check(handle, options)),
+            chunk: (handle, range, options) =>
+              guarded(() => materials.chunk(handle, range, options)),
+            revoke: (input, options) => guarded(() => materials.revoke(input, options)),
+          },
+        }),
       ...(admission && {
         admission: (target, offers, options) => guarded(() => admission(target, offers, options)),
       }),

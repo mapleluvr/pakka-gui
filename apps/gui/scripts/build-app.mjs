@@ -33,6 +33,10 @@ export async function buildApplication() {
     metafile: true,
     legalComments: "eof",
     define: { "process.env.NODE_ENV": '"production"' },
+    // Bundle optional SDK helpers; a package external also matches all subpaths.
+    alias: {
+      "@pakka/gui-sdk/receiver": fileURLToPath(import.meta.resolve("@pakka/gui-sdk/receiver")),
+    },
     external: Object.keys(manifest.imports),
   });
   const worker = await build({

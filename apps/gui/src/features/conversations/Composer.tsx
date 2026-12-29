@@ -8,6 +8,8 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { composerDraft, draftBuffer } from "../fleet/drafts.js";
+import { Attachments } from "../materials/Attachments.js";
+import { useMaterialDraft } from "../materials/useMaterialDraft.js";
 import { useFleet } from "../fleet/FleetContext.js";
 import { UiIcon } from "../../sdk/icons.js";
 import { ComposerIcon } from "./ComposerIcons.js";
@@ -44,12 +46,16 @@ export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
         props.connection.person.id,
         props.target.sessionId,
         props.target.conversationId,
+        props.target.key,
+        props.target.profile,
+        props.target.incarnation,
       ])}
       {...props}
     />
   );
 }
 function ScopedComposer({
+  conversationTitle,
   ui,
   connection,
   target,
@@ -61,6 +67,7 @@ function ScopedComposer({
   settingsTarget,
   stopTarget,
 }: {
+  conversationTitle?: string;
   feedbackTarget: HTMLElement | null;
   settingsTarget: HTMLElement | null;
   stopTarget(element: HTMLDivElement | null): void;
@@ -92,6 +99,13 @@ function ScopedComposer({
   const edit = useSyncExternalStore(subscribe, buffer.version);
   const draft = composerDraft(workspaces, key);
   const delivery = useConversationInput(ui, connection, target, changed, buffer);
+  const materials = useMaterialDraft(
+    connection,
+    ui,
+    target,
+    buffer,
+    conversationTitle ?? target.conversationId,
+  );
   const needsAdoption = buffer.needsAdoption();
   function setDraft(next: string | ((current: string) => string)) {
     if (connection.signal.aborted || ui.signal.aborted) return;
@@ -183,7 +197,7 @@ function ScopedComposer({
     }
   }
   async function submit(selectedMode: InputMode = mode) {
-    if (edit !== buffer.version() || buffer.needsAdoption()) return;
+    if (edit !== buffer.version() || buffer.needsAdoption() || materials.blocked()) return;
     if (draft.trim() === "/model" && !delivery.pending && !extensionCommand.pending) {
       setPicker("model");
       return;
@@ -251,6 +265,7 @@ function ScopedComposer({
     }
     if (
       edit === buffer.version() &&
+      !materials.blocked() &&
       (await delivery.submit(config.currentTarget(), draft, selectedMode))
     )
       onSubmitted?.();
@@ -325,6 +340,7 @@ function ScopedComposer({
     };
   }, [draft, expanded]);
   const cannotSend =
+    materials.blocked() ||
     needsAdoption ||
     busy ||
     !!config.unconfirmed ||
@@ -395,6 +411,7 @@ function ScopedComposer({
             ))}
           </div>
         )}
+      {materials.editor && <Attachments editor={materials.editor} />}
       <form
         className="floating-composer"
         data-multiline={multiline || undefined}
@@ -412,6 +429,7 @@ function ScopedComposer({
             placement="above"
             icon={<ComposerIcon name="plus" />}
             items={[
+              ...materials.menu,
               ...(["prompt", "steer", "followUp"] as const).map((value) => ({
                 label: inputModeLabel[value],
                 description: inputModeDescription[value],

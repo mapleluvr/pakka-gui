@@ -116,3 +116,50 @@ export const Drawing = defineDomView<ExtensionServiceBinding & UiAdmissionBindin
 把 `@pakka/gui-sdk/dom` 打入作者自己的入口，`react` 保持 external。宿主共享运行时继续提供现有根模块、`/react` 和 `/icons`；将整个 SDK 设为 external 的构建器需要单独解析 `/dom`。挂载同步接收空根元素和 `{ ui, bindings, input, signal }`，监听与读取使用该 signal，订阅等同步返回清理函数。插件只观察自身操作的只读快照。丢失阅读资格时清除受限内容；写入前记下原目标与请求 ID，结果不明时通过绑定的 `operationByRequest` 查询。释放 UI 只结束挂载生命周期，已接纳操作仍以服务端回执为准。
 
 每次新提交单独关联目标、输入与请求 ID。只有此次新请求的直接 `call` 收到明确的 `outcome: "denied"`，才能解除这一次的待核对状态。版本冲突（`CONFLICT`）应保留输入，提示用户刷新后再决定；用户选择重新提交时使用新 ID。超时、中止、丢回包、`unknown` 或查询未找到、查询被拒，都不能证明原提交未生效。重开后凭原编号核对，在当前权限内继续其他工作；不得把查询失败变成自动重发。
+
+## 7. 草稿交接与本地选区动作
+
+用户从 Composer 的「输入方式 → 从…取材」出发时，GUI 绑定这份草稿，打开已挂载的来源页。离开该页另选对话，原选择不跟过去。工作台里的「分享到草稿」始终先选已打开的接收对话。两条路共用同一张宿主预览：对象与选区、说明、版本、本人、目的主机、目标和副本或引用。颜色分析单独确认，既不需要接收对话，也不会把材料上传给主机。
+
+### 7.1 选择和贡献
+
+使用 GUI API 2、`scope: "app"`、`slot: "page"`。以下示例在来源 webui 入口导出声明；`view` 是自己的已注册页面 id。API 为可选，旧版宿主仍可使用独立编辑。将 `/handoff`、`/receiver` 这类构建时子路径打进消费方，沿用第 6 节的共享运行时。
+
+```ts
+import type { UiHandoffBinding, UiMaterial } from "@pakka/gui-sdk";
+import { defineDomView } from "@pakka/gui-sdk/dom";
+import { mountSelectionControls } from "@pakka/gui-sdk/handoff";
+
+export const materialSource = { version: 1, view: "studio" } as const;
+export const Studio = defineDomView<{ handoff?: UiHandoffBinding }>(
+  (root, { bindings, ui, signal }) => {
+    const selection = bindings.handoff?.selection(ui, signal);
+    if (!selection) return; // 独立编辑和查看仍可用
+    const controls = document.createElement("div");
+    root.append(controls);
+    const release = mountSelectionControls(controls, selection);
+    // 接入作者自己的异步裁切：开工先清空，完成后只投递最后仍有效的局部。
+    let turn = 0;
+    async function changed(crop: () => Promise<UiMaterial>) {
+      const version = ++turn;
+      selection.replace(null);
+      const material = await crop();
+      if (!signal.aborted && turn === version) selection.replace(material);
+    }
+    // 将 changed 接到编辑器的选区、说明和版次事件。
+    return release;
+  },
+);
+```
+
+自绘控件用 `getSnapshot()` 的 `ready / picking / actions` 和 `subscribe`，分别调用 `open()` 或 `open(id)`。两者都只向宿主请求审阅。可用材料为已裁 PNG（`region` 是原图像素 x、y、width、height，宽高与裁图一致）或 UTF-8 纯文字（无 region）。每项最多 192 KiB；说明不超过 512 个 UTF-16 码元。resource 稳定，revision 随图、范围和说明变化更新，改回原样仍分配新版；两者为 1–128 位字母、数字和 `.:_-`。宿主只接收局部的独立副本，不用工作路径或原图 URL。
+
+独立动作入口导出 `selectionActions`（`readonly UiSelectionAction[]`），每项给出 `version:1, id, title, order?, accepts:"image/png", result:"swatches"`。按 order 和稳定身份呈现。动作收到 `run({bytes,region,signal})`，只含授权的局部、范围和生命周期，返回一至十二个 `#RRGGBB` 色块组成的 `{swatches}`。调用前后复核两端当前 webui 代和身份；撤回、换选区、旧结果迟到都不覆盖当前画面。没有可用动作仍能分享。只装配受信代码；窄接口不提供同源代码沙箱。
+
+### 7.2 接收与查证
+
+- **用户决定前。** 宿主在服务宣告 `materialApi:1` 后使用公开 Client。只以精确目标和来源标识取得 `materials.head` 的不透明比较值，本机预览不传内容。由宿主从实际发布和挂载绑定 extension、generation 与视图生命周期。旧服务、无写入协调能力、条件过期时不进入上传。
+- **用户决定后。** `@pakka/gui-sdk/receiver` 的 `createReceiptReview({signal,submit})` 由受信接收者构造，`choose(mode)` 和一次性的 `confirm()` 可接到不同视图。完整面板和原像素接收板订阅同一状态，未确认、关闭后均不重试。此对象不交给来源或动作。主机先在本设备记录交接号和独立发布号，以原 head 条件发布；分段读取、核对 SHA-256、长度、版次、范围与权限，再按原草稿作一次条件接收。切换视图、改后又改回、跨窗口竞写均需重新预览。
+- **本设备。** 节点、本人、原生 Session、Conversation、key、profile 与 incarnation 隔离一份记录；另核对编辑器实例、编辑修订与共享存储版本。使用 Web Locks 串行更新，单次替换一条本机存储值提交材料和回执。确认保存的草稿含本机明文；移除最后一项仍可重开原文，后续编辑或确认送达结束原文同步，回执保留。可证无材料时，缺锁、初次存储配额不足只影响交接；状态不可读或冲突时仍可编辑和核对，禁止盲发。发送待核、已送达但未作答、同文新稿的保护仍归原 Composer。
+- **持有与发送。** 快照按接收域权限独立读取。引用仅留定位、说明及核对信息；每次打开重新获准。可见面板每十秒及焦点恢复时按同一编辑器共享一次目标核对，逐个引用核对原句柄和来源代；同版有效时保留已解码内容。隐藏或关闭即释放预览，过期、来源退出发布或核对失败时只收回受影响内容。新核对取代旧结果，不能延长未确认的展示期限。关闭来源页不撤回已接收的引用。失权、换代、资源更新、新登录、重启或发布后最长十分钟都可能使引用不可读。材料仍在时，Enter、发送、Steering、Follow-up 和命令都不暗中忽略材料；移除后才可另行提交文字。分享、接收与读取不授权发送给模型。
+- **原操作。** 直接发布收到明确拒绝，仅结束此次尝试。失联、版本冲突的后续查询、未知或没有回执都不能通过重发解决。「查原交接」按原目标核对接收及当前是否仍有材料，必要时只查原发布。Client 按原 requestId、目标和当前登录查询，GUI 复核主体、服务与精确目标。引用过期停止取用内容；服务仍能按当前读权披露发布记录时，可确认「主机已收到材料，本机尚无接收回执」。失权、换登录、服务重启或查不到原记录时保持未知。核对不读取内容、不补做接收。已移除的内容不因核对而恢复。

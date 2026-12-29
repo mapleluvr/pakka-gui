@@ -11,6 +11,8 @@ packages/sdk/src/index.ts text eol=crlf
 packages/sdk/src/react.tsx text eol=crlf
 packages/sdk/src/admission.ts text eol=lf
 packages/sdk/src/dom.ts text eol=lf
+packages/sdk/src/handoff.ts text eol=lf
+packages/sdk/src/receiver.ts text eol=lf
 
 # The paired GUI manifest hashes the shipped files, including these copied assets.
 apps/gui/src/assets/pakka-logo.svg text eol=crlf

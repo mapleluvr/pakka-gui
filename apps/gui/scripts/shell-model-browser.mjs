@@ -34,7 +34,10 @@ export async function withShellModelBrowser(run, options = {}) {
     loader: { ".svg": "dataurl", ".woff2": "file" },
     // esbuild also externalizes every subpath of external packages. Build-time SDK
     // helpers must be bundled even though the package root is a runtime singleton.
-    alias: options.alias,
+    alias: {
+      "@pakka/gui-sdk/receiver": fileURLToPath(import.meta.resolve("@pakka/gui-sdk/receiver")),
+      ...options.alias,
+    },
     external: Object.keys(manifest.imports),
     plugins: [
       mathFonts,

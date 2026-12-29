@@ -12,6 +12,7 @@ export type ToolContent = {
   name: string;
   declaration?: Call;
   result?: PocketMessage;
+  resultEntry?: string;
   errorOrder?: number;
   diagnostic?: { label: string; fingerprint?: Fingerprint };
   live?: PocketSnapshot["live"]["tools"][number];
@@ -21,6 +22,8 @@ type Origin = {
   source: string;
   entryId?: string;
   taskId?: string;
+  messageIndex?: number;
+  firstPart?: number;
   isLive?: boolean;
 };
 export type { ReplyIssue } from "./reply-diagnostics.js";
@@ -39,10 +42,7 @@ export type IssueItem = Origin & {
 };
 type IssueRow = IssueItem & { occurrences: IssueItem[] };
 type Body = Origin &
-  (
-    | { kind: "message"; message: PocketMessage }
-    | { kind: "display"; display: PocketDisplay }
-  );
+  ({ kind: "message"; message: PocketMessage } | { kind: "display"; display: PocketDisplay });
 export type Activity = Origin &
   (
     | { kind: "tool"; tool: ToolContent }
@@ -61,16 +61,11 @@ export type ActivityGroup = Origin & {
 export type ActivityItem = Activity | IssueItem;
 export type TranscriptRow = Body | IssueRow | ActivityGroup;
 
-export function readableThought(
-  part: Extract<PocketPart, { type: "thinking" }>,
-) {
+export function readableThought(part: Extract<PocketPart, { type: "thinking" }>) {
   if (part.thinking.trim()) return true;
   const ref = part.contentReference;
   return (
-    ref?.source === "entry" &&
-    ref.encoding === "text" &&
-    !ref.previewComplete &&
-    ref.byteLength > 0
+    ref?.source === "entry" && ref.encoding === "text" && !ref.previewComplete && ref.byteLength > 0
   );
 }
 
@@ -97,6 +92,7 @@ export function transcriptRows(
     if (m.role === "toolResult" && m.toolCallId) {
       const content = tool(origin, m.toolCallId, m.toolName ?? "工具");
       content.result = m;
+      content.resultEntry = origin.entryId;
       if (m.isError) {
         content.errorOrder = ++order;
         content.diagnostic = toolDiagnostic(content);
@@ -104,8 +100,7 @@ export function transcriptRows(
       return;
     }
     if (m.role !== "assistant") {
-      if (m.content.length)
-        leaves.push({ ...origin, kind: "message", message: m });
+      if (m.content.length) leaves.push({ ...origin, kind: "message", message: m });
       return;
     }
     const issue = replyIssue(m);
@@ -138,6 +133,7 @@ export function transcriptRows(
         leaves.push({
           ...origin,
           key: `${origin.key}/${first}`,
+          firstPart: first,
           kind: "message",
           message: {
             ...m,
@@ -149,8 +145,7 @@ export function transcriptRows(
       parts = [];
     };
     for (const [index, part] of m.content.entries()) {
-      if (part.type === "text" && !part.text.trim() && !part.contentReference)
-        continue;
+      if (part.type === "text" && !part.text.trim() && !part.contentReference) continue;
       if (origin.isLive) liveThinking = part.type === "thinking";
       if (part.type === "thinking" && !readableThought(part)) continue;
       if (part.type === "text" || part.type === "image") {
@@ -159,8 +154,7 @@ export function transcriptRows(
         continue;
       }
       flush();
-      if (part.type === "toolCall")
-        tool(origin, part.id, part.name).declaration = part;
+      if (part.type === "toolCall") tool(origin, part.id, part.name).declaration = part;
       else
         leaves.push({
           ...origin,
@@ -179,7 +173,7 @@ export function transcriptRows(
       taskId: entry.taskId,
     };
     for (const [i, m] of entry.messages.entries()) {
-      message(m, { ...origin, key: `entry/${entry.id}/${i}` });
+      message(m, { ...origin, messageIndex: i, key: `entry/${entry.id}/${i}` });
     }
     if (entry.display)
       leaves.push({
@@ -203,15 +197,13 @@ export function transcriptRows(
 // toolCallId or source entry and its own original-content authorization path.
 function fingerprint(item: ActivityItem) {
   if (item.kind === "tool") return item.tool.diagnostic?.fingerprint;
-  if (item.kind === "replyIssue" && !item.issue.stopped)
-    return item.issue.fingerprint;
+  if (item.kind === "replyIssue" && !item.issue.stopped) return item.issue.fingerprint;
 }
 export function errorRuns(items: ActivityItem[]) {
   const runs: ActivityItem[][] = [];
   for (const item of items) {
     const previous = runs.at(-1);
-    if (previous && similar(fingerprint(previous[0]!), fingerprint(item)))
-      previous.push(item);
+    if (previous && similar(fingerprint(previous[0]!), fingerprint(item))) previous.push(item);
     else runs.push([item]);
   }
   return runs;
@@ -237,32 +229,18 @@ function groupActivities(
     if (same && tail?.kind === "activity" && !stopped) {
       tail.items.push(leaf);
     } else if (leaf.kind === "replyIssue") {
-      if (
-        same &&
-        tail?.kind === "replyIssue" &&
-        similar(fingerprint(tail), fingerprint(leaf))
-      ) {
+      if (same && tail?.kind === "replyIssue" && similar(fingerprint(tail), fingerprint(leaf))) {
         tail.occurrences.push(leaf);
       } else rows.push({ ...leaf, occurrences: [leaf] });
     } else rows.push(activityGroup(leaf, [leaf]));
   }
   const tail = rows.at(-1);
-  if (
-    busy &&
-    liveThinking &&
-    (tail?.kind !== "activity" || tail.source !== liveOrigin.source)
-  ) {
-    rows.push(
-      activityGroup({ ...liveOrigin, key: `${liveOrigin.key}/thinking` }, []),
-    );
+  if (busy && liveThinking && (tail?.kind !== "activity" || tail.source !== liveOrigin.source)) {
+    rows.push(activityGroup({ ...liveOrigin, key: `${liveOrigin.key}/thinking` }, []));
   }
   for (const row of rows)
     if (row.kind === "activity")
-      summarize(
-        row,
-        busy && row === rows.at(-1) && row.source === liveOrigin.source,
-        liveThinking,
-      );
+      summarize(row, busy && row === rows.at(-1) && row.source === liveOrigin.source, liveThinking);
   return rows;
 }
 function activityGroup(origin: Origin, items: ActivityItem[]): ActivityGroup {
@@ -277,23 +255,16 @@ function activityGroup(origin: Origin, items: ActivityItem[]): ActivityGroup {
     total: 0,
   };
 }
-function activeAction(
-  calls: Extract<Activity, { kind: "tool" }>[],
-  liveThinking: boolean,
-) {
+function activeAction(calls: Extract<Activity, { kind: "tool" }>[], liveThinking: boolean) {
   let action: string;
-  const running = calls.filter(
-    (x) => !x.tool.result && x.tool.live?.status === "running",
-  );
+  const running = calls.filter((x) => !x.tool.result && x.tool.live?.status === "running");
   if (running.length)
     action = running
       .map((x) => x.tool.name)
       .filter((x, i, a) => a.indexOf(x) === i)
       .join(" + ");
   else if (liveThinking) action = "thinking";
-  else if (
-    calls.some((x) => !x.tool.result && x.tool.live?.status === "pending")
-  )
+  else if (calls.some((x) => !x.tool.result && x.tool.live?.status === "pending"))
     action = "waiting for tool";
   else action = "waiting for update";
   return action;
@@ -301,9 +272,7 @@ function activeAction(
 function summarize(row: ActivityGroup, active: boolean, liveThinking: boolean) {
   const calls = row.items.filter((x) => x.kind === "tool");
   const thoughts = row.items.filter((x) => x.kind === "thought").length;
-  const modelErrors = row.items.filter(
-    (x) => x.kind === "replyIssue" && !x.issue.stopped,
-  ).length;
+  const modelErrors = row.items.filter((x) => x.kind === "replyIssue" && !x.issue.stopped).length;
   const toolErrors = calls.filter((x) => x.tool.result?.isError).length;
   const last = row.items.at(-1);
   const terminal = last?.kind === "replyIssue" ? last.issue : undefined;
@@ -322,8 +291,7 @@ function summarize(row: ActivityGroup, active: boolean, liveThinking: boolean) {
     [modelErrors, "model error"],
   ] as const)
     if (n) counts.push(`${n} ${label}${n === 1 ? "" : "s"}`);
-  if (running)
-    counts.push(latestError(row.items) ?? activeAction(calls, liveThinking));
+  if (running) counts.push(latestError(row.items) ?? activeAction(calls, liveThinking));
   row.label = `${row.phase} (${counts.join(", ")})`;
 }
 function latestError(items: ActivityItem[]) {
@@ -331,9 +299,7 @@ function latestError(items: ActivityItem[]) {
   const events = items
     .flatMap((x): { order: number; label: string; fp?: Fingerprint }[] => {
       if (x.kind === "replyIssue" && !x.issue.stopped)
-        return [
-          { order: x.order, label: modelLabel(x.issue), fp: fingerprint(x) },
-        ];
+        return [{ order: x.order, label: modelLabel(x.issue), fp: fingerprint(x) }];
       if (x.kind === "tool" && x.tool.diagnostic)
         return [
           {
@@ -381,12 +347,10 @@ function messageText(message: PocketMessage) {
           .join("\n"),
   ].join("\n");
 }
-function preview(row: Body | ActivityItem): string {
+export function preview(row: Body | ActivityItem): string {
   if (row.kind === "replyIssue") {
     const { title, reason, http, hint, detail } = row.issue;
-    return [title, reason, http && `HTTP ${http}`, hint, detail]
-      .filter(Boolean)
-      .join("\n");
+    return [title, reason, http && `HTTP ${http}`, hint, detail].filter(Boolean).join("\n");
   }
   if (row.kind === "thought") return row.part.thinking;
   if (row.kind === "display") return row.display.text;
@@ -398,14 +362,10 @@ function preview(row: Body | ActivityItem): string {
     row.tool.live?.output ?? "",
   ].join("\n");
 }
-export function matchRows(
-  rows: TranscriptRow[],
-  query: string,
-): TranscriptRow[] {
+export function matchRows(rows: TranscriptRow[], query: string): TranscriptRow[] {
   const needle = query.toLocaleLowerCase();
   if (!needle) return rows;
-  const matches = (row: Body | ActivityItem) =>
-    preview(row).toLocaleLowerCase().includes(needle);
+  const matches = (row: Body | ActivityItem) => preview(row).toLocaleLowerCase().includes(needle);
   const out: TranscriptRow[] = [];
   for (const row of rows) {
     if (row.kind === "activity") {

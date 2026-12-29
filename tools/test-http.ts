@@ -9,17 +9,16 @@ const blocked = new Set([
   6679, 6697, 10080,
 ]);
 
+export function fetchCompatiblePort(port: number): boolean {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535 && !blocked.has(port);
+}
+
 export async function listenTestHttp(server: Server): Promise<number> {
   for (let attempt = 0; attempt < 16; attempt++) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address();
-    if (
-      address &&
-      typeof address !== "string" &&
-      address.port >= 1024 &&
-      !blocked.has(address.port)
-    ) {
+    if (address && typeof address !== "string" && fetchCompatiblePort(address.port)) {
       return address.port;
     }
     const closed = once(server, "close");

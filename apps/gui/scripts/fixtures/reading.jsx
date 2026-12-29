@@ -93,11 +93,22 @@ const demo = (window.demo = {
     };
     publish();
   },
+  archive(entries, options = {}) {
+    snapshot = {
+      ...snapshot,
+      live: { busy: false, tools: [] },
+      entries,
+      entriesTruncated: false,
+      olderBeforeId: undefined,
+      ...options,
+    };
+    publish();
+  },
   gap() {
     for (const feed of [...feeds]) feed.onerror?.(new Event("error"));
   },
 });
-const bindings = {
+const bindings = (demo.connection = {
   signal,
   origin: location.origin,
   nodeId: "demo",
@@ -175,9 +186,11 @@ const bindings = {
       }
     },
   },
-};
+});
 const active = { ui, plugin: "conversations", view: "history" };
 function Demo() {
+  const [epoch, reopen] = useState(0);
+  demo.reopen = () => reopen((n) => n + 1);
   const [mode, setMode] = useState("light");
   const [editor, setEditor] = useState(null);
   demo.mode = setMode;
@@ -196,7 +209,7 @@ function Demo() {
           <div className="workspace" style={{ display: "block" }}>
             <ShellStage active={active} mobile={innerWidth < 720} collapsed toggle={() => {}}>
               <div className="page">
-                <ConversationView ui={ui} bindings={bindings} />
+                <ConversationView key={epoch} ui={ui} bindings={bindings} />
                 <WorkspaceEditor
                   ui={ui}
                   bindings={bindings}

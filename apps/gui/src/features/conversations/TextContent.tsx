@@ -1,12 +1,8 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useId,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useId, type ReactNode } from "react";
 import { useUiContext } from "@pakka/webui-sdk/react";
 import Markdown from "react-markdown";
+import { CodeSample } from "./CodeSample.js";
+import "./answer.css";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math-extended";
 import { mathNotation, MathSpan } from "./MathNotation.js";
@@ -19,6 +15,7 @@ import type { PocketContentReference } from "@pakka/protocol/pocket";
 import type { UiContext } from "@pakka/webui-sdk";
 import { OriginalContent } from "./OriginalContent.js";
 import type { ContentSource } from "../../integrations/pakka/content.js";
+import { useAnswerText } from "./answer-read.js";
 import { useOriginalDisclosure, useReadingControls } from "./ReadingState.js";
 
 export type ContentBindings = Omit<ContentSource, "reference"> & {
@@ -79,21 +76,32 @@ function CopyButton({
     </div>
   );
 }
-function CodeBlock({ children }: { children?: ReactNode }) {
-  const node = useRef<HTMLPreElement>(null);
+function AnswerTable({ children }: { children?: ReactNode }) {
+  const table = useRef<HTMLTableElement>(null);
+  function read() {
+    // Read the rendered cell grid rather than splitting Markdown delimiters.
+    return Array.from(table.current?.rows ?? [], (row) =>
+      Array.from(row.cells, (cell) => {
+        const content = cell.cloneNode(true) as HTMLElement;
+        for (const math of content.querySelectorAll(".katex"))
+          math.replaceWith(math.querySelector("annotation")?.textContent ?? math.textContent);
+        return content.textContent.replace(/[\t\r\n]+/g, " ").trim();
+      }).join("\t"),
+    ).join("\n");
+  }
   return (
-    <div className="code-block">
-      <CopyButton
-        label="复制代码"
-        confirmation="已复制代码"
-        text={() => node.current?.textContent ?? ""}
-      />
-      <pre ref={node}>{children}</pre>
+    <div className="answer-table">
+      <div className="markdown-table" tabIndex={0} role="region" aria-label="表格">
+        <table ref={table}>{children}</table>
+      </div>
+      <div className="table-copy">
+        <CopyButton compact label="复制表格" text={read} confirmation="已复制表格（制表符分隔）" />
+      </div>
     </div>
   );
 }
 const markdownComponents = {
-  pre: CodeBlock,
+  pre: CodeSample,
   span: MathSpan,
   a: ({ href, children }: { href?: string; children?: ReactNode }) =>
     href ? (
@@ -112,11 +120,7 @@ const markdownComponents = {
     ) : (
       <span>{alt || "图片链接不可用"}</span>
     ),
-  table: ({ children }: { children?: ReactNode }) => (
-    <div className="markdown-table">
-      <table>{children}</table>
-    </div>
-  ),
+  table: AnswerTable,
 };
 
 export function ContentHeading({
@@ -143,7 +147,7 @@ function Frame({ title, children }: { title?: string; children: ReactNode }) {
     );
   return <div className="content-body flow compact">{children}</div>;
 }
-export function ContentPreview({
+export const ContentPreview = memo(function ContentPreview({
   text,
   format,
 }: {
@@ -164,7 +168,7 @@ export function ContentPreview({
     );
   if (format === "json") return <pre>{text}</pre>;
   return <p className="message-text">{text}</p>;
-}
+});
 export function TextContent({
   text,
   reference,
@@ -173,10 +177,12 @@ export function TextContent({
   preview,
   heading,
   extraActions,
+  compact,
   ...bindings
 }: ContentBindings & {
   heading?: ReactNode;
   extraActions?: ReactNode;
+  compact?: boolean;
   text: string;
   reference?: PocketContentReference;
   format?: "markdown" | "text" | "json";
@@ -186,8 +192,7 @@ export function TextContent({
   const [open, setOpen] = useOriginalDisclosure(
     `text:${JSON.stringify([bindings.conversation, reference])}`,
   );
-  const original =
-    reference?.source === "entry" && reference.encoding !== "base64";
+  const original = reference?.source === "entry" && reference.encoding !== "base64";
   const originalView = useRef<HTMLDivElement>(null);
   const originalToggle = useRef<HTMLButtonElement>(null);
   const controls = useReadingControls();
@@ -212,20 +217,43 @@ export function TextContent({
     if (open) closeOriginal();
     else setOpen(true);
   }
+  const region = useRef<HTMLDivElement>(null);
+  const answer = useAnswerText(
+    bindings,
+    reference,
+    region,
+    format === "markdown" && !panel && !preview && !open,
+  );
+  const clipped = reference?.previewComplete === false && answer.body === undefined;
+  const blocked = clipped && answer.stage === "blocked";
+  const rendered = answer.body ?? text;
   const originalTitle = panel?.originalTitle ?? panel?.title ?? "";
   const originalLabel = open ? "收起原文" : `${originalTitle}原文与搜索`;
   const actions = (
     <>
-      {!(open && original) && (
+      {!(open && original) && !blocked && (
         <CopyButton
-          text={() => text}
-          compact={Boolean(heading || panel)}
-          label={panel ? `复制${panel.title}预览` : undefined}
-          confirmation={panel ? `已复制${panel.title}预览` : undefined}
+          text={() => rendered}
+          compact={Boolean(compact || heading || panel)}
+          label={
+            panel
+              ? `复制${panel.title}预览`
+              : answer.body !== undefined
+                ? "复制完整回答"
+                : undefined
+          }
+          confirmation={
+            panel
+              ? `已复制${panel.title}预览`
+              : answer.body !== undefined
+                ? "已复制完整回答"
+                : undefined
+          }
         />
       )}
       {original &&
-        (heading || panel ? (
+        !blocked &&
+        (heading || panel || compact ? (
           <IconButton
             ref={originalToggle}
             label={originalLabel}
@@ -266,19 +294,45 @@ export function TextContent({
           <div className="tool-panel-actions">{actions}</div>
         </header>
       ) : (
-        heading && <ContentHeading heading={heading}>{actions}</ContentHeading>
+        heading && (
+          <ContentHeading heading={heading}>{open && original ? actions : null}</ContentHeading>
+        )
       )}
-      {!(open && original) &&
-        (preview ?? (
-          <ContentPreview text={text} format={panel ? "json" : format} />
-        ))}
-      {!heading && !panel && <div className="actions">{actions}</div>}
-      {!open && reference && !reference.previewComplete && (
-        <p className="muted">
-          当前显示的是预览。
-          {original ? "存档内容可分段阅读、搜索或下载。" : "当前只有活动预览。"}
-        </p>
+      {!(open && original) && (
+        <div ref={region} className="answer-render">
+          {!blocked &&
+            (preview ?? (
+              <ContentPreview text={rendered} format={panel ? "json" : clipped ? "text" : format} />
+            ))}
+          {clipped && (
+            <div className="preview-notice" role="status">
+              {blocked
+                ? "当前无权阅读此内容。"
+                : !original
+                  ? "活动预览 · 归档后可核对正文"
+                  : answer.stage === "failed"
+                    ? "未能补齐回答，保留片段。"
+                    : answer.stage === "pending"
+                      ? "正在补齐回答 · 当前为片段"
+                      : "仅显示片段，可在原文中分段阅读或搜索。"}
+              {answer.stage === "failed" && (
+                <Button
+                  className="answer-retry"
+                  label="重试"
+                  variant="ghost"
+                  onClick={answer.retry}
+                />
+              )}
+            </div>
+          )}
+        </div>
       )}
+      {!panel && !(open && original) && (
+        <div className={heading || compact ? "message-actions response-end" : "actions"}>
+          {actions}
+        </div>
+      )}
+      {!heading && !panel && open && original && <div className="actions">{actions}</div>}
       {open && original && (
         <div className="original-view" ref={originalView} tabIndex={-1}>
           <OriginalContent

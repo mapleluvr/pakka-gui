@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { withShellModelBrowser } from "./shell-model-browser.mjs";
+import { openDebugPort, withShellModelBrowser } from "./shell-model-browser.mjs";
 
 const fixture = {
   entry: "scripts/fixtures/reading.jsx",
@@ -223,7 +223,7 @@ test("a finished formula does not bounce on archive; paused reading is not pulle
     await settle();
     await e("document.querySelector('.transcript-tail-controls button').click()");
     await wait(
-      "document.querySelector('.transcript-tail-controls button').innerText.includes('最新')",
+      "document.querySelector('.transcript-tail-controls button')?.innerText.includes('跟随新回复')",
     );
     await e("document.querySelector('.conversation-reading').scrollBy(0,-100)");
     await settle();
@@ -254,4 +254,42 @@ test("a lost acknowledgement stays actionable and never shows success or submits
     );
     assert.equal(await e("demo.writes"), 1);
   }, fixture);
+});
+
+test("only a Fetch-blocked blank browser is reacquired, before opening the reading fixture", async () => {
+  const ports = [6000, 10080, 40126];
+  const closed = [];
+  async function launch() {
+    const port = ports.shift();
+    return { port: async () => port, close: async () => closed.push(port) };
+  }
+  const ready = await openDebugPort(launch);
+  assert.equal(ready.port, 40126);
+  assert.deepEqual(closed, [6000, 10080]);
+  await ready.close();
+  assert.deepEqual(closed, [6000, 10080, 40126]);
+  let attempts = 0;
+  await assert.rejects(
+    openDebugPort(async () => {
+      attempts++;
+      return {
+        port: async () => {
+          throw new Error("unavailable");
+        },
+        close: async () => closed.push(0),
+      };
+    }),
+    /unavailable/,
+  );
+  assert.equal(attempts, 1);
+  assert.equal(closed.at(-1), 0);
+  const blocked = [];
+  await assert.rejects(
+    openDebugPort(async () => ({
+      port: async () => 6000,
+      close: async () => blocked.push(6000),
+    })),
+    /No Fetch-compatible/,
+  );
+  assert.equal(blocked.length, 4);
 });

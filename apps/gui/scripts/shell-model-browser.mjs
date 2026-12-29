@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
+import { listenTestHttp } from "../../../tools/test-http.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -87,8 +88,7 @@ export async function withShellModelBrowser(run, options = {}) {
       res.end();
     }
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
+  const port = await listenTestHttp(server);
   const temp = path.resolve(app, "../../docs/.temp");
   await mkdir(temp, { recursive: true });
   const profile = await mkdtemp(path.join(temp, "shell-browser-"));

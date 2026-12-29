@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { once } from "node:events";
+import { listenTestHttp } from "../../../tools/test-http.ts";
 import type { TestContext } from "node:test";
 
 export const secret = () => randomBytes(32).toString("base64url");
@@ -51,8 +51,7 @@ export async function server(
   handle: (req: IncomingMessage, res: ServerResponse) => void,
 ) {
   const http = createServer(handle);
-  http.listen(0, "127.0.0.1");
-  await once(http, "listening");
+  const port = await listenTestHttp(http);
   t.after(
     () =>
       new Promise<void>((resolve) => {
@@ -60,9 +59,7 @@ export async function server(
         http.closeAllConnections();
       }),
   );
-  const addr = http.address();
-  if (!addr || typeof addr === "string") throw Error("unexpected address");
-  return `http://127.0.0.1:${addr.port}`;
+  return `http://127.0.0.1:${port}`;
 }
 export function asset(path: string, source: string) {
   return {

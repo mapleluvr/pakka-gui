@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { listenTestHttp } from "../../../tools/test-http.ts";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -661,8 +662,7 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
     res.writeHead(200, { "Content-Type": mime[path.extname(full)] ?? "application/octet-stream" });
     fs.createReadStream(full).pipe(res);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = server.address().port;
+  const port = await listenTestHttp(server);
   t.after(() => server.close());
 
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pakka-local-ui-e2e-"));

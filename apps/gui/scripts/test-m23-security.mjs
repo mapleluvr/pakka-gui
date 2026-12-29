@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import { listenTestHttp } from "../../../tools/test-http.ts";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -602,8 +603,7 @@ test("Real Chromium (production React 19): closed ShadowRoot blocks event/fiber/
     res.end(html);
   });
 
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address();
+  const port = await listenTestHttp(server);
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pakka-m23-chrome-"));
   const debugPort = 20000 + Math.floor(Math.random() * 10000);
   const chromeProc = spawn(

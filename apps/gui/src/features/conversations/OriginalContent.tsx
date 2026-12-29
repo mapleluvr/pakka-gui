@@ -3,10 +3,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { UiContext } from "@pakka/webui-sdk";
 import type { PocketContentChunk } from "@pakka/protocol/pocket";
-import {
-  describeFailure,
-  requestSignal,
-} from "../../integrations/pakka/connection.js";
+import { describeFailure, requestSignal } from "../../integrations/pakka/connection.js";
 import {
   findOriginal,
   downloadOriginal,
@@ -17,21 +14,15 @@ import {
   type SearchCursor,
 } from "../../integrations/pakka/content.js";
 
-import { useOriginalPosition } from "./ReadingState.js";
+import { readDenied } from "./answer-read.js";
+import { useWithdraw, useOriginalPosition } from "./ReadingState.js";
 import { OriginalText } from "./OriginalText.js";
 
 const copyLimit = 1024 * 1024;
 
-export function OriginalContent({
-  source,
-  ui,
-}: {
-  source: ContentSource;
-  ui: UiContext;
-}) {
-  const position = useOriginalPosition(
-    JSON.stringify([source.conversation, source.reference]),
-  );
+export function OriginalContent({ source, ui }: { source: ContentSource; ui: UiContext }) {
+  const withdraw = useWithdraw();
+  const position = useOriginalPosition(JSON.stringify([source.conversation, source.reference]));
   const [chunk, setChunk] = useState<PocketContentChunk | null>(null);
   const [back, setBack] = useState<number[]>(position.back);
   const [query, setQuery] = useState(position.query);
@@ -41,9 +32,7 @@ export function OriginalContent({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const task = useRef<AbortController | null>(null);
-  const cursor = useRef<{ query: string; value: SearchCursor }>(
-    position.cursor,
-  );
+  const cursor = useRef<{ query: string; value: SearchCursor }>(position.cursor);
   const { reference } = source;
 
   async function run(action: (signal: AbortSignal) => Promise<void>) {
@@ -61,6 +50,7 @@ export function OriginalContent({
       await action(signal);
     } catch (reason) {
       if (!signal.aborted) {
+        if (readDenied(reason)) withdraw?.();
         setError(describeFailure(reason, "read"));
         setMatch(null);
         setChunk(null);
@@ -101,21 +91,12 @@ export function OriginalContent({
 
   function search() {
     void run(async (signal) => {
-      const start =
-        cursor.current.query === query
-          ? cursor.current.value
-          : { offset: 0, index: 0 };
+      const start = cursor.current.query === query ? cursor.current.value : { offset: 0, index: 0 };
       setProgress(start.offset);
       setMatch(null);
-      const found = await findOriginal(
-        source,
-        query,
-        start,
-        signal,
-        (value) => {
-          if (!signal.aborted) setProgress(value);
-        },
-      );
+      const found = await findOriginal(source, query, start, signal, (value) => {
+        if (!signal.aborted) setProgress(value);
+      });
       if (signal.aborted) return;
       if (found) {
         const result = await readContent(source, found.rangeOffset, signal);
@@ -158,8 +139,7 @@ export function OriginalContent({
   return (
     <section className="original-content flow compact" aria-label="原文阅读">
       <p className="muted">
-        完整原文 · {reference.encoding} · 存档范围{" "}
-        {reference.byteLength.toLocaleString()} 字节
+        完整原文 · {reference.encoding} · 存档范围 {reference.byteLength.toLocaleString()} 字节
       </p>
       <div className="actions">
         <Button
@@ -168,8 +148,12 @@ export function OriginalContent({
           isDisabled={busy || reference.byteLength > copyLimit}
           onClick={copyOriginal}
         />
-        <Button label="下载完整原文" variant="ghost" isDisabled={busy}
-          onClick={() => void run(signal => downloadOriginal(source, "original.txt", signal))} />
+        <Button
+          label="下载完整原文"
+          variant="ghost"
+          isDisabled={busy}
+          onClick={() => void run((signal) => downloadOriginal(source, "original.txt", signal))}
+        />
         {busy && <Button label="停止读取" variant="ghost" onClick={cancel} />}
       </div>
       {reference.byteLength > copyLimit && (
@@ -206,8 +190,7 @@ export function OriginalContent({
       </form>
       {busy && (
         <p role="status">
-          正在读取原文…{" "}
-          {progress > 0 && `已扫描到存档字节 ${progress.toLocaleString()}`}
+          正在读取原文… {progress > 0 && `已扫描到存档字节 ${progress.toLocaleString()}`}
         </p>
       )}
       {error && (
@@ -228,8 +211,7 @@ export function OriginalContent({
       {chunk && (
         <>
           <p className="muted">
-            当前段 · 存档字节 {chunk.offset}–{chunk.nextOffset} /{" "}
-            {reference.byteLength}
+            当前段 · 存档字节 {chunk.offset}–{chunk.nextOffset} / {reference.byteLength}
           </p>
           <OriginalText
             key={chunk.offset}
@@ -264,10 +246,7 @@ export function OriginalContent({
               variant="ghost"
               isDisabled={busy || chunk.complete}
               onClick={() => {
-                void load(chunk.nextOffset, [
-                  ...back.slice(-255),
-                  chunk.offset,
-                ]);
+                void load(chunk.nextOffset, [...back.slice(-255), chunk.offset]);
               }}
             />
           </div>

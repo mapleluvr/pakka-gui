@@ -1,7 +1,4 @@
-import type {
-  PocketContentReference,
-  PocketContentChunk,
-} from "@pakka/protocol/pocket";
+import type { PocketContentReference, PocketContentChunk } from "@pakka/protocol/pocket";
 import {
   decodeWebUiRequest,
   WEBUI_CONTENT_DOWNLOAD_PATH,
@@ -34,6 +31,17 @@ export async function readContent(
   );
   signal.throwIfAborted();
   if (
+    chunk.offset !== offset ||
+    chunk.reference.id !== source.reference.id ||
+    chunk.reference.revision !== source.reference.revision ||
+    chunk.reference.source !== source.reference.source ||
+    chunk.reference.entryId !== source.reference.entryId ||
+    chunk.reference.sourceConversationId !== source.reference.sourceConversationId ||
+    chunk.reference.taskId !== source.reference.taskId ||
+    chunk.reference.callId !== source.reference.callId ||
+    chunk.reference.path !== source.reference.path ||
+    chunk.reference.encoding !== source.reference.encoding ||
+    chunk.reference.byteLength !== source.reference.byteLength ||
     chunk.nextOffset > source.reference.byteLength ||
     (!chunk.complete && chunk.nextOffset <= offset) ||
     chunk.complete !== (chunk.nextOffset === source.reference.byteLength)
@@ -60,7 +68,11 @@ export function originalDownloadUrl(source: ContentSource): string {
   return `${source.connection.origin}${WEBUI_CONTENT_DOWNLOAD_PATH}?${new URLSearchParams({ request: JSON.stringify(request) })}`;
 }
 
-export async function downloadOriginal(source: ContentSource, filename: string, signal: AbortSignal): Promise<void> {
+export async function downloadOriginal(
+  source: ContentSource,
+  filename: string,
+  signal: AbortSignal,
+): Promise<void> {
   signal.throwIfAborted();
   const url = new URL(originalDownloadUrl(source));
   const { hostBridge, nodeId, person, serverId } = source.connection;
@@ -73,7 +85,9 @@ export async function downloadOriginal(source: ContentSource, filename: string, 
     });
     signal.throwIfAborted();
     if (reply.status !== 200) throw Error(`下载失败 (HTTP ${reply.status})`);
-    blobUrl = URL.createObjectURL(new Blob([reply.bytes.slice()], {type:"application/octet-stream"}));
+    blobUrl = URL.createObjectURL(
+      new Blob([reply.bytes.slice()], { type: "application/octet-stream" }),
+    );
   }
   try {
     const anchor = document.createElement("a");
@@ -91,10 +105,7 @@ export async function readTextOriginal(
   signal: AbortSignal,
   maxBytes: number,
 ): Promise<string> {
-  if (
-    source.reference.encoding === "base64" ||
-    source.reference.byteLength > maxBytes
-  )
+  if (source.reference.encoding === "base64" || source.reference.byteLength > maxBytes)
     throw new Error("此原文超过复制上限，请下载完整原文。");
   const parts: string[] = [];
   let offset = 0;
@@ -138,11 +149,7 @@ export async function findOriginal(
   while (offset < source.reference.byteLength) {
     const range = await readContent(source, offset, signal);
     const bytes = encoder.encode(range.text).byteLength;
-    if (
-      archive
-        ? bytes > range.nextOffset - offset
-        : bytes !== range.nextOffset - offset
-    )
+    if (archive ? bytes > range.nextOffset - offset : bytes !== range.nextOffset - offset)
       throw new Error("原文编码范围未得到确认。");
     const skip = first ? start.index : 0;
     first = false;
@@ -153,10 +160,7 @@ export async function findOriginal(
       return {
         rangeOffset: found < carry.length ? carryOffset : offset,
         rangeEnd: range.nextOffset,
-        excerpt: combined.slice(
-          Math.max(0, found - 256),
-          found + query.length + 512,
-        ),
+        excerpt: combined.slice(Math.max(0, found - 256), found + query.length + 512),
         next: archive
           ? { offset, index: skip + found - carry.length + query.length }
           : {
@@ -164,8 +168,7 @@ export async function findOriginal(
                 offset -
                 encoder.encode(carry).byteLength +
                 encoder.encode(range.text.slice(0, skip)).byteLength +
-                encoder.encode(combined.slice(0, found + query.length))
-                  .byteLength,
+                encoder.encode(combined.slice(0, found + query.length)).byteLength,
               index: 0,
             },
       };

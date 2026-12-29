@@ -1,11 +1,11 @@
 {
   "name": "@pakka/gui-app",
-  "version": "0.1.1-alpha29",
+  "version": "0.1.1-alpha30",
   "private": true,
   "type": "module",
   "description": "Pakka GUI Desktop Fleet Workbench & Mobile Companion application built with React 19, Meta StyleX, and Astryx",
   "scripts": {
-    "test": "node --test --test-concurrency=3 scripts/test-fleet-integration.mjs scripts/test-mod-surface.mjs scripts/test-handoff.mjs scripts/test-material-draft.mjs scripts/test-mod-admission.mjs scripts/test-m23-security.mjs scripts/test-local-host.mjs scripts/test-standalone.mjs scripts/test-workspace-entry.mjs scripts/test-shell-navigation.mjs scripts/test-model-connections-redesign.mjs scripts/test-settings-interactions.mjs scripts/test-connection-credentials.mjs scripts/test-provider-login.mjs scripts/test-conversation-picker.mjs scripts/test-profile-identity.mjs scripts/test-profile-editor.mjs scripts/test-operation-recovery.mjs scripts/test-input-delivery.mjs scripts/test-work-inspection.mjs scripts/test-reader-signals.mjs scripts/test-reading.mjs scripts/test-isolated-launcher.mjs",
+    "test": "node --test --test-concurrency=3 scripts/test-fleet-integration.mjs scripts/test-mod-surface.mjs scripts/test-handoff.mjs scripts/test-material-draft.mjs scripts/test-mod-admission.mjs scripts/test-m23-security.mjs scripts/test-local-host.mjs scripts/test-standalone.mjs scripts/test-workspace-entry.mjs scripts/test-shell-navigation.mjs scripts/test-model-connections-redesign.mjs scripts/test-settings-interactions.mjs scripts/test-connection-credentials.mjs scripts/test-provider-login.mjs scripts/test-conversation-picker.mjs scripts/test-profile-identity.mjs scripts/test-profile-editor.mjs scripts/test-operation-recovery.mjs scripts/test-input-delivery.mjs scripts/test-work-inspection.mjs scripts/test-reader-signals.mjs scripts/test-reading.mjs scripts/test-reading-record.mjs scripts/test-isolated-launcher.mjs",
     "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "dependencies": {

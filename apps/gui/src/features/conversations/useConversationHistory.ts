@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UiContext } from "@pakka/webui-sdk";
 import type {
   ConversationHistory,
@@ -36,12 +36,19 @@ export function useConversationHistory(
   const [observation, setObservation] = useState<
     "reading" | "live" | "recovering" | "stopped" | "saved"
   >("reading");
+  const active = useRef<AbortController | null>(null);
+  const withdraw = useCallback(() => {
+    active.current?.abort();
+    setHistory(null);
+    setResolution(null);
+    setLoading(false);
+    setObservation("stopped");
+    setError("当前身份无权继续阅读。请核对权限后刷新对话记录。");
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([
-      controller.signal,
-      requestSignal(ui.signal, connection),
-    ]);
+    active.current = controller;
+    const signal = AbortSignal.any([controller.signal, requestSignal(ui.signal, connection)]);
     let dispose: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
@@ -72,8 +79,7 @@ export function useConversationHistory(
       );
       if (signal.aborted) return;
       setResolution((prior) =>
-        prior?.scope === scope &&
-        JSON.stringify(prior.value) === JSON.stringify(next)
+        prior?.scope === scope && JSON.stringify(prior.value) === JSON.stringify(next)
           ? prior
           : { scope, value: next },
       );
@@ -157,6 +163,7 @@ export function useConversationHistory(
       resolution.scope.reference === reference
         ? resolution.value
         : null,
+    withdraw,
     history: history?.scope === scope ? history.value : null,
     error,
     loading,

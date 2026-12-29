@@ -1,5 +1,6 @@
 import {
   useLayoutEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -11,7 +12,7 @@ import type { TranscriptRow } from "./transcript.js";
 import { ReadingIcon } from "./ReadingIcons.js";
 import { createPortal } from "react-dom";
 
-type Anchor = { key: string; offset: number };
+export type Anchor = { key: string; offset: number };
 /** TanStack owns the reader geometry; visible rows and the focused row retain DOM. */
 export function TranscriptWindow({
   rows,
@@ -19,11 +20,19 @@ export function TranscriptWindow({
   scroll,
   controls,
   followRevision,
-  searchQuery,
+  searchOpen,
+  move,
+  capture,
+  back,
+  latest,
   locateKey,
 }: {
   locateKey?: string | null;
-  searchQuery: string | null;
+  searchOpen: boolean;
+  move?: Anchor;
+  capture: RefObject<(() => Anchor | undefined) | null>;
+  back?(): void;
+  latest?(): void;
   controls?: HTMLElement | null;
   followRevision: number;
   rows: readonly TranscriptRow[];
@@ -33,6 +42,13 @@ export function TranscriptWindow({
   const node = useRef<HTMLElement>(null);
   const [margin, setMargin] = useState(0);
   const [visible, setVisible] = useState(true);
+  const [atEnd, setAtEnd] = useState(true);
+  const pending = useRef<Anchor>(null);
+  // Initial arrival belongs only to this saved tail. Let its fonts and
+  // archived text settle; later messages never turn it into live follow.
+  const arriving = useRef(
+    !locateKey && !move && !rows.at(-1)?.isLive ? rows.at(-1)?.key : undefined,
+  );
   const [focused, setFocused] = useState<string | null>(null);
   const [following, setFollowing] = useState(false);
   const [restoration, setRestoration] = useState<Anchor | null>(null);
@@ -69,20 +85,62 @@ export function TranscriptWindow({
       return indexes.sort((a, b) => a - b);
     },
   });
+  useImperativeHandle(
+    capture,
+    () => () => {
+      const viewport = scroll.current;
+      if (!viewport) return;
+      const top = viewport.getBoundingClientRect().top;
+      for (const row of node.current?.querySelectorAll<HTMLElement>("[data-transcript-key]") ??
+        []) {
+        const rect = row.getBoundingClientRect();
+        if (rect.bottom >= top && row.dataset.transcriptKey)
+          return { key: row.dataset.transcriptKey, offset: top - rect.top };
+      }
+    },
+    [scroll],
+  );
   useLayoutEffect(() => {
-    if (locateKey) {
-      setFollowing(false);
-      const index = keys.indexOf(locateKey);
-      if (index >= 0) virtual.scrollToIndex(index, { align: "start" });
+    if (!locateKey && !move) {
+      pending.current = null;
+      return;
     }
-  }, [locateKey, virtual, keys]);
+    arriving.current = undefined;
+    setFollowing(false);
+    pending.current = move ?? (locateKey ? { key: locateKey, offset: 0 } : null);
+    const timeout = setTimeout(() => {
+      pending.current = null;
+    }, 13000);
+    return () => clearTimeout(timeout);
+  }, [locateKey, move]);
+  useLayoutEffect(() => {
+    const target = pending.current;
+    const viewport = scroll.current;
+    if (!target || !viewport || !visible) return;
+    const index = keys.indexOf(target.key);
+    if (index < 0) return;
+    const row = node.current?.querySelector<HTMLElement>('[data-index="' + index + '"]');
+    if (!row) {
+      // scrollToIndex owns an asynchronous correction loop that would erase
+      // our intra-row offset once recycled rows receive their final heights.
+      const estimate = virtual.getOffsetForIndex(index, "start");
+      if (estimate) viewport.scrollTop = estimate[0];
+      return;
+    }
+    // The old offset may be thousands of pixels beyond a cold preview.
+    // Expose that row first so its own observer can complete the read.
+    const rect = row.getBoundingClientRect();
+    const inside = target.offset >= rect.height ? 0 : target.offset;
+    const offset = rect.top - viewport.getBoundingClientRect().top + inside;
+    if (Math.abs(offset) > 0.75) viewport.scrollTop += offset;
+    // Keep this anchor during measurement of the partially visible row
+    // above it. Scroll compensation is transferred to the virtualizer when
+    // the reader takes over, or the deadline expires.
+  });
   // Growth inside the visible message keeps its current reading point. Rows
   // entirely above the viewport still compensate for their revised heights.
-  virtual.shouldAdjustScrollPositionOnItemSizeChange = (
-    item,
-    _delta,
-    instance,
-  ) => item.end <= (instance.scrollOffset ?? 0);
+  virtual.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    !pending.current && item.end <= (instance.scrollOffset ?? 0);
   useLayoutEffect(() => {
     const element = node.current,
       viewport = scroll.current;
@@ -136,21 +194,42 @@ export function TranscriptWindow({
     if (followRevision > 0) setFollowing(true);
   }, [followRevision]);
   useLayoutEffect(() => {
-    if (searchQuery !== null) setFollowing(false);
-    if (searchQuery && virtual.options.count) virtual.scrollToIndex(0, { align: "start" });
-  }, [searchQuery, virtual]);
-  useLayoutEffect(() => {
-    if (following && visible && rows.length)
-      virtual.scrollToIndex(rows.length - 1, { align: "end" });
-  }, [following, visible, rows, total, viewportHeight, margin, virtual]);
+    if (searchOpen) {
+      arriving.current = undefined;
+      pending.current = null;
+      setFollowing(false);
+    }
+  }, [searchOpen]);
   useLayoutEffect(() => {
     const viewport = scroll.current;
     if (!viewport) return;
-    const pause = () => setFollowing(false);
+    function changed() {
+      if (viewport)
+        setAtEnd(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 8);
+    }
+    changed();
+    viewport.addEventListener("scroll", changed, { passive: true });
+    return () => viewport.removeEventListener("scroll", changed);
+  }, [scroll, total, viewportHeight, margin, rows]);
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!visible || !viewport || !rows.length) return;
+    if (arriving.current !== rows.at(-1)?.key) arriving.current = undefined;
+    if (following || arriving.current) viewport.scrollTop = viewport.scrollHeight;
+  }, [following, visible, rows, total, viewportHeight, margin, scroll]);
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    if (!viewport) return;
+    const pause = () => {
+      arriving.current = undefined;
+      pending.current = null;
+      setFollowing(false);
+    };
     const pointer = (event: PointerEvent) => {
       if (
         event.target instanceof Element &&
-        event.target.closest(".transcript-row")
+        (event.target === viewport ||
+          event.target.closest(".transcript-row,.history-older,.history-newer"))
       )
         pause();
     };
@@ -163,11 +242,8 @@ export function TranscriptWindow({
     };
     const keyboard = (event: KeyboardEvent) => {
       if (
-        ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(
-          event.key,
-        ) ||
-        (event.target instanceof Element &&
-          event.target.closest(".transcript-row"))
+        ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key) ||
+        (event.target instanceof Element && event.target.closest(".transcript-row"))
       )
         pause();
     };
@@ -185,26 +261,32 @@ export function TranscriptWindow({
     };
   }, [scroll]);
   function focus() {
-    const row = document.activeElement?.closest<HTMLElement>(
-      "[data-transcript-key]",
-    );
-    setFocused(
-      row && node.current?.contains(row)
-        ? (row.dataset.transcriptKey ?? null)
-        : null,
-    );
+    const row = document.activeElement?.closest<HTMLElement>("[data-transcript-key]");
+    setFocused(row && node.current?.contains(row) ? (row.dataset.transcriptKey ?? null) : null);
   }
+  const canFollow = rows.at(-1)?.isLive === true;
   const navigation =
-    rows.length > 0 ? (
+    rows.length > 0 || latest ? (
       <div className="transcript-tail-controls">
-        <button
-          className="reader-action"
-          type="button"
-          onClick={() => setFollowing((value) => !value)}
-        >
-          <ReadingIcon name={following ? "pause" : "latest"} />
-          {following ? "暂停跟随" : "到本页最新消息"}
-        </button>
+        {back && (
+          <button className="reader-action return-reading" type="button" onClick={back}>
+            返回原处
+          </button>
+        )}
+        {(following || latest || !atEnd || canFollow) && (
+          <button
+            className="reader-action"
+            type="button"
+            onClick={() => {
+              pending.current = null;
+              if (!following) latest?.();
+              setFollowing((value) => !value);
+            }}
+          >
+            <ReadingIcon name={following ? "pause" : "latest"} />
+            {following ? "暂停跟随" : atEnd && !latest ? "跟随新回复" : "回到最新"}
+          </button>
+        )}
       </div>
     ) : null;
   return (

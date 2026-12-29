@@ -3,13 +3,78 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
-import { listenTestHttp } from "../../../tools/test-http.ts";
+import { fetchCompatiblePort, listenTestHttp } from "../../../tools/test-http.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { mathFonts } from "./math-fonts.mjs";
 
 const app = fileURLToPath(new URL("../", import.meta.url));
+// Chromium allocates its own ephemeral port, independently of the fixture
+// HTTP listener. Only reacquire an unusable blank process before navigation.
+export async function openDebugPort(launch) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const browser = await launch();
+    let port;
+    try {
+      port = await browser.port();
+    } catch (error) {
+      await browser.close();
+      throw error;
+    }
+    if (fetchCompatiblePort(port)) return { port, close: browser.close };
+    await browser.close();
+  }
+  throw new Error("No Fetch-compatible Chromium debug port allocated");
+}
+
+async function blankBrowser(chrome, temp) {
+  const profile = await mkdtemp(path.join(temp, "shell-browser-"));
+  const proc = spawn(
+    chrome,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--disable-sync",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  return {
+    async port() {
+      for (let i = 0; i < 100 && proc.exitCode === null; i++) {
+        try {
+          const first = (await readFile(path.join(profile, "DevToolsActivePort"), "utf8"))
+            .split("\n")[0]
+            .trim();
+          if (/^\d+$/.test(first)) return Number(first);
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      throw new Error("Missing Chromium fixture debug port");
+    },
+    async close() {
+      proc.kill();
+      await new Promise((resolve) => {
+        if (proc.exitCode !== null) resolve();
+        else {
+          proc.once("exit", resolve);
+          setTimeout(resolve, 2000).unref();
+        }
+      });
+      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+  };
+}
+
 /** Isolated Chromium profile and ephemeral loopback listener; never connects to a Pakka instance. */
 export async function withShellModelBrowser(run, options = {}) {
   const chrome = [
@@ -91,31 +156,13 @@ export async function withShellModelBrowser(run, options = {}) {
   const port = await listenTestHttp(server);
   const temp = path.resolve(app, "../../docs/.temp");
   await mkdir(temp, { recursive: true });
-  const profile = await mkdtemp(path.join(temp, "shell-browser-"));
-  const proc = spawn(
-    chrome,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-component-update",
-      "--disable-sync",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profile}`,
-      "about:blank",
-    ],
-    { stdio: "ignore" },
-  );
-  let ws;
+  let ws, browser;
   try {
+    browser = await openDebugPort(() => blankBrowser(chrome, temp));
+    const debugPort = browser.port;
     let target;
     for (let i = 0; i < 100 && !target; i++) {
       try {
-        const [debugPort] = (
-          await readFile(path.join(profile, "DevToolsActivePort"), "utf8")
-        ).split("\n");
         const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
         target = list.find((p) => p.type === "page" && p.url === "about:blank");
       } catch {}
@@ -178,17 +225,12 @@ export async function withShellModelBrowser(run, options = {}) {
     await run({ cdp, evaluate, wait });
     assert.deepEqual(errors, [], "no uncaught browser exceptions");
   } finally {
-    ws?.close();
-    proc.kill();
-    await new Promise((resolve) => {
-      if (proc.exitCode !== null) resolve();
-      else {
-        proc.once("exit", resolve);
-        setTimeout(resolve, 2000).unref();
-      }
-    });
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      ws?.close();
+      await browser?.close();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   }
 }

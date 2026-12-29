@@ -5,7 +5,7 @@ import type { EntryRef, SourceAction } from "./notebook/source-actions.js";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConversationInputHistory } from "@pakka/protocol/webui";
 import type { AgentRef } from "@pakka/protocol/pocket";
-import { Button } from "@astryxdesign/core/Button";
+import { readDenied } from "./answer-read.js";
 import type { UiViewProps } from "@pakka/webui-sdk";
 import { conversationReference } from "../../integrations/pakka/resources.js";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
@@ -86,7 +86,7 @@ export function ConversationView({
   const [forkEntry, setForkEntry] = useState<string | null>(null);
   const scroll = useRef<HTMLElement>(null);
   const [readingControls, setReadingControls] = useState<HTMLElement | null>(null);
-  const { resolution, history, error, loading, observation } = useConversationHistory(
+  const { resolution, history, error, loading, observation, withdraw } = useConversationHistory(
     ui,
     bindings,
     reference,
@@ -150,8 +150,9 @@ export function ConversationView({
       }
       signal.throwIfAborted();
       setLocated(source);
-    } catch {
-      if (!signal.aborted) setLocationError("原内容暂不可用");
+    } catch (reason) {
+      if (!signal.aborted && readDenied(reason)) withdraw();
+      else if (!signal.aborted) setLocationError("原内容暂不可用");
     }
   }
   const running = history?.status === "loaded" && history.snapshot.live.busy;
@@ -197,7 +198,7 @@ export function ConversationView({
           <ReadingWidth preference={readingWidth} />
           <div ref={setSearchTarget} className="conversation-search-controls">
             {!page && resolution?.status === "loaded" && (
-              <button className="reader-action" aria-label="搜索本页预览" type="button" disabled>
+              <button className="reader-action" aria-label="搜索对话" type="button" disabled>
                 <ComposerIcon name="search" />
               </button>
             )}
@@ -357,6 +358,7 @@ export function ConversationView({
             />
           )}
           <ReadingState
+            withdraw={withdraw}
             followRevision={followRevision}
             controls={readingControls}
             key={`${reference.sessionId}/${reference.conversationId}`}
@@ -385,6 +387,16 @@ export function ConversationView({
                     !loading
                   }
                   entries={page.entries}
+                  boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
+                  exitOlder={
+                    before
+                      ? () => {
+                          setBefore(undefined);
+                          setLocated(null);
+                          setFollowRevision((n) => n + 1);
+                        }
+                      : undefined
+                  }
                   inputs={resolution?.status === "loaded" ? inputs : null}
                   processingLive={
                     !before && observation === "live" && !loading && !error && running
@@ -399,30 +411,6 @@ export function ConversationView({
                   connection={bindings}
                   conversation={reference}
                 />
-                {(before || (page.entriesTruncated && page.olderBeforeId)) && (
-                  <div className="history-footer">
-                    <span className="muted">{before ? "较早历史" : "最近保存的历史"}</span>
-                    <div className="actions">
-                      {before && (
-                        <Button
-                          label="返回最新"
-                          variant="ghost"
-                          onClick={() => {
-                            setBefore(undefined);
-                            setRefresh((value) => value + 1);
-                          }}
-                        />
-                      )}
-                      {page.entriesTruncated && page.olderBeforeId && (
-                        <Button
-                          label="更早历史"
-                          variant="ghost"
-                          onClick={() => setBefore(page.olderBeforeId)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
               </>
             )}
           </ReadingState>

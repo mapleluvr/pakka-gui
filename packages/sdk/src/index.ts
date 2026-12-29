@@ -1,6 +1,13 @@
 import type { UiPlugin, UiRuntimeRequirement } from "./contracts.js";
 
 export type {
+  UiActionCheck,
+  UiAdmission,
+  UiAdmissionBinding,
+  UiAdmissionSnapshot,
+} from "./admission.js";
+
+export type {
   CommandTarget,
   ResourceReference,
   ResourceResolution,

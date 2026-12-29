@@ -5,7 +5,8 @@ import { UiIcon } from "../../sdk/icons.js";
 import { connectionMessage, pairMessage } from "./connection-feedback.js";
 import { useFleet, type FleetNodeView } from "./FleetContext.js";
 import { endpointKindLabel, nodeHealthTone, useFleetUi } from "./FleetUiContext.js";
-import { describeModpack } from "./modpack-status.js";
+import { describeModpack, describeParticipation } from "./modpack-status.js";
+import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { endpointKind } from "./roster.js";
 import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
 import { executeShareDelivery, ShareDeliveryError } from "./share-delivery.js";
@@ -463,13 +464,21 @@ function TofuAlertModal() {
   );
 }
 
-function ModpackModal({ onClose }: { onClose: () => void }) {
+function ModpackModal({
+  connection,
+  onClose,
+}: {
+  connection: PakkaConnection | null;
+  onClose: () => void;
+}) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
   const node = fleet.nodes.find((item) => item.nodeId === fleet.activeNodeId) ?? null;
   const report = node?.modpack ?? null;
   const verdicts = new Map((report?.negotiation.extensions ?? []).map((item) => [item.id, item]));
   const mods = describeModpack(report);
+  const direct = !node && connection && !connection.nodeId && !connection.signal.aborted;
+  const participation = describeParticipation(connection, node?.nodeId ?? null);
 
   return (
     <ModalShell
@@ -481,7 +490,9 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
           <span>
             {report
               ? `SHA-256 缓存命中 ${report.cacheHits} 次 · 新拉取 ${report.cacheMisses} 次`
-              : "清单未取得时，无法判断扩展兼容性"}
+              : direct
+                ? "浏览器从当前站点直接加载界面"
+                : "清单未取得时，无法判断扩展兼容性"}
           </span>
           <button type="button" className="fleet-btn" onClick={onClose}>
             返回工作区
@@ -489,7 +500,13 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      {node == null ? (
+      {direct ? (
+        <div className="fleet-mod-summary">
+          <strong>当前站点</strong>
+          <p>{participation}</p>
+          <p>在工作台查看已加载的入口。配对主机后还可查看各界面版本与缓存。</p>
+        </div>
+      ) : node == null ? (
         <div className="flow">
           <p className="muted">连接一台主机后，即可查看它的扩展版本与兼容状态。</p>
           <button type="button" className="fleet-btn" onClick={() => fleetUi.openOverlay("roster")}>
@@ -512,11 +529,8 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
                 {node.rttMs == null ? "" : ` · ${Math.max(1, Math.round(node.rttMs))} ms`}
               </span>
             </div>
-            <p>
-              仅显示本端界面加载状态。
-              <wbr />
-              服务端工具需单独核对。
-            </p>
+            <p>{participation}</p>
+            <p>下方是本机界面加载状态。服务端工具需单独核对。</p>
           </div>
 
           {report == null && (
@@ -530,6 +544,8 @@ function ModpackModal({ onClose }: { onClose: () => void }) {
             <p className="muted" role="status">
               清单或界面异常：{[...new Set(report.errors.map((error) => error.id))].join("、")}
               。请核对扩展版本及可用入口。
+              {fleet.hostKind === "browser" &&
+                " 若当前站点限制界面加载，请从原站点直接登录或使用独立客户端。"}
             </p>
           )}
           {report &&
@@ -935,7 +951,7 @@ function InboxAndShareModal({
   );
 }
 
-export function FleetExperienceOverlays() {
+export function FleetExperienceOverlays({ connection }: { connection: PakkaConnection | null }) {
   const fleet = useFleet();
   const fleetUi = useFleetUi();
 
@@ -962,7 +978,7 @@ export function FleetExperienceOverlays() {
         <LocalHostModal onClose={fleetUi.closeOverlay} focusProfileId={fleetUi.localProfileId} />
       )}
       {!fleet.tofuAlert && !showPair && fleetUi.overlay === "modpack" && (
-        <ModpackModal onClose={fleetUi.closeOverlay} />
+        <ModpackModal connection={connection} onClose={fleetUi.closeOverlay} />
       )}
       {!fleet.tofuAlert &&
         !showPair &&

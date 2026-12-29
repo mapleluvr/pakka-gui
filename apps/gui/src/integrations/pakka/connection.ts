@@ -45,6 +45,8 @@ export interface PakkaConnection {
   readonly workbench: PocketClient;
   readonly services: WebUiServiceClient;
   readonly extensions: ExtensionClient;
+  /** Each live extension scope owns its declaration and admission caches. */
+  createExtensionScope?(): ExtensionClient;
   readonly peopleSettings: PeopleSettings;
   readonly serviceFeatures: readonly string[];
   isStopping?(): boolean;
@@ -169,10 +171,27 @@ export async function connectPakka(
     return result;
   }
   const helloPerson = hello.person.id;
-  const extensions = createExtensionClient({
-    ...binding,
-    endpoint: `${origin}/pakka-webui/extensions/rpc`,
-  });
+  function createExtensionScope(): ExtensionClient {
+    const extensions = createExtensionClient({
+      ...binding,
+      endpoint: `${origin}/pakka-webui/extensions/rpc`,
+    });
+    const admission = extensions.admission;
+    return {
+      ...(admission && {
+        admission: (target, offers, options) => guarded(() => admission(target, offers, options)),
+      }),
+      assetUrl: extensions.assetUrl,
+      list: (target, options) => guarded(() => extensions.list(target, options)),
+      call: (call, options) => guarded(() => extensions.call(call, options)),
+      operation: (id, options) => guarded(() => extensions.operation(id, options)),
+      operationByRequest: (request, options) =>
+        guarded(() => extensions.operationByRequest(request, options)),
+      control: (change, options) => guarded(() => extensions.control(change, options)),
+      controlByRequest: (original, options) =>
+        guarded(() => extensions.controlByRequest(original, options)),
+    };
+  }
   const protectedServices: WebUiServiceClient = {
     request: (command, options) => guarded(() => services.request(command, options)),
   };
@@ -310,17 +329,8 @@ export async function connectPakka(
         }),
     },
     services: protectedServices,
-    extensions: {
-      assetUrl: extensions.assetUrl,
-      list: (target, options) => guarded(() => extensions.list(target, options)),
-      call: (call, options) => guarded(() => extensions.call(call, options)),
-      operation: (id, options) => guarded(() => extensions.operation(id, options)),
-      operationByRequest: (request, options) =>
-        guarded(() => extensions.operationByRequest(request, options)),
-      control: (change, options) => guarded(() => extensions.control(change, options)),
-      controlByRequest: (original, options) =>
-        guarded(() => extensions.controlByRequest(original, options)),
-    },
+    extensions: createExtensionScope(),
+    createExtensionScope,
   });
 }
 
@@ -389,7 +399,8 @@ export function describeFailure(error: unknown, operation: "read" | "change" = "
       FORBIDDEN: "当前身份没有此操作的权限。",
       VERSION_MISMATCH: "客户端和主机版本不兼容。请在「设置」→「Pakka 版本与运行」核对更新。",
       CONFLICT: "配置已经变化，请重新读取后再编辑。",
-      CONVERSATION_UNAVAILABLE: "无法打开原对话。请在「管理 Session 与对话」核对原会话状态和访问权限。",
+      CONVERSATION_UNAVAILABLE:
+        "无法打开原对话。请在「管理 Session 与对话」核对原会话状态和访问权限。",
       CAPACITY: "服务正忙，请稍后读取状态。",
       UNSUPPORTED: "当前主机未提供此能力。请在「设置」→「Pakka 版本与运行」检查可用更新。",
       INVALID_REQUEST: "请求未通过校验，请检查输入。",
@@ -400,11 +411,13 @@ export function describeFailure(error: unknown, operation: "read" | "change" = "
   if (error instanceof Error && error.name === "AbortError")
     return operation === "read" ? "读取已取消，可重新读取。" : unknown;
   const code = error instanceof Error ? error.message : error;
-  if (code === "UNAUTHENTICATED" || code === "HTTP_401") return "登录已失效。请重新登录或配对当前主机。";
+  if (code === "UNAUTHENTICATED" || code === "HTTP_401")
+    return "登录已失效。请重新登录或配对当前主机。";
   if (code === "FINGERPRINT_MISMATCH" || code === "INVALID_PING")
     return "主机身份无法确认。请在「主机与连接」核对地址和指纹。";
   if (code === "PAYLOAD_TOO_LARGE") return "内容过大。请缩小读取范围或选择更小的文件。";
-  if (code === "HTTP_403" || code === "FORBIDDEN") return "当前身份没有访问权限，请核对设备和会话授权。";
+  if (code === "HTTP_403" || code === "FORBIDDEN")
+    return "当前身份没有访问权限，请核对设备和会话授权。";
   if (code === "HTTP_429" && operation === "read") return "主机请求过多，请稍后重新读取。";
   if (code === "Pakka 服务身份已变化，原请求仍需核对。" || code === "登录身份已变化。")
     return operation === "read"
@@ -413,11 +426,16 @@ export function describeFailure(error: unknown, operation: "read" | "change" = "
   if (typeof code === "string" && localInstructions.has(code)) return code;
   if (code === "当前对话暂未加载。" || code === "原 Conversation 当前未加载。")
     return "对话尚未加载。请在「管理 Session 与对话」打开原会话后重新读取。";
-  if (code === "模型目录当前不可得。") return "模型目录不可用。请在「提供商与模型」核对连接，再重新读取。";
+  if (code === "模型目录当前不可得。")
+    return "模型目录不可用。请在「提供商与模型」核对连接，再重新读取。";
   if (code === "原文字符游标已失效。") return "上次阅读的位置已失效。请重新打开原文。";
   if (typeof code === "string" && /^下载失败 \(HTTP [1-5]\d{2}\)$/.test(code))
     return code + "。请核对原文是否仍可访问。";
-  if (typeof code === "string" && code.startsWith("未找到完整模型身份 ") && code.endsWith("；请检查提供商与 model ID。"))
+  if (
+    typeof code === "string" &&
+    code.startsWith("未找到完整模型身份 ") &&
+    code.endsWith("；请检查提供商与 model ID。")
+  )
     return "模型目录中找不到指定的模型。请核对提供商与完整 model ID。";
   return unknown;
 }

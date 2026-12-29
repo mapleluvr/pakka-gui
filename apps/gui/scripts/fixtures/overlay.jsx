@@ -57,7 +57,13 @@ function Fixture() {
       <button onClick={() => openOverlay("share")}>投递</button>
       <button onClick={() => openOverlay("roster")}>主机</button>
       <ReadingWidth preference={preference} />
-      <FleetExperienceOverlays />
+      <FleetExperienceOverlays
+        connection={{
+          nodeId,
+          signal: new AbortController().signal,
+          serviceFeatures: ["modAdmissionApi:1"],
+        }}
+      />
     </div>
   );
 }

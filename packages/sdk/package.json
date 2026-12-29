@@ -13,6 +13,10 @@
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
     },
+    "./dom": {
+      "types": "./dist/dom.d.ts",
+      "import": "./dist/dom.js"
+    },
     "./icons": {
       "types": "./dist/icons.d.ts",
       "import": "./dist/icons.js"

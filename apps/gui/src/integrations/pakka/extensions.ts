@@ -15,6 +15,7 @@ import {
 } from "@pakka/protocol/extensions";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import { viewHref } from "../../host/links.js";
+import { createConversationChecks, type ConversationChecks } from "./admission.js";
 import type { EntryItem, UiRegistry } from "../../host/registry.js";
 import { requestSignal, type PakkaConnection } from "./connection.js";
 import { conversationReference, conversationResource } from "./resources.js";
@@ -76,6 +77,7 @@ interface ConversationExtensionScope {
   readonly pageTarget?: PakkaExtensions["pageTarget"];
 }
 export interface PakkaExtensions {
+  readonly checks?: ConversationChecks;
   refresh(): Promise<void>;
   prepare(target: ViewTarget): Promise<void>;
   pageTarget(target: AgentRef, extension: string, view: string): ViewTarget;
@@ -105,6 +107,9 @@ export function attachPakkaExtensions(
   const restored = new Map<string, { resource: string; loading: Promise<void>; release(): void }>();
   const failures = new Map<string, string>();
   let backend = new Map<string, ExtensionRegistration>();
+  const client = (scope && connection.createExtensionScope?.()) ?? connection.extensions;
+  const checks =
+    scope && createConversationChecks(connection, scope.target, client, signal, () => backend);
   let refreshing: Promise<void> | null = null;
   function report(id: string, generation: string, reason: unknown) {
     const key = `${id}:${generation}`;
@@ -153,13 +158,7 @@ export function attachPakkaExtensions(
     };
     try {
       const url = (path: string) =>
-        connection.extensions.assetUrl(
-          row.manifest.id,
-          "webui",
-          row.generation,
-          path,
-          scope?.target,
-        );
+        client.assetUrl(row.manifest.id, "webui", row.generation, path, scope?.target);
       if (pack)
         bundle = await materializeExtension(connection, pack.report, pack.entry, scope?.target);
       loading.throwIfAborted();
@@ -294,7 +293,7 @@ export function attachPakkaExtensions(
           ];
         }),
       });
-      const bindings = bindExtensionService(connection.extensions, {
+      const service = bindExtensionService(client, {
         extensionId: row.manifest.id,
         personId: connection.person.id,
         serverId: connection.serverId,
@@ -302,6 +301,12 @@ export function attachPakkaExtensions(
         ...(scope ? { target: scope.target } : {}),
         backend: () => backend.get(row.manifest.id),
       });
+      const bindings = checks
+        ? Object.freeze({
+            ...service,
+            admission: checks.bind(row.manifest.id, module.modOffers, active),
+          })
+        : service;
       registry.publish({
         plugin,
         bindings,
@@ -322,7 +327,7 @@ export function attachPakkaExtensions(
       connection.hostBridge && connection.nodeId
         ? readModpack(connection)
         : Promise.resolve(undefined),
-      connection.extensions.list(scope?.target, { signal }),
+      client.list(scope?.target, { signal }),
     ]);
     signal.throwIfAborted();
     const compatible = new Map<string, GuiModpackEntry>();
@@ -342,6 +347,7 @@ export function attachPakkaExtensions(
         reports.update(reportScope, pack);
       }
     }
+    checks?.invalidate();
     backend = new Map(
       rows.filter((row) => row.facet === "backend").map((row) => [row.manifest.id, row]),
     );
@@ -386,12 +392,13 @@ export function attachPakkaExtensions(
         }),
       );
     }
+    await checks?.refresh();
     if (pack && !signal.aborted) {
       pack.loadedIds = [...publications.keys()];
       reports.update(reportScope, pack);
     }
   }
-  function refresh() {
+  function refresh(includeChildren = true) {
     if (signal.aborted) return Promise.resolve();
     // A control may have completed after the active discovery request began.
     // Each caller waits for its own read; older results cannot satisfy that synchronization.
@@ -405,14 +412,23 @@ export function attachPakkaExtensions(
             await synchronize();
           } catch (error) {
             if (!connection.isStopping?.()) {
+              checks?.invalidate(error);
               reports.release(reportScope);
-              for (const id of [...publications.keys()]) remove(id);
+              for (const [id, generation] of [...publications]) {
+                try {
+                  remove(id);
+                } catch (cleanup) {
+                  report(id, generation, cleanup);
+                }
+              }
             }
             throw error;
           } finally {
             scope?.changed?.();
           }
-          await Promise.all([...children].map((child) => child.refresh()));
+          // Automatic polling is owned by each scope. Only explicit synchronization
+          // (e.g. a change of publication) must also wait for its children.
+          if (includeChildren) await Promise.all([...children].map((child) => child.refresh()));
         }
       })
       .finally(() => {
@@ -422,8 +438,8 @@ export function attachPakkaExtensions(
     return current;
   }
   const update = () => {
-    if (document.visibilityState === "visible" && !connection.isStopping?.())
-      void refresh().catch((reason) => report("插件发现", connection.serverId, reason));
+    if (!refreshing && document.visibilityState === "visible" && !connection.isStopping?.())
+      void refresh(false).catch((reason) => report("插件发现", connection.serverId, reason));
   };
   const timer = window.setInterval(update, 10000);
   window.addEventListener("focus", update);
@@ -435,6 +451,7 @@ export function attachPakkaExtensions(
     return { plugin: `conversation:${owner}:${extension}`, view, resource };
   }
   const api: PakkaExtensions = {
+    checks,
     refresh,
     pageTarget,
     async runEntry(target, extension, entry, callerSignal) {

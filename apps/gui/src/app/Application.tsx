@@ -189,7 +189,7 @@ function ApplicationShell({
         />
         <MobileCompanionBar activeView={navigation.active} />
       </div>
-      <FleetExperienceOverlays />
+      <FleetExperienceOverlays connection={identity.connection} />
       {identityControls.dialog}
     </>
   );

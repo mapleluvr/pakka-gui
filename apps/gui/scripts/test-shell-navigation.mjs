@@ -191,6 +191,10 @@ test("Fleet overlays keep narrow actions reachable and compatibility separate fr
       ),
       ["已加载", "兼容 · 未确认加载"],
     );
+    assert.match(
+      await evaluate("document.querySelector('.fleet-mod-summary').innerText"),
+      /对话操作.*模组校对/,
+    );
     const row = "document.querySelector('.fleet-mod-row')";
     assert.doesNotMatch(await evaluate(row + ".innerText"), /SHA-256/);
     await evaluate(row + ".querySelector('summary').click()");

@@ -88,6 +88,79 @@ test("all clients use host RPC after cross-origin hello with immutable binding",
     delete globalThis.window;
   }
 });
+test("one login can check the same conversation from two clients without sharing a selection or replaying a write", async (t) => {
+  globalThis.location = new URL("https://gui.test");
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const life = new AbortController();
+  t.after(() => {
+    life.abort();
+    delete globalThis.location;
+    delete globalThis.window;
+  });
+  const host = rpcHost();
+  const base = host.request;
+  const issued = [];
+  host.request = async (node, method, path, body, identity) => {
+    if (path !== "/pakka-webui/extensions/rpc") return base(node, method, path, body, identity);
+    assert.deepEqual(identity, { nodeId, serverId: "boot", personId: "reader" });
+    const { command, requestId, version } = JSON.parse(body);
+    issued.push(command);
+    const denied = command.op === "call";
+    const failure = {
+      code: denied ? "CONFLICT" : "UNKNOWN",
+      outcome: denied ? "denied" : "unknown",
+      message: "fixture",
+    };
+    return {
+      status: denied ? 409 : 503,
+      bytes: new TextEncoder().encode(
+        JSON.stringify({ requestId, version, serverId: "boot", error: failure }),
+      ),
+    };
+  };
+  const { connectPakka } = await load("integrations/pakka/connection.ts");
+  const connection = await connectPakka(origin, life.signal, assert.fail, {
+    nodeId,
+    nodeName: "Node",
+    activeEndpoint: origin,
+    host,
+  });
+  const a = connection.createExtensionScope(),
+    b = connection.createExtensionScope();
+  const target = {
+    key: "agent",
+    sessionId: "session",
+    conversationId: "same",
+    incarnation: "v1",
+    profile: "default",
+  };
+  for (const scope of [a, b, a]) await assert.rejects(scope.admission(target, []));
+  assert.deepEqual(
+    issued.map((c) => c.op),
+    ["admission", "admission", "admission"],
+  );
+  assert.ok(
+    issued[0].channel && issued[1].channel,
+    "each live scope declares its own selection channel",
+  );
+  assert.notEqual(
+    issued[0].channel,
+    issued[1].channel,
+    "one page cannot replace another's selection",
+  );
+  assert.equal(issued[0].channel, issued[2].channel, "rechecking keeps the original owner");
+  const original = { extension: "drawing", target, requestId: "first" };
+  await assert.rejects(a.call({ ...original, generation: "g1", action: "mark", input: {} }), {
+    code: "CONFLICT",
+    outcome: "denied",
+  });
+  await assert.rejects(b.operationByRequest(original), { outcome: "unknown" });
+  assert.deepEqual(
+    issued.map((c) => c.op),
+    ["admission", "admission", "admission", "call", "operationByRequest"],
+  );
+  assert.deepEqual(issued.at(-1).request, original);
+});
 test("standalone same-origin handshake keeps cookie CSRF transport", async () => {
   globalThis.location = new URL(origin);
   globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
@@ -326,6 +399,31 @@ test("one unavailable or malformed extension does not unpublish healthy siblings
     host.dispose();
   }
 });
+test("Modpack identifies the live channel without implying permission or local publication", async () => {
+  const { describeParticipation } = await load("features/fleet/modpack-status.ts");
+  const link = {
+    nodeId,
+    serviceFeatures: ["modAdmissionApi:1"],
+    signal: new AbortController().signal,
+  };
+  assert.match(describeParticipation(link, nodeId), /对话操作.*模组校对/);
+  assert.match(describeParticipation({ ...link, nodeId: undefined }, null), /对话操作/);
+  assert.match(describeParticipation(link, "other"), /未确认/);
+  assert.match(describeParticipation({ ...link, signal: AbortSignal.abort() }, nodeId), /未确认/);
+  assert.match(describeParticipation({ ...link, serviceFeatures: [] }, nodeId), /未提供联机校对/);
+  assert.match(
+    describeParticipation(
+      { ...link, serviceFeatures: [], protocol: { modAdmissionApi: 1 } },
+      nodeId,
+    ),
+    /待核对/,
+  );
+  assert.match(
+    describeParticipation({ ...link, serviceFeatures: ["modAdmissionApi:2"] }, nodeId),
+    /待核对/,
+  );
+});
+
 test("Mods separates absent, empty, compatible, published, mixed and malformed reports", async () => {
   const { describeModpack } = await load("features/fleet/modpack-status.ts");
   const check = (verdict, loadedIds = [], errors = []) =>

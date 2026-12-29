@@ -8,6 +8,7 @@ import type { AgentRef } from "@pakka/protocol/pocket";
 import type { UiContext } from "@pakka/webui-sdk";
 import { UiIcon } from "@pakka/webui-sdk/icons";
 import type { attachPakkaExtensions } from "./extensions.js";
+import { ModChecks } from "./ModChecks.js";
 import "./plugin-entries.css";
 
 type Attachments = ReturnType<typeof attachPakkaExtensions>;
@@ -52,6 +53,7 @@ export function ConversationExtensions({
     loadPins(preferenceKey),
   );
   const attached = useRef<Attachments | null>(null);
+  const [access, setAccess] = useState<{ key: string; owner: Attachments }>();
   const identity = JSON.stringify(target);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -73,6 +75,7 @@ export function ConversationExtensions({
       changed,
     });
     attached.current = current;
+    setAccess({ key: identity, owner: current });
     setEntries([]);
     setError(null);
     void current
@@ -118,7 +121,8 @@ export function ConversationExtensions({
       if (!ui.signal.aborted) setError("插件功能暂不可用，请重读后再打开。");
     }
   }
-  if (!entries.length && !error) return null;
+  const checks = access?.key === identity ? access.owner.checks : undefined;
+  if (!entries.length && !error && !checks) return null;
   const sources = [...new Set(entries.map((entry) => entry.sourceTitle))];
   const shown = entries.filter(
     (entry) =>
@@ -185,6 +189,7 @@ export function ConversationExtensions({
         </section>,
         menuTarget,
       )}
+      {checks && <ModChecks key={identity} checks={checks} menuTarget={menuTarget} />}
       <Dialog
         className="gui-modal"
         isOpen={open}

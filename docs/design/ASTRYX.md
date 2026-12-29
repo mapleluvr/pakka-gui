@@ -47,7 +47,8 @@ node -e "const m=require('./apps/gui/dist/assets/runtime/asset-manifest.json'); 
 
 | 承载面 / 样式入口 | 消费者 | 局部契约 |
 | --- | --- | --- |
-| Astryx `Dialog` / `AlertDialog` 的公开 `className="gui-modal"` | 身份与成员：IdentityControls、PeopleView、PersonEditor；设置：AppearanceView、ExtensionSettingsView、ModelConnectionsView、ModelReferenceSearch、PluginManager；编辑：AgentPresetsView、ConversationProfileView、PresetFileDialog、DirectoryField；对话：Composer、ConversationSettings、Dictation、ForkConversation、ModelPicker、WorkspaceDialog、ConversationExtensions；插件宿主：InstanceView | 复用 Astryx 的阻断、焦点管理和关闭机制。自定义仅作用于宿主选定的卡面；插件内容沿用自身契约。放弃草稿仍先聚焦「继续编辑」。 |
+| Astryx `Dialog` / `AlertDialog` 的公开 `className="gui-modal"` | 身份与成员：IdentityControls、PeopleView、PersonEditor；设置：AppearanceView、ExtensionSettingsView、ModelConnectionsView、ModelReferenceSearch、PluginManager；编辑：AgentPresetsView、ConversationProfileView、PresetFileDialog、DirectoryField；对话：Composer、ConversationSettings、Dictation、ForkConversation、ModelPicker、WorkspaceDialog、ConversationExtensions、ModChecks；插件宿主：InstanceView | 复用 Astryx 的阻断、焦点管理和关闭机制。自定义仅作用于宿主选定的卡面；插件内容沿用自身契约。放弃草稿仍先聚焦「继续编辑」。 |
+| 本对话插件功能与校对 / integrations/pakka/plugin-entries.css | ConversationExtensions、ModChecks | 菜单项复用相同触控布局。菜单收起时焦点交还摘要，Dialog 独立挂载；标题和重查保留，正文单独滚动。 |
 | `RailDialog`、`.rail-drawer` / app/rail/sidebar.css | WorkspaceNavigation 账户、搜索、移动抽屉；Organize 文件夹与工作分组；ModelFieldJumpModal | 抽屉保持贴边；基础按钮 reset 低于选中规则，表单规则避开 Astryx 输入框内部。 |
 | `ModalShell` / features/fleet/fleet-experience.css | FleetExperience 名册、配对、指纹冲突、Modpack、收件箱及投递；LocalHostModal、RemoteHostModal | 页脚操作独立于滚动区。指纹冲突保留显式决定，外点和 Esc 均不能跳过。 |
 | `.native-sheet` / features/settings/model-connections.css | AdvancedModelFields | 保留编辑现场和长内容滚动。 |

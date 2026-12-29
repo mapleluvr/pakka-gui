@@ -73,6 +73,8 @@ Fleet 的「版本与运行」在业务 Runtime 停止后仍可打开目标管�
 
 版本页和未接入管理弹窗提供可展开的目标 OS 接入步骤：固定 CLI、原 HOME/Session、TLS 叶证书、批准发行及 enroll/serve。grant 404 与当前连接的 `host-management.enrollment` 声明共同证明当前通道未装配；没有声明时保留旧版本/未登记未知，不由 404 单独推定未登记。旧 CLI 缺少命令时引导先更新。
 
+工作台与对话可共用 API 2 的原生 DOM / Canvas 视图。作者编译时使用 `@pakka/gui-sdk/dom`，关闭实例释放监听、读取与订阅，其他页面与已接纳工作继续。首页区分当前主机联机校对能力和本机实际发布；「对话操作 → 模组校对」独立核对本人、目标、操作与原 Session 读写和未结工作接续。同一登录的对话页和独立页各自校对，正常刷新不会打断已接纳的保存。直接提交被明确拒绝时保留草稿，由用户决定下一步；结果未明时只查原编号。换代重核、失权收回，校对和查原回执均不重发操作。作者接线和降级边界见[模组协议](../architecture/MODPACK-PROTOCOL.md#5-登录界面与原工作的校对)。
+
 本目录记录已落地的模块能力边界：
 
 - 节点发现、配对与模组协商契约见 [../architecture/MODPACK-PROTOCOL.md](../architecture/MODPACK-PROTOCOL.md)。

@@ -8,6 +8,8 @@ import {
 import { useUiContext } from "@pakka/webui-sdk/react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math-extended";
+import { mathNotation, MathSpan } from "./MathNotation.js";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { createPortal } from "react-dom";
@@ -92,6 +94,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 const markdownComponents = {
   pre: CodeBlock,
+  span: MathSpan,
   a: ({ href, children }: { href?: string; children?: ReactNode }) =>
     href ? (
       <a href={href} target="_blank" rel="noopener noreferrer">
@@ -152,7 +155,7 @@ export function ContentPreview({
       <div className="markdown-body">
         <Markdown
           skipHtml
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, remarkMath, mathNotation]}
           components={markdownComponents}
         >
           {text}

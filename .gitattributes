@@ -1,0 +1,20 @@
+# Verify the vendored notices against the exact upstream bytes on every platform.
+apps/gui/licenses/*.txt text eol=lf
+
+# The P0 author SDK archive includes these eight source inputs verbatim.
+# Preserve its recorded bytes across checkouts with different core.autocrlf.
+packages/sdk/package.json text eol=crlf
+packages/sdk/tsconfig.json text eol=crlf
+packages/sdk/src/contracts.ts text eol=crlf
+packages/sdk/src/icons.tsx text eol=crlf
+packages/sdk/src/index.ts text eol=crlf
+packages/sdk/src/react.tsx text eol=crlf
+packages/sdk/src/admission.ts text eol=lf
+packages/sdk/src/dom.ts text eol=lf
+packages/sdk/src/handoff.ts text eol=lf
+packages/sdk/src/receiver.ts text eol=lf
+
+# The paired GUI manifest hashes the shipped files, including these copied assets.
+apps/gui/src/assets/pakka-logo.svg text eol=crlf
+apps/gui/src/assets/pakka-logo-dark.svg text eol=crlf
+apps/gui/src/assets/maple-mono/LICENSE.txt text eol=crlf

@@ -1,0 +1,6 @@
+{
+  "identifier": "native-host",
+  "description": "Local main WebView access to the Pakka host.",
+  "windows": ["main"],
+  "permissions": ["host-commands"]
+}

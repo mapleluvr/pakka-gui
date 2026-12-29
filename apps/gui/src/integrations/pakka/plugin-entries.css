@@ -51,6 +51,41 @@
 .plugin-entry-picker p {
   margin: 0;
 }
+.mod-checks {
+  max-height: min(680px, calc(100dvh - 32px));
+  overflow-wrap: anywhere;
+}
+.mod-checks .pane-heading,
+.mod-check-actions {
+  flex-shrink: 0;
+}
+.mod-check-impact {
+  border-radius: 10px;
+  background: var(--color-background-muted);
+  padding: 12px;
+  display: grid;
+  gap: 4px;
+}
+.mod-check-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.mod-checks h3 {
+  margin: 16px 0 4px;
+  font-size: 1rem;
+}
+.mod-checks p {
+  line-height: 1.55;
+}
+.mod-checks details {
+  margin-top: 12px;
+  color: var(--app-muted);
+}
+.mod-checks summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding-block: 10px;
+}
 .plugin-entry-filters {
   display: flex;
   gap: 0.6rem;

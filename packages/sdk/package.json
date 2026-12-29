@@ -13,6 +13,18 @@
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
     },
+    "./receiver": {
+      "types": "./dist/receiver.d.ts",
+      "import": "./dist/receiver.js"
+    },
+    "./handoff": {
+      "types": "./dist/handoff.d.ts",
+      "import": "./dist/handoff.js"
+    },
+    "./dom": {
+      "types": "./dist/dom.d.ts",
+      "import": "./dist/dom.js"
+    },
     "./icons": {
       "types": "./dist/icons.d.ts",
       "import": "./dist/icons.js"

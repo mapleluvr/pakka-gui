@@ -67,14 +67,15 @@ export function MicrophoneIcon() {
     <svg
       viewBox="0 0 24 24"
       aria-hidden="true"
-      width="20"
-      height="20"
+      width="24"
+      height="24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.7"
+      strokeWidth="1.8"
+      strokeLinecap="round"
     >
-      <rect x="9" y="3" width="6" height="12" rx="3" />
-      <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+      <rect x="8.5" y="2" width="7" height="12.5" rx="3.5" />
+      <path d="M5 10.5v1a7 7 0 0 0 14 0v-1M12 18.5V22M9 22h6" />
     </svg>
   );
 }

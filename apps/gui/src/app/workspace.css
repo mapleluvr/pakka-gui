@@ -1,11 +1,8 @@
-.mobile-workspace-heading {
-  display: none;
-}
 .desk-divider {
   display: none;
 }
 @media (min-width: 761px) and (pointer: fine) {
-  .workspace:has(.divider-sidebar) {
+  .workspace:not([data-sidebar-collapsed="true"]):has(.divider-sidebar) {
     grid-template-columns: var(--desk-sidebar, 300px) minmax(0, 1fr);
   }
   .desk-divider {
@@ -47,16 +44,5 @@
     height: 3px;
     left: calc(50% - 18px);
     top: 3px;
-  }
-}
-@media (max-width: 760px) {
-  .mobile-workspace-heading {
-    display: flex;
-    height: 56px;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 12px;
-    border-bottom: 1px solid var(--app-line);
-    background: var(--app-surface);
   }
 }

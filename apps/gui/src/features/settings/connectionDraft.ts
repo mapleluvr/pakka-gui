@@ -80,6 +80,7 @@ export function prepareDraft(
   d: Draft,
   catalog: { models: ModelCatalogItem[]; ready: boolean } | null,
   builtin = false,
+  hasCredentialChanges = false,
 ) {
   const { layer, provider, model } = d.target,
     ctx = locate(d.base, d.target),
@@ -156,7 +157,7 @@ export function prepareDraft(
         ? { path: [...ctx.path, ...c.path], remove: true }
         : { path: [...ctx.path, ...c.path], value };
     });
-  if (!edits.length) throw Error("没有待保存的修改。");
+  if (!edits.length && !(hasCredentialChanges && layer === "connection")) throw Error("没有待保存的修改。");
   if (edits.length > 64) throw Error("单次最多 64 项修改，请撤下多余修改。");
   for (const edit of edits) publicEdit(d.base, edit);
   return edits;

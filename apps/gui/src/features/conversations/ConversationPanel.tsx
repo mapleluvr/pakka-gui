@@ -27,8 +27,7 @@ function watchWidth(update: () => void) {
   query.addEventListener("change", update);
   return () => query.removeEventListener("change", update);
 }
-const clamp = (n: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, n));
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 const PanelContext = createContext<{
   layer: HTMLElement | null;
   front: Panel | undefined;
@@ -40,8 +39,7 @@ const PanelContext = createContext<{
 
 export function usePanelContext() {
   const context = useContext(PanelContext);
-  if (!context)
-    throw new Error("ConversationPanel requires its ConversationPanelHost.");
+  if (!context) throw new Error("ConversationPanel requires its ConversationPanelHost.");
   return context;
 }
 
@@ -85,9 +83,7 @@ export function ConversationPanelHost({
   const front = order.at(-1);
   const activate = useCallback((panel: Panel) => {
     setOrder((open) =>
-      open.at(-1) === panel
-        ? open
-        : [...open.filter((id) => id !== panel), panel],
+      open.at(-1) === panel ? open : [...open.filter((id) => id !== panel), panel],
     );
   }, []);
   const remove = useCallback((panel: Panel) => {
@@ -112,6 +108,8 @@ export function ConversationPanel({
   subtitle,
   trigger,
   initialFocus,
+  onBack,
+  detail,
   onClose,
   children,
   actions,
@@ -123,25 +121,26 @@ export function ConversationPanel({
   subtitle?: string;
   trigger: RefObject<HTMLButtonElement | null>;
   initialFocus?: RefObject<HTMLInputElement | null>;
+  onBack?: () => void;
+  detail?: ReactNode;
   onClose(): void;
   children: ReactNode;
   actions?: ReactNode;
   footer?: ReactNode;
 }) {
-  const { layer, front, narrow, activate, remove, positions } =
-    usePanelContext();
+  const { layer, front, narrow, activate, remove, positions } = usePanelContext();
   const visible = !narrow || front === kind;
   const box = useRef<HTMLDialogElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
   const dismissHidden = useEffectEvent(onClose);
+  const split = !!detail;
   const place = useCallback(
     (move?: Point) => {
       const node = box.current,
-        heading = trigger.current?.closest(".conversation-heading");
-      if (!node?.getClientRects().length || !heading?.getClientRects().length)
-        return;
-      if (kind === "notes" && window.innerWidth >= 1280) {
+        heading = trigger.current?.closest(".shell-top-bar");
+      if (!node?.getClientRects().length || !heading?.getClientRects().length) return;
+      if ((kind === "notes" && window.innerWidth >= 1280) || (kind === "search" && readNarrow())) {
         node.removeAttribute("style");
         return;
       }
@@ -150,8 +149,7 @@ export function ConversationPanel({
       const inset = compact ? 8 : 12;
       const left = (viewport?.offsetLeft ?? 0) + inset,
         top = (viewport?.offsetTop ?? 0) + inset;
-      const width =
-        (viewport?.width ?? document.documentElement.clientWidth) - 2 * inset;
+      const width = (viewport?.width ?? document.documentElement.clientWidth) - 2 * inset;
       const height = (viewport?.height ?? window.innerHeight) - 2 * inset;
       const anchor = heading.getBoundingClientRect();
       if (kind === "notes") {
@@ -161,7 +159,7 @@ export function ConversationPanel({
           `${Math.max(96, top + height + inset - anchor.bottom - 4)}px`,
         );
       }
-      node.style.width = `${compact ? width : Math.min(width, kind === "search" ? 380 : 480)}px`;
+      node.style.width = `${compact ? width : Math.min(width, kind === "search" ? 380 : split && width >= 760 ? 840 : 480)}px`;
       // On small screens reserve reading space; keep the header above the scrolling contents.
       node.style.maxHeight = `${Math.min(height, Math.max(96, height * (compact ? 0.66 : 0.76)))}px`;
       const rect = node.getBoundingClientRect();
@@ -175,11 +173,11 @@ export function ConversationPanel({
       node.style.top = `${y}px`;
       if (move && !compact) positions.current[kind] = { x, y };
     },
-    [kind, positions, trigger],
+    [kind, positions, trigger, split],
   );
   useLayoutEffect(() => {
     const node = box.current,
-      heading = trigger.current?.closest(".conversation-heading");
+      heading = trigger.current?.closest(".shell-top-bar");
     if (!layer || !node || !heading) return;
     const update = () => {
       if (!heading.getClientRects().length) {
@@ -221,6 +219,11 @@ export function ConversationPanel({
     trigger.current?.focus({ preventScroll: true });
   }
   if (!layer) return null;
+  const body = (
+    <div className="conversation-panel-body" tabIndex={-1}>
+      {children}
+    </div>
+  );
   return createPortal(
     <dialog
       open
@@ -234,14 +237,11 @@ export function ConversationPanel({
       onFocusCapture={() => activate(kind)}
       onPointerDownCapture={() => activate(kind)}
       onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.defaultPrevented &&
-          !event.nativeEvent.isComposing
-        ) {
+        if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault();
           event.stopPropagation();
-          close();
+          if (onBack) onBack();
+          else close();
         }
       }}
     >
@@ -254,13 +254,7 @@ export function ConversationPanel({
         tabIndex={-1}
         title="方向键移动浮窗；按住 Shift 加大步长"
         onKeyDown={(event) => {
-          if (
-            !box.current ||
-            readNarrow() ||
-            event.altKey ||
-            event.metaKey ||
-            event.ctrlKey
-          )
+          if (!box.current || readNarrow() || event.altKey || event.metaKey || event.ctrlKey)
             return;
           const delta = event.shiftKey ? 40 : 10;
           const step = (
@@ -282,13 +276,7 @@ export function ConversationPanel({
           className="conversation-panel-handle"
           title="拖动或使用方向键移动浮窗"
           onPointerDown={(event) => {
-            if (
-              !box.current ||
-              !event.isPrimary ||
-              event.button !== 0 ||
-              readNarrow()
-            )
-              return;
+            if (!box.current || !event.isPrimary || event.button !== 0 || readNarrow()) return;
             event.preventDefault();
             const rect = box.current.getBoundingClientRect();
             toolbar.current?.focus({ preventScroll: true });
@@ -311,11 +299,7 @@ export function ConversationPanel({
             drag.current = null;
           }}
         >
-          {kind === "notes" ? (
-            <UiIcon name="file" />
-          ) : (
-            <ComposerIcon name={kind} />
-          )}
+          {kind === "notes" ? <UiIcon name="file" /> : <ComposerIcon name={kind} />}
           <span>
             {subtitle && <small className="panel-subtitle">{subtitle}</small>}
             {title}
@@ -344,12 +328,15 @@ export function ConversationPanel({
           <ComposerIcon name="close" />
         </button>
       </div>
-      <div className="conversation-panel-body" tabIndex={-1}>
-        {children}
-      </div>
-      {footer && (
-        <footer className="conversation-panel-footer">{footer}</footer>
+      {kind === "history" ? (
+        <div className="input-columns" data-detail={split || undefined}>
+          {body}
+          {detail}
+        </div>
+      ) : (
+        body
       )}
+      {footer && <footer className="conversation-panel-footer">{footer}</footer>}
     </dialog>,
     layer,
   );

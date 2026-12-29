@@ -228,7 +228,6 @@ export function WorkspaceDirectoryList({
                         <MoreMenu
                           label={`更多操作：${row.name}`}
                           icon={<UiIcon name="more" />}
-                          className="workspace-directory-icon"
                           alignment="end"
                           presentation="adaptive"
                           isDisabled={blocked}

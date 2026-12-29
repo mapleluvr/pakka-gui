@@ -8,7 +8,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 import type { LoginCredential } from "./IdentityControls.js";
 
-export function usePakkaConnection() {
+export function usePakkaConnection(enabled = true) {
   const [connection, setConnection] = useState<PakkaConnection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -18,7 +18,7 @@ export function usePakkaConnection() {
   const mounted = useRef(true);
   const login = useCallback(
     async (credential?: LoginCredential): Promise<boolean> => {
-      if (admitting.current) return false;
+      if (!enabled || admitting.current) return false;
       admitting.current = true;
       setBusy(true);
       setError(null);
@@ -71,7 +71,7 @@ export function usePakkaConnection() {
         if (mounted.current) setBusy(false);
       }
     },
-    [],
+    [enabled],
   );
   const logout = useCallback(async () => {
     if (admitting.current || !current.current) return;
@@ -99,12 +99,13 @@ export function usePakkaConnection() {
   }, []);
   useEffect(() => {
     mounted.current = true;
-    void login();
+    if (enabled) void login();
+    else { current.current=null;setConnection(null);setError(null); }
     return () => {
       mounted.current = false;
       controller.current?.abort();
     };
-  }, [login]);
+  }, [enabled,login]);
   return { connection, busy, error, login, logout };
 }
 

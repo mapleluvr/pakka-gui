@@ -17,17 +17,15 @@ const tag = (wake: { eventId: string; deviceId: string }) =>
 function appWindow(value: string) {
   try {
     const url = new URL(value);
-    return url.origin === self.location.origin && url.pathname === "/";
+    return [self.registration.scope, new URL("index.html", self.registration.scope).href].includes(
+      url.origin + url.pathname,
+    );
   } catch {
     return false;
   }
 }
 function owned(notification: Notification) {
-  if (
-    notification.tag.startsWith("pakka:") ||
-    notification.tag.startsWith("pakka-")
-  )
-    return true;
+  if (notification.tag.startsWith("pakka:") || notification.tag.startsWith("pakka-")) return true;
   try {
     decodeNotificationWake(notification.data);
     return true;
@@ -36,11 +34,7 @@ function owned(notification: Notification) {
   }
 }
 async function badge(value: number) {
-  if (
-    value &&
-    "setAppBadge" in self.navigator &&
-    typeof self.navigator.setAppBadge === "function"
-  )
+  if (value && "setAppBadge" in self.navigator && typeof self.navigator.setAppBadge === "function")
     await self.navigator.setAppBadge(value);
   if (
     !value &&
@@ -105,10 +99,11 @@ self.addEventListener("push", (event) => {
         chat: "人类聊天更新",
         mention: "有人提及你",
       };
-      await self.registration.showNotification(
-        `Pakka · ${titles[entry.kind]}`,
-        { body: entry.preview, tag: tag(wake), data: wake },
-      );
+      await self.registration.showNotification(`Pakka · ${titles[entry.kind]}`, {
+        body: entry.preview,
+        tag: tag(wake),
+        data: wake,
+      });
       if (revision !== privacyRevision) {
         for (const notification of await self.registration.getNotifications({
           tag: tag(wake),
@@ -145,7 +140,7 @@ self.addEventListener("notificationclick", (event) => {
         });
       }
       if (revision !== privacyRevision) return;
-      const destination = new URL("/" + href, self.location.origin).href;
+      const destination = new URL(href, self.registration.scope).href;
       const windows = await self.clients.matchAll({
         type: "window",
         includeUncontrolled: true,
@@ -156,8 +151,7 @@ self.addEventListener("notificationclick", (event) => {
         const navigated = await existing.navigate(destination);
         await navigated?.focus();
       } else await self.clients.openWindow(destination);
-      if (!(await self.registration.getNotifications()).some(owned))
-        await badge(0);
+      if (!(await self.registration.getNotifications()).some(owned)) await badge(0);
     })().catch(() => {
       /* Clicks re-authorize; stale notifications cannot open private history. */
     }),

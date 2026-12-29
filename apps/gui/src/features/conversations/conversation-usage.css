@@ -340,6 +340,11 @@
     gap: 12px;
     padding: 12px;
   }
+  .usage-heading p {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
   .usage-heading h1 {
     font-size: 20px;
   }

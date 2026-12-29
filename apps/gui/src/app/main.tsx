@@ -1,27 +1,17 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  defineUiPlugin,
-  type UiViewProps,
-  type ViewTarget,
-} from "@pakka/webui-sdk";
+import { defineUiPlugin, type UiViewProps, type ViewTarget } from "@pakka/webui-sdk";
 import { createUiRegistry, type UiRegistry } from "../host/registry.js";
 import {
   modelSettings,
+  presetSettings,
+  hostVersionSettings,
+  conversationProfiles,
   sessionSettings,
   extensionSettings,
   notificationSettings,
   appearanceSettings,
 } from "../features/settings/plugin.js";
-import { WorkspaceView } from "../features/conversations/WorkspaceView.js";
-import { ConversationView } from "../features/conversations/ConversationView.js";
-import { PeopleView } from "../features/identity/PeopleView.js";
 import {
   takeLoginCredential,
   usePakkaConnection,
@@ -32,20 +22,61 @@ import {
   registerNotificationWorker,
   notificationWorkerCommand,
 } from "../integrations/pakka/notification-browser.js";
-import {
-  attachPakkaExtensions,
-  type PakkaExtensions,
-} from "../integrations/pakka/extensions.js";
-import { ConversationExtensions } from "../integrations/pakka/ConversationExtensions.js";
+import { attachPakkaExtensions, type PakkaExtensions } from "../integrations/pakka/extensions.js";
+import { FleetProvider, useFleet } from "../features/fleet/FleetContext.js";
 import { Application } from "./Application.js";
 import "./style.css";
+import "../features/conversations/collaboration.css";
+import "../features/conversations/conversation-panels.css";
+import "../features/conversations/conversation-usage.css";
+import "../features/conversations/conversation.css";
+import "../features/conversations/floating-composer.css";
+import "../features/conversations/workspace-directory.css";
+import "../features/conversations/notebook/notebook.css";
+import "../features/fleet/fleet-experience.css";
+import "../features/settings/appearance.css";
+import "../features/settings/model-connections.css";
+import "../features/settings/model-redesign.css";
+import "../features/settings/model-reference.css";
+import "../features/settings/notification-settings.css";
+import "../features/settings/plugins.css";
+import "../features/settings/provider-directory.css";
+import "../integrations/pakka/plugin-entries.css";
+import "../ui/directory-field.css";
+
+const loadWorkspaceView = () =>
+  import("../features/conversations/WorkspaceView.js").then((m) => ({
+    default: m.WorkspaceView,
+  }));
+const loadConversationView = () =>
+  import("../features/conversations/ConversationView.js").then((m) => ({
+    default: m.ConversationView,
+  }));
+const WorkspaceView = lazy(loadWorkspaceView);
+const ConversationView = lazy(loadConversationView);
+const ConversationExtensions = lazy(() =>
+  import("../integrations/pakka/ConversationExtensions.js").then((m) => ({
+    default: m.ConversationExtensions,
+  })),
+);
+const PeopleView = lazy(() =>
+  import("../features/identity/PeopleView.js").then((m) => ({
+    default: m.PeopleView,
+  })),
+);
+
+function WorkspaceRoute(props: UiViewProps<PakkaConnection>) {
+  return <WorkspaceView {...props} />;
+}
+function PeopleRoute(props: UiViewProps<PakkaConnection>) {
+  return <PeopleView {...props} />;
+}
 
 function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
   function History(props: UiViewProps<PakkaConnection>) {
     const title = useCallback(
       (name: string) => {
-        if (!props.ui.signal.aborted)
-          registry.setTitle(props.ui.instanceId, name);
+        if (!props.ui.signal.aborted) registry.setTitle(props.ui.instanceId, name);
       },
       [props.ui],
     );
@@ -59,7 +90,11 @@ function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
             ui={props.ui}
             target={target}
             extensions={extensions}
-            preferenceKey={JSON.stringify(["pakka.plugin-menu", props.bindings.serverId, props.bindings.person.id])}
+            preferenceKey={JSON.stringify([
+              "pakka.plugin-menu",
+              props.bindings.serverId,
+              props.bindings.person.id,
+            ])}
           />
         )}
       />
@@ -70,18 +105,18 @@ function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
     runtime: "react19-astryx0.7.15",
     id: "conversations",
     version: "0.1.0",
-    title: "Conversations",
+    title: "Session 与对话",
     views: [
       {
         id: "workspace",
-        title: "Conversations",
+        title: "Session 与对话",
         placement: "page",
         navigation: true,
-        render: WorkspaceView,
+        render: WorkspaceRoute,
       },
       {
         id: "history",
-        title: "Conversation",
+        title: "对话",
         placement: "page",
         resourceTypes: [{ source: "pakka", type: "conversation" }],
         render: History,
@@ -101,31 +136,40 @@ const peopleSettings = defineUiPlugin<PakkaConnection>({
       title: "设备与访问",
       placement: "settings",
       navigation: true,
-      render: PeopleView,
+      render: PeopleRoute,
     },
   ],
 });
 const initialCredential = takeLoginCredential();
 function Root() {
-  const identity = usePakkaConnection();
+  const fleet = useFleet();
+  const useCookie =
+    fleet.hostKind === "browser" && !fleet.nodes.length && /^https?:$/.test(location.protocol);
+  const cookie = usePakkaConnection(useCookie);
+  const identity = useCookie
+    ? cookie
+    : {
+        connection: fleet.activeConnection,
+        busy: fleet.connecting,
+        error: fleet.connectionError,
+        login: async () => {
+          if (!fleet.activeNodeId) return false;
+          return fleet.selectNode(fleet.activeNodeId);
+        },
+        logout: async () => {
+          if (fleet.activeNodeId) await fleet.logoutNode(fleet.activeNodeId);
+        },
+      };
   const current = useRef<PakkaConnection | null>(null);
-  const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(
-    null,
-  );
+  const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(null);
   current.current = identity.connection;
   const notificationPerson = useRef<string | null | undefined>(undefined);
   const [registry] = useState(() => {
     const host = createUiRegistry({
       title: (target, fallback) => {
-        if (
-          target.resource?.source === "pakka" &&
-          target.resource.type === "session"
-        )
+        if (target.resource?.source === "pakka" && target.resource.type === "session")
           return `${fallback} · ${target.resource.id.slice(0, 8)}`;
-        if (
-          target.resource?.source !== "pakka" ||
-          target.resource.type !== "conversation"
-        )
+        if (target.resource?.source !== "pakka" || target.resource.type !== "conversation")
           return fallback;
         const ref = conversationReference(target.resource);
         return `${fallback} ${ref.conversationId} · ${ref.sessionId.slice(0, 8)}`;
@@ -151,8 +195,7 @@ function Root() {
         combined.throwIfAborted();
         if (current.current !== connection) throw new Error("连接身份已变化。");
         const view = { plugin: "conversations", view: "history", resource };
-        if (resolution.status === "loaded")
-          return { status: "ready", reference: resource, view };
+        if (resolution.status === "loaded") return { status: "ready", reference: resource, view };
         if (resolution.status === "unloaded")
           return { status: "unloaded", reference: resource, view };
         const messages = {
@@ -174,32 +217,30 @@ function Root() {
     });
     return host;
   });
-  useLayoutEffect(
-    () => () => registry.clearNotices(),
-    [identity.connection, registry],
-  );
+  useLayoutEffect(() => () => registry.clearNotices(), [identity.connection, registry]);
   useEffect(() => {
-    if (!isSecureContext || !("serviceWorker" in navigator)) return;
+    if (fleet.hostKind === "tauri" || !isSecureContext || !("serviceWorker" in navigator)) return;
     let active = true;
     let notice: string | undefined;
     void registerNotificationWorker().catch(() => {
       if (active)
         notice = registry.notice({
           tone: "warning",
-          message:
-            "通知 worker 未能加载，请在通知设置中核对；这不影响模型工作。",
+          message: "通知 worker 未能加载，请在通知设置中核对；这不影响模型工作。",
         });
     });
     return () => {
       active = false;
       if (notice) registry.dismiss(notice);
     };
-  }, [registry]);
+  }, [fleet.hostKind, registry]);
   useEffect(() => {
     const personId = identity.connection?.person.id ?? null;
-    if (notificationPerson.current === personId) return;
+    const previous = notificationPerson.current;
+    if (previous === personId) return;
     notificationPerson.current = personId;
-    if (!isSecureContext || !("serviceWorker" in navigator)) return;
+    if (previous === undefined && personId === null) return;
+    if (fleet.hostKind === "tauri" || !isSecureContext || !("serviceWorker" in navigator)) return;
     let active = true;
     let notice: string | undefined;
     void notificationWorkerCommand("clear").catch(() => {
@@ -213,7 +254,7 @@ function Root() {
       active = false;
       if (notice) registry.dismiss(notice);
     };
-  }, [identity.connection?.person.id, registry]);
+  }, [fleet.hostKind, identity.connection?.person.id, registry]);
   useEffect(() => {
     const connection = identity.connection;
     if (!connection) return;
@@ -222,10 +263,16 @@ function Root() {
     const plugins = [
       conversations,
       modelSettings(connection),
+      hostVersionSettings,
+      ...(connection.serviceFeatures.includes("conversation-profile")
+        ? [conversationProfiles]
+        : []),
+      ...(connection.person.role === "admin" && connection.person.resources === "*"
+        ? [presetSettings]
+        : []),
       notificationSettings,
       ...(connection.person.role === "admin" ? [sessionSettings] : []),
-      ...(connection.person.role === "admin" &&
-      connection.person.resources === "*"
+      ...(connection.person.role === "admin" && connection.person.resources === "*"
         ? [peopleSettings]
         : []),
     ];
@@ -242,10 +289,15 @@ function Root() {
       registry.publish({
         plugin: extensionSettings,
         generation: connection.identity,
-        bindings: { connection, synchronize: attached.refresh, registry, extensions: attached },
+        bindings: {
+          connection,
+          synchronize: attached.refresh,
+          registry,
+          extensions: attached,
+        },
       });
     void attached.refresh().catch(() => {
-      if (!connection.signal.aborted)
+      if (!connection.signal.aborted && !connection.isStopping?.())
         registry.notice({
           tone: "warning",
           message: "插件发现未能完成，可手动刷新。",
@@ -309,7 +361,8 @@ function Root() {
           if (
             !attached ||
             extensions.current !== attached ||
-            identity.connection?.signal.aborted
+            identity.connection?.signal.aborted ||
+            identity.connection?.isStopping?.()
           )
             return;
           registry.notice({
@@ -324,4 +377,8 @@ function Root() {
 
 const element = document.getElementById("app");
 if (!element) throw new Error("Application entry is missing");
-createRoot(element).render(<Root />);
+createRoot(element).render(
+  <FleetProvider>
+    <Root />
+  </FleetProvider>,
+);

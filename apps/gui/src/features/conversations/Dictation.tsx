@@ -342,6 +342,7 @@ export function Dictation({
             onClick={start}
           />
           <Dialog
+            className="gui-modal"
             isOpen={!!(text || interim || error || phase !== "idle")}
             onOpenChange={(open) => {
               if (!open) {

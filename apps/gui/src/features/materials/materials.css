@@ -1,0 +1,217 @@
+.material-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(724px, calc(100dvh - 36px));
+  padding: 18px;
+  color: var(--app-text);
+  overflow-wrap: anywhere;
+}
+.material-frame .pane-heading,
+.material-frame footer,
+.mat-title,
+.mat-receipt,
+.draft-materials {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.material-frame :is(p, h2, h3, blockquote) {
+  margin: 0;
+}
+.material-frame h2 {
+  font-size: 1.07rem;
+}
+.material-frame h3 {
+  font-size: 1rem;
+}
+.material-frame footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.material-frame .mat-bound {
+  flex: 0 0 100%;
+  min-width: 0;
+  max-height: min(5em, 13dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.material-frame footer .mat-link {
+  min-height: 44px;
+}
+.material-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.5;
+  padding: 1px 4px 2px 1px;
+}
+.material-frame small,
+.material-frame summary,
+.mat-policy,
+.draft-materials small {
+  display: block;
+  color: var(--app-muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.mat-link,
+.material-frame summary {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--app-accent);
+  cursor: pointer;
+  font-weight: 550;
+}
+.mat-link {
+  padding-inline: 6px;
+  flex: none;
+}
+.material-frame summary::after {
+  content: "＋";
+  padding-inline-start: 0.6em;
+}
+.material-frame details[open] summary::after {
+  content: "−";
+}
+.mat-link:disabled {
+  opacity: 0.58;
+}
+.mat-item {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--app-line);
+}
+.mat-target,
+.mat-modes,
+.mat-row {
+  border-radius: 12px;
+  padding: 10px 12px;
+  min-width: 0;
+  border: 1px solid var(--app-line);
+  text-align: start;
+}
+.mat-target,
+.mat-preview {
+  background: var(--color-background-muted);
+}
+.mat-row:hover {
+  border-color: var(--app-accent);
+}
+.mat-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  margin: auto;
+}
+.mat-preview,
+.mat-original {
+  border-radius: 10px;
+  overflow: auto;
+  max-height: 220px;
+}
+.mat-original canvas {
+  max-width: none;
+  display: block;
+}
+.mat-sheet {
+  display: grid;
+  padding: 10px;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--app-line);
+  border-radius: 14px;
+  background: var(--color-background-muted);
+}
+.mat-coords {
+  font-family: monospace;
+  font-size: 0.875rem;
+}
+.mat-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mat-options button,
+.mat-ink-confirm {
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--app-line);
+}
+.mat-options button[aria-pressed="true"],
+.mat-ink-confirm {
+  background: var(--app-accent);
+  color: var(--color-text-on-primary, white);
+}
+.mat-options button:disabled,
+.mat-ink-confirm:disabled {
+  opacity: 0.6;
+}
+.mat-preview blockquote {
+  white-space: pre-wrap;
+  padding: 12px;
+}
+.mat-modes {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.mat-modes label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.mat-modes input {
+  margin-top: 0.32em;
+  accent-color: var(--app-accent);
+}
+.mat-colors {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  text-align: center;
+  font-size: 0.78rem;
+}
+.mat-colors i {
+  display: block;
+  height: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--app-line);
+}
+.draft-materials {
+  justify-content: flex-start;
+  line-height: 1.3;
+}
+.draft-materials .mat-link {
+  min-height: 32px;
+}
+@media (max-width: 480px) {
+  .mat-modes label {
+    min-height: 44px;
+  }
+  .material-frame {
+    padding: 12px;
+    gap: 6px;
+  }
+  .material-frame .mat-link,
+  .material-frame summary,
+  .draft-materials .mat-link {
+    min-height: 44px;
+  }
+  .material-body {
+    gap: 8px;
+  }
+}

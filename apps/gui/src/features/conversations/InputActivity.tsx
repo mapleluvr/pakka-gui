@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { PocketSnapshot } from "@pakka/protocol/pocket";
+import type { EntryRef } from "./notebook/source-actions.js";
+import { WorkInspection } from "./WorkInspection.js";
 import { Button } from "@astryxdesign/core/Button";
-import {
-  ConversationPanel,
-  useConversationPanelTrigger,
-} from "./ConversationPanel.js";
+import { ConversationPanel, useConversationPanelTrigger } from "./ConversationPanel.js";
 import { InputReceiptRow } from "./InputReceiptRow.js";
 import { createPortal } from "react-dom";
 import { ComposerIcon } from "./ComposerIcons.js";
@@ -59,6 +59,8 @@ export function InputActivity({
   running,
   revision,
   page,
+  entries,
+  locate,
   setPage,
   disabled,
   stopTarget,
@@ -70,12 +72,14 @@ export function InputActivity({
   running: boolean;
   revision: number;
   page: ConversationInputHistory | null;
+  entries: PocketSnapshot["entries"];
+  locate(source: EntryRef): void;
   setPage(page: ConversationInputHistory | null): void;
   disabled: boolean;
 }) {
   const key = JSON.stringify([
     "pakka-input-control",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,
@@ -92,6 +96,44 @@ export function InputActivity({
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [expanded, setExpanded] = useState(() => pending !== null);
+  const [selected, select] = useState<string>();
+  const [revoked, setRevoked] = useState(false);
+  const from = useRef<HTMLButtonElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const supportsWork = connection.serviceFeatures.includes("primary-work.read");
+  const visible = !disabled && !revoked && !ui.signal.aborted && !connection.signal.aborted;
+  const rows =
+    visible && page
+      ? page.items.filter(
+          ({ receipt }) =>
+            receipt.actorId === connection.person.id &&
+            receipt.target.sessionId === target.sessionId &&
+            receipt.target.conversationId === target.conversationId,
+        )
+      : [];
+  const inspected =
+    expanded && supportsWork && selected
+      ? rows.find(({ receipt }) => receipt.id === selected)
+      : undefined;
+  useLayoutEffect(() => {
+    if (inspected) back.current?.focus({ preventScroll: true });
+    else if (selected) select(undefined);
+    else if (expanded && from.current) {
+      (from.current.isConnected ? from.current : trigger.current)?.focus({ preventScroll: true });
+      from.current = null;
+    } else if (!expanded) from.current = null;
+  }, [selected, inspected?.receipt.id, expanded]);
+  useEffect(() => {
+    const signal = requestSignal(ui.signal, connection);
+    function revoke() {
+      setRevoked(true);
+      setPage(null);
+      setExpanded(false);
+    }
+    if (signal.aborted) revoke();
+    else signal.addEventListener("abort", revoke, { once: true });
+    return () => signal.removeEventListener("abort", revoke);
+  }, [ui, connection, setPage]);
   const detailsId = useId();
   const historyTrigger = useConversationPanelTrigger(
     "history",
@@ -140,7 +182,7 @@ export function InputActivity({
       } catch (reason) {
         if (!signal.aborted) {
           setPage(null);
-          setReadError(describeFailure(reason));
+          setReadError(describeFailure(reason, "read"));
         }
       } finally {
         if (!signal.aborted) setReading(false);
@@ -270,7 +312,7 @@ export function InputActivity({
         );
       if (alive()) setRefresh((value) => value + 1);
     } catch (reason) {
-      if (alive()) setError(describeFailure(reason));
+      if (alive()) setError(describeFailure(reason, "read"));
     } finally {
       admission.current = false;
       if (alive()) setBusy(false);
@@ -292,7 +334,10 @@ export function InputActivity({
               !!pending ||
               connection.person.role !== "admin"
             }
-            onClick={() => {
+            onClick={(event) => {
+              // Send and Stop share a target. The second tap of a double-click
+              // may land after handoff. Keep keyboard (0) and fresh clicks (1).
+              if (event.detail > 1) return;
               void control("abort");
             }}
           >
@@ -311,29 +356,67 @@ export function InputActivity({
       >
         <ComposerIcon name="history" />
       </button>
-      {expanded && (
+      {expanded && !revoked && (
         <ConversationPanel
           kind="history"
           id={detailsId}
           title="我的输入"
           trigger={trigger}
           onClose={() => setExpanded(false)}
+          onBack={inspected ? () => select(undefined) : undefined}
+          detail={
+            inspected && (
+              <WorkInspection
+                key={JSON.stringify([
+                  inspected.receipt.id,
+                  inspected.receipt.requestId,
+                  inspected.receipt.target.sessionId,
+                  inspected.receipt.target.conversationId,
+                  inspected.receipt.target.profile,
+                  inspected.receipt.target.key,
+                  inspected.receipt.target.incarnation,
+                ])}
+                ui={ui}
+                connection={connection}
+                item={inspected}
+                entries={entries}
+                locate={(source) => {
+                  if (!alive()) return;
+                  setExpanded(false);
+                  locate(source);
+                }}
+              />
+            )
+          }
           actions={
-            <button
-              type="button"
-              className="reader-action input-refresh"
-              aria-label="刷新输入状态"
-              aria-busy={reading}
-              aria-disabled={reading || disabled}
-              title={reading ? "正在刷新输入清单…" : "刷新输入状态"}
-              onClick={() => {
-                if (!reading && !disabled) setRefresh((value) => value + 1);
-              }}
-            >
-              <ReadingIcon name={reading ? "processing" : "refresh"} />
-            </button>
+            inspected ? (
+              <button
+                type="button"
+                className="reader-action work-back"
+                ref={back}
+                aria-label="返回我的输入"
+                onClick={() => select(undefined)}
+              >
+                返回
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="reader-action input-refresh"
+                aria-label="刷新输入状态"
+                aria-busy={reading}
+                aria-disabled={reading || disabled}
+                title={reading ? "正在刷新输入清单…" : "刷新输入状态"}
+                onClick={() => {
+                  if (!reading && !disabled) setRefresh((value) => value + 1);
+                }}
+              >
+                <ReadingIcon name={reading ? "processing" : "refresh"} />
+              </button>
+            )
           }
           footer={
+            !inspected &&
             (cursor || page?.nextCursor) && (
               <>
                 {cursor && (
@@ -408,22 +491,31 @@ export function InputActivity({
               {disabled ? "当前无法读取输入清单。" : "正在读取输入清单…"}
             </p>
           )}
-          {page && reading && (
-            <span className="visually-hidden">正在刷新输入清单…</span>
+          {page && reading && <span className="visually-hidden">正在刷新输入清单…</span>}
+          {page && visible && !supportsWork && (
+            <p className="muted">当前主机不支持查看工作，仍可核对输入回执。</p>
           )}
-          {page && !page.items.length && (
+          {page && visible && !rows.length && (
             <p className="input-list-state">当前没有你的已接纳输入。</p>
           )}
-          {page && page.items.length > 0 && (
+          {rows.length > 0 && (
             <ol className="input-receipts" aria-label="输入记录">
-              {page.items.map((item) => (
+              {rows.map((item) => (
                 <InputReceiptRow
                   key={item.receipt.id}
                   item={item}
+                  selected={inspected?.receipt.id === item.receipt.id}
+                  onInspect={
+                    supportsWork
+                      ? (button) => {
+                          from.current = button;
+                          select(item.receipt.id);
+                        }
+                      : undefined
+                  }
                   disabled={disabled || busy || !!pending}
                   onWithdraw={
-                    item.receipt.status === "queued" &&
-                    connection.person.role !== "viewer"
+                    item.receipt.status === "queued" && connection.person.role !== "viewer"
                       ? () => {
                           void control("withdraw", item.receipt.id);
                         }

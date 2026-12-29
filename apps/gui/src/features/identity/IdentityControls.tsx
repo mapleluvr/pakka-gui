@@ -79,6 +79,7 @@ export function useIdentityControls(props: {
   );
   const dialog = (
     <Dialog
+      className="gui-modal"
       isOpen={open && !props.connection}
       onOpenChange={setOpen}
       aria-label="登录 Pakka"

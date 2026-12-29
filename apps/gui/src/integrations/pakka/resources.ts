@@ -1,4 +1,4 @@
-import type { ResourceReference } from "@pakka/webui-sdk";
+import type { ResourceReference } from "@pakka/gui-sdk";
 import type { ConversationReference } from "@pakka/protocol/webui";
 
 export function conversationResource(

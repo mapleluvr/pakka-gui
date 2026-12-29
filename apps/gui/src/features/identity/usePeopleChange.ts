@@ -20,7 +20,7 @@ import {
 export function usePeopleChange(ui: UiContext, connection: PakkaConnection) {
   const key = JSON.stringify([
     "pakka-people-change",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
   ]);
   const [pending, setPending] = useState(() =>

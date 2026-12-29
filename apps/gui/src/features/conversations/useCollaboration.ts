@@ -33,7 +33,7 @@ export function collaborationRecords(
 ) {
   const base = [
     "pakka-collaboration",
-    connection.origin,
+    connection.nodeId ?? connection.origin,
     connection.person.id,
     target.sessionId,
     target.conversationId,
@@ -190,7 +190,7 @@ export function useCollaboration(
       } catch (error) {
         if (current() && requestRevision === revision) {
           setView(null);
-          setReadError(describeFailure(error));
+          setReadError(describeFailure(error, "read"));
         }
         throw error;
       }

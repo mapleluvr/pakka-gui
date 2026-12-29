@@ -1,5 +1,6 @@
 import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import type { UiContext } from "@pakka/webui-sdk";
 import type { PocketClientResult } from "@pakka/client/pocket";
@@ -196,8 +197,11 @@ export function WorkspaceEditor({
               presentation="adaptive"
               controlClassName="touch-control"
             />
-            <details className="workspace-directory-advanced">
-              <summary>工作目录与 Agent preset</summary>
+            <Collapsible
+              className="workspace-directory-advanced"
+              trigger="工作目录与 Agent preset"
+              defaultIsOpen={false}
+            >
               <div className="flow">
                 <DirectoryField
                   ui={ui}
@@ -222,7 +226,7 @@ export function WorkspaceEditor({
                   模型与 Thinking 使用个人缺省或服务默认，创建后可在对话中修改。
                 </p>
               </div>
-            </details>
+            </Collapsible>
           </>
         )}
         {editor.kind === "session" && (

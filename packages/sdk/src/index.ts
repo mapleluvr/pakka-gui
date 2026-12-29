@@ -1,6 +1,23 @@
 import type { UiPlugin, UiRuntimeRequirement } from "./contracts.js";
 
 export type {
+  UiHandoffBinding,
+  UiMaterial,
+  UiMaterialSource,
+  UiRegion,
+  UiSelection,
+  UiSelectionAction,
+  UiSelectionSnapshot,
+} from "./handoff.js";
+
+export type {
+  UiActionCheck,
+  UiAdmission,
+  UiAdmissionBinding,
+  UiAdmissionSnapshot,
+} from "./admission.js";
+
+export type {
   CommandTarget,
   ResourceReference,
   ResourceResolution,

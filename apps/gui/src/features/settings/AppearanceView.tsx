@@ -137,6 +137,7 @@ export function AppearanceView() {
         />
       </div>
       <Dialog
+        className="gui-modal"
         isOpen={previewOpen}
         onOpenChange={setPreviewOpen}
         aria-label="主题浮窗预览"

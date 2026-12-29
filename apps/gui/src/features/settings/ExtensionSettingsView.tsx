@@ -179,6 +179,7 @@ function FacetCard({
         )}
       </details>
       <Dialog
+        className="gui-modal"
         isOpen={open}
         onOpenChange={(value) => {
           if (!value) {
@@ -309,7 +310,7 @@ export function ExtensionSettingsView(
       }
     } catch (reason) {
       if (!signal.aborted && read === revision.current)
-        setError(describeFailure(reason));
+        setError(describeFailure(reason, "read"));
     } finally {
       if (!signal.aborted && read === revision.current) setLoading(false);
     }

@@ -26,7 +26,7 @@ export function ThinkingPicker({
   signal: AbortSignal;
   owner: RefObject<HTMLElement | null>;
 }) {
-  const label = levels.length ? (current ?? "默认") : "不支持";
+  const label = current ?? "默认";
   const unavailable = disabled || !levels.length;
 
   useLayoutEffect(() => {
@@ -53,6 +53,7 @@ export function ThinkingPicker({
     };
   }, [open, onOpenChange, owner, signal]);
 
+  if (!levels.length) return null;
   return (
     <DropdownMenu
       presentation="popover"

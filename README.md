@@ -9,4 +9,4 @@
 - **Meta StyleX + Astryx 统一视觉基座**：100% 复用 `react19-astryx0.7.15` 共享运行时，无缝运行 `dynamite`、`memo`、`rsi`、`mas-devpack` 等领域 UI 插件。
 - **Tauri v2 原生桌面与移动体验**：提供原生网络通道（绕过浏览器 Mixed Content / PNA 限制）、Ed25519 TOFU 节点指纹锁定、系统钥匙串凭据存储、`pakka pair` 扫码秒配对及移动端巡检/分享流。
 
-详细架构与分阶段计划见 [MASTER-PLAN.md](docs/architecture/MASTER-PLAN.md)、[MODPACK-PROTOCOL.md](docs/architecture/MODPACK-PROTOCOL.md) 与 [NATIVE-HOST.md](docs/architecture/NATIVE-HOST.md)。
+当前契约与阅读入口见 [docs/OVERVIEW.md](docs/OVERVIEW.md)。

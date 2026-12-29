@@ -16,20 +16,22 @@ const reasons = new Map([
 export function InputReceiptRow({
   item,
   onWithdraw,
+  onInspect,
+  selected,
   disabled,
 }: {
   item: InputItem;
   onWithdraw?: () => void;
+  onInspect?: (trigger: HTMLButtonElement) => void;
+  selected?: boolean;
   disabled: boolean;
 }) {
   const { receipt, preview, truncated } = item;
   const [expanded, setExpanded] = useState(false);
-  const excerpt = Array.from(preview.split("\n", 4).slice(0, 3).join("\n"))
-    .slice(0, 100)
-    .join("");
+  const excerpt = Array.from(preview.split("\n", 4).slice(0, 3).join("\n")).slice(0, 100).join("");
   const clipped = excerpt !== preview;
   return (
-    <li className="input-receipt">
+    <li className="input-receipt" data-selected={selected || undefined}>
       <header>
         <span>{inputModeLabel[item.mode]}</span>
         <span className="input-status-pill" data-status={receipt.status}>
@@ -86,13 +88,18 @@ export function InputReceiptRow({
             )}
           </dl>
         </details>
-        {onWithdraw && (
+        {onInspect && (
           <button
+            className="reader-action inspect-work"
             type="button"
-            className="reader-action"
-            onClick={onWithdraw}
-            disabled={disabled}
+            aria-expanded={!!selected}
+            onClick={(event) => onInspect(event.currentTarget)}
           >
+            查看工作
+          </button>
+        )}
+        {onWithdraw && (
+          <button type="button" className="reader-action" onClick={onWithdraw} disabled={disabled}>
             撤回此输入
           </button>
         )}

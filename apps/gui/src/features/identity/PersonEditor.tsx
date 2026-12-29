@@ -67,6 +67,7 @@ export function PersonEditor({
     if (!available.has(id)) available.set(id, `${id}（当前未加载的原授权）`);
   return (
     <Dialog
+      className="gui-modal"
       isOpen
       onOpenChange={(open) => {
         if (!open) close();

@@ -64,7 +64,7 @@ export function ForkConversation({
           setPresets(result.defaults.presets);
       })
       .catch((reason) => {
-        if (!signal.aborted) setError(describeFailure(reason));
+        if (!signal.aborted) setError(describeFailure(reason, "read"));
       });
     return () => controller.abort();
   }, [entryId, target, ui, connection]);
@@ -108,6 +108,7 @@ export function ForkConversation({
         </p>
       )}
       <Dialog
+        className="gui-modal"
         isOpen={!!entryId}
         onOpenChange={(open) => {
           if (!open) close();

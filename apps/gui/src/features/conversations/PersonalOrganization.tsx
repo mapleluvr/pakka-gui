@@ -57,7 +57,6 @@ export function PersonalOrganization({
             <MoreMenu
               label={`管理文件夹 ${row.name}`}
               icon={<UiIcon name="more" />}
-              className="workspace-directory-icon"
               alignment="end"
               presentation="adaptive"
               isDisabled={blocked}

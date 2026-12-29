@@ -58,13 +58,7 @@
   min-height: 56px;
   gap: 8px;
   padding: 5px 4px 5px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
-  background: var(--color-background-surface);
   color: var(--color-text-primary);
-  box-shadow:
-    0 6px 20px #141c2414,
-    0 2px 5px #141c240a;
 }
 .notice-icon {
   color: var(--color-text-info);

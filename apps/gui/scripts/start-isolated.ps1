@@ -48,9 +48,19 @@ try {
   $p = Start-Process @argsForStart
   # Register immediately, before waiting, starting another process, or starting GUI.
   $row = @{role=$job.role;id=$p.Id;startTime=$p.StartTime.ToUniversalTime().ToString('o');path=$p.Path;arguments=$job.arguments;home=$job.environment.PAKKA_HOME;state='started'}
+  if (!$row.path) { $row.state='path-pending' }
   $owners.Add($row)
   Save-Owners
   if ($p.WaitForExit(300)) { $row.state="exited:$($p.ExitCode)"; Save-Owners; throw "Process exited during startup: $($job.role)" }
+  # Windows can return a live process before its image is readable. Recheck
+  # the same child after the startup wait; the configured exe is only intent.
+  if (!$row.path) {
+   $p.Refresh()
+   $row.path = $p.Path
+   $row.state = if ($row.path) { 'started' } else { 'path-unavailable' }
+   Save-Owners
+   if (!$row.path) { throw "Process path unavailable: $($job.role). See $ownerFile" }
+  }
  }
  Write-Output "Started isolated candidate. Owner record: $runFile"
 } catch {

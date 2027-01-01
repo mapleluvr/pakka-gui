@@ -1,11 +1,5 @@
-import type {
-  PocketInputReceipt,
-  PocketSnapshot,
-} from "@pakka/protocol/pocket";
-import type {
-  ConversationInputHistory,
-  ConversationReference,
-} from "@pakka/protocol/webui";
+import type { PocketInputReceipt, PocketSnapshot } from "@pakka/protocol/pocket";
+import type { ConversationInputHistory, ConversationReference } from "@pakka/protocol/webui";
 
 type ReceiptState = PocketInputReceipt["status"];
 
@@ -20,8 +14,7 @@ export function ownEntryStatuses(
     entries
       .filter(
         (e) =>
-          (e.sourceConversationId ?? e.conversationId) ===
-            target.conversationId &&
+          (e.sourceConversationId ?? e.conversationId) === target.conversationId &&
           e.messages.filter((m) => m.role === "user").length === 1,
       )
       .map((e) => e.id),
@@ -39,15 +32,6 @@ export function ownEntryStatuses(
     found.set(r.entryId, found.has(r.entryId) ? null : r.status);
   }
   return found;
-}
-
-export function inlineInputStatus(
-  status: ReceiptState | null | undefined,
-  liveBusy: boolean,
-) {
-  if (!status || status === "done") return undefined;
-  if (status === "placed" && liveBusy) return "processing";
-  return status;
 }
 
 export function receiptFeedback(status: ReceiptState, mode: keyof typeof inputModeLabel) {

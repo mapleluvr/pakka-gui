@@ -112,7 +112,8 @@ export function useExtensionCommand(
       operation.action !== original.call.action
     )
       throw new Error("命令原请求身份未得到确认。");
-    if (operation.state === "unknown") return false;
+    if (operation.state === "unknown" || !alive() || connection.operationSignal?.aborted)
+      return false;
     acknowledge(original);
     const remaining = restore();
     if (alive()) {
@@ -196,7 +197,13 @@ export function useExtensionCommand(
             : "命令结果尚未确认，请核对原请求。",
         );
     } catch (reason) {
-      if (original && reason instanceof PocketRemoteError && reason.outcome === "denied") {
+      if (
+        original &&
+        alive() &&
+        !connection.operationSignal?.aborted &&
+        reason instanceof PocketRemoteError &&
+        reason.outcome === "denied"
+      ) {
         try {
           acknowledge(original);
           const remaining = restore();

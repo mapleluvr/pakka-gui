@@ -23,12 +23,29 @@ export function firstLine(text?: string) {
   return line.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
+// This is a replaceable preview, not a log: the server can send a rolling
+// excerpt, so never concatenate successive snapshots or retain a finished one.
+export function toolProgress(tool: ToolContent) {
+  if (tool.result || (tool.live && tool.live.status !== "running")) return;
+  const args = tool.declaration?.arguments;
+  const sample =
+    tool.live?.output ??
+    (tool.live
+      ? undefined
+      : (args?.preview ?? args?.command ?? args?.code ?? args?.content ?? args?.path));
+  if (typeof sample !== "string") return;
+  const end = sample.trimEnd();
+  const start = Math.max(0, end.length - 180, end.lastIndexOf("\n") + 1, end.lastIndexOf("\r") + 1);
+  return end
+    .slice(start)
+    .replace(/^[\uDC00-\uDFFF]/, "")
+    .trim();
+}
+
 export function toolPresentation(tool: ToolContent) {
   const input = toolInput(tool);
   const excerpt = firstLine(
-    input?.key === "code"
-      ? input.text.replace(/^\s*\/\/ @options:[^\n]*\n/, "")
-      : input?.text,
+    input?.key === "code" ? input.text.replace(/^\s*\/\/ @options:[^\n]*\n/, "") : input?.text,
   );
   let icon: UiIconName = "tool";
   if (tool.name === "codemode") icon = "code";

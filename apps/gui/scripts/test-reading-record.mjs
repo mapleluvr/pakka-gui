@@ -266,11 +266,34 @@ test("older legacy pages prepend without jumping, local find returns to the old 
 });
 test("versioned search is explicit; stale/cancelled replies stay out, gaps accumulate, exact location returns to live", async () => {
   await withShellModelBrowser(async ({ evaluate: e, wait }) => {
-    await e(
-      "(" +
-        navigate +
-        ")();demo.connection.serviceFeatures.push('resource.search','resource.window');prepare()",
-    );
+    const start = () => {
+      demo.connection.serviceFeatures.push("resource.search", "resource.window");
+      // The tail can ask for timestamps between any click and its reply.
+      // Keep every read in the journal, but pair replies only with foreground actions.
+      window.isTimeRead = (r) =>
+        r.op === "resource.window" &&
+        r.reference.sessionId === "demo" &&
+        r.reference.conversationId === "reading" &&
+        r.anchor === undefined &&
+        r.direction === undefined &&
+        r.version === undefined &&
+        r.limit === 32;
+      window.actions = () => requests.filter((r) => !isTimeRead(r));
+      prepare();
+    };
+    await e(`(${navigate})();(${start})()`);
+    let index = 0;
+    const expectRead = async (op, fields) => {
+      await wait(`actions().length > ${index}`);
+      await e(`window.pendingRead = actions()[${index++}]`);
+      assert.equal(await e("pendingRead.op"), op);
+      assert.deepEqual(
+        await e("[pendingRead.reference.sessionId,pendingRead.reference.conversationId]"),
+        ["demo", "reading"],
+      );
+      for (const [key, value] of Object.entries(fields))
+        assert.equal(await e(`pendingRead.${key}`), value);
+    };
     await wait("!!$q('.history-older')&&anchor()>0");
     await e("openFind()");
     await wait("!!$q('[data-kind=search] input')");
@@ -278,36 +301,38 @@ test("versioned search is explicit; stale/cancelled replies stay out, gaps accum
     await wait("!!$q('.record-remote')");
     assert.equal(await e("requests.filter(r=>r.op==='resource.search').length"), 0);
     await e("tap('.record-remote')");
-    await wait("requests.at(-1)?.query==='old'");
-    await e("window.early=requests.at(-1);put('琥珀桥')");
+    await expectRead("resource.search", { query: "old", cursor: undefined });
+    await e("window.early=pendingRead;put('琥珀桥')");
     await wait("early.signal.aborted");
     await e(
       "early.resolve({hits:[{...hit,snippet:'late arrival'}],coverage:'complete',scanned:1});tap('.record-remote')",
     );
-    await wait("requests.at(-1)?.query==='琥珀桥'");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: undefined });
     await e(
-      "requests.at(-1).resolve({hits:[{...hit,entryId:'r3'}],coverage:'partial',gaps:1,scanned:3,next:'continue'})",
+      "pendingRead.resolve({hits:[{...hit,entryId:'r3'}],coverage:'partial',gaps:1,scanned:3,next:'continue'})",
     );
     await wait("!!$q('.record-next')");
     await e("tap('.record-next')");
-    await wait("requests.at(-1)?.cursor==='continue'");
-    await e("requests.at(-1).resolve({hits:[hit],coverage:'complete',scanned:3})");
+    await wait("requests.some(isTimeRead)");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: "continue" });
+    await e("pendingRead.resolve({hits:[hit],coverage:'complete',scanned:3})");
     await wait("document.querySelectorAll('.record-hit mark').length===2");
     assert.match(await e("$q('.record-coverage').innerText"), /缺口/);
     assert.equal(await e("$q('.record-hit mark').innerText"), "琥珀桥");
     await e("document.querySelectorAll('.record-hit')[1].click()");
-    await wait("requests.at(-1)?.anchor==='r2'");
-    assert.equal(await e("requests.at(-1).version"), "v");
-    await e("requests.at(-1).resolve({...page,status:'changed'})");
+    await expectRead("resource.window", { direction: "around", anchor: "r2" });
+    assert.equal(await e("pendingRead.version"), "v");
+    await e("pendingRead.resolve({...page,status:'changed'})");
     await wait("$q('[data-kind=search]')?.innerText.includes('变化')");
     assert.equal(await e("!!$q('.record-focus')"), false);
     await e("tap('.record-remote')");
-    await wait("requests.at(-1)?.query==='琥珀桥'");
-    await e("requests.at(-1).resolve({hits:[hit],coverage:'complete',scanned:6})");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: undefined });
+    await e("pendingRead.resolve({hits:[hit],coverage:'complete',scanned:6})");
     await wait("!!$q('.record-hit mark')");
     await e("tap('.record-hit')");
-    await wait("requests.at(-1)?.anchor==='r2'");
-    await e("requests.at(-1).resolve(page)");
+    await expectRead("resource.window", { direction: "around", anchor: "r2" });
+    assert.equal(await e("pendingRead.version"), "v");
+    await e("pendingRead.resolve(page)");
     await wait("!!$q('.record-focus mark')");
     assert.equal(
       await e("$q('.record-focus').closest('[data-transcript-key]').dataset.transcriptKey"),
@@ -318,6 +343,7 @@ test("versioned search is explicit; stale/cancelled replies stay out, gaps accum
     await wait("!!$q('.return-reading')");
     await e("tap('.return-reading')");
     await wait("!$q('.record-focus')&&anchor()>0");
+    assert.equal(await e("actions().length"), 6);
     assert.equal(await e("demo.writes"), 0);
   }, fixture);
 });
@@ -368,9 +394,10 @@ test("opening history settles at the newest answer, including late archive reads
     );
     await wait("!!$q('.message-assistant .preview-notice')&&pending.length>0");
     await e(
-      "window.view=$q('.conversation-reading');window.gap=()=>view.scrollHeight-view.clientHeight-view.scrollTop;pending.at(-1).finish('## 结尾\\n\\n段落。\\n\\n'+'中间。\\n\\n'.repeat(60)+'落款')",
+      "window.view=$q('.conversation-reading');window.gap=()=>view.scrollHeight-view.clientHeight-view.scrollTop;window.firstGap=undefined;window.sample=()=>{if(view.innerText.includes('落款'))window.firstGap=gap();else requestAnimationFrame(sample)};requestAnimationFrame(sample);pending.at(-1).finish('## 结尾\\n\\n段落。\\n\\n'+'中间。\\n\\n'.repeat(60)+'落款')",
     );
-    await wait("view.innerText.includes('落款')&&Math.abs(gap())<3");
+    await wait("view.innerText.includes('落款')&&Math.abs(gap())<3 && firstGap!==undefined");
+    assert.ok(Math.abs(await e("firstGap")) < 3);
     await e("view.dispatchEvent(new WheelEvent('wheel',{deltaY:-220}));view.scrollTop-=220");
     await e("new Promise(r=>setTimeout(()=>r(true),340))");
     assert(Math.abs((await e("gap()")) - 220) < 3);
@@ -399,7 +426,7 @@ test("full search bounds empty-page scanning, reports cumulative coverage, and s
   }, fixture);
 });
 
-test("recover a paragraph inside a virtualized answer after cross-window location and delayed rehydration", async () => {
+test("recover a paragraph inside a virtualized answer after cross-window location without rereading", async () => {
   await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
     await cdp("Emulation.setDeviceMetricsOverride", {
       width: 360,
@@ -421,12 +448,23 @@ test("recover a paragraph inside a virtualized answer after cross-window locatio
     await wait(
       "document.querySelectorAll('.markdown-body p').length>=100&&view.scrollHeight-view.clientHeight-view.scrollTop<3",
     );
-    await e(
-      "window.line=()=>Math.round([...document.querySelectorAll('.markdown-body p')].find(p=>p.innerText.startsWith('第 90 段'))?.getBoundingClientRect().top??-1);view.dispatchEvent(new WheelEvent('wheel',{deltaY:-380}));view.scrollBy(0,-380)",
-    );
+    // Measure the intended reading point after text and the virtualizer settle;
+    // a fixed delta from the bottom depends on font and scroll geometry.
+    await e(`(async()=>{
+      await document.fonts.ready;
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      window.line=()=>Math.round([...document.querySelectorAll('.markdown-body p')].find(p=>p.innerText.startsWith('第 90 段'))?.getBoundingClientRect().top??-1);
+      const delta=line()-view.getBoundingClientRect().top-view.clientHeight/2;
+      view.dispatchEvent(new WheelEvent('wheel',{deltaY:delta}));
+      view.scrollBy(0,delta);
+    })()`);
     await e("new Promise(r=>setTimeout(()=>r(true),350))");
     const y = await e("line()");
-    assert(y > 0);
+    assert(
+      await e(
+        "line()>view.getBoundingClientRect().top&&line()<view.getBoundingClientRect().bottom",
+      ),
+    );
     await e("openFind()");
     await wait("!!$q('[data-kind=search] input')");
     await e("put('琥珀桥')");
@@ -443,12 +481,12 @@ test("recover a paragraph inside a virtualized answer after cross-window locatio
     await wait("!!$q('.record-focus mark')&&line()<0");
     const count = await e("pending.length");
     await e("tap('.return-reading')");
-    await wait("pending.length>" + count);
-    await e("new Promise(r=>setTimeout(()=>r(true),410))");
-    await e("pending.at(-1).finish(body)");
+    // The exact version is still delivered; no network read is needed.
+    assert.equal(await e("pending.length"), count);
     await wait("line()>0&&Math.abs(line()-" + y + ")<4");
     await e("new Promise(r=>setTimeout(()=>r(true),400))");
     assert(Math.abs((await e("line()")) - y) < 4);
+    assert.equal(await e("pending.length"), count);
     assert.equal(await e("demo.writes"), 0);
   }, fixture);
 });
@@ -478,6 +516,97 @@ test("local search indexes hydrated source, excluding code controls; hiding a re
     await e("put('## 琥珀桥')");
     await wait("!!$q('.record-hit mark')");
     assert.equal(await e("$q('.record-hit mark').innerText"), "## 琥珀桥");
+  }, fixture);
+});
+
+const desktopReader = { width: 1270, height: 860, deviceScaleFactor: 1, mobile: false };
+
+test("an unscrollable first page waits for a wheel and only fetches one legacy page", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", desktopReader);
+    await e(`(${navigate})();current=batch(10,1);prepare()`);
+    await wait("!!$q('.history-older') && anchor()>0 && view.scrollHeight===view.clientHeight");
+    assert.equal(await e("requests.length"), 0);
+    await e("view.dispatchEvent(new WheelEvent('wheel',{deltaY:-50}))");
+    await wait("!$q('.history-older') && view.scrollHeight>view.clientHeight");
+    assert.deepEqual(await e("requests.map(r=>r.options.beforeEntryId)"), ["r10"]);
+    assert.equal(await e("demo.writes"), 0);
+  }, fixture);
+});
+
+test("upward wheels keep paging at a pinned top, with a single request in flight", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", desktopReader);
+    await e(`(${navigate})();demo.connection.serviceFeatures.push('resource.window');prepare();
+      window.older=()=>requests.filter(r=>r.direction==='older');
+      window.respond=(i,start,count)=>older()[i].resolve({status:'ok',entries:batch(start,count),
+        times:Array(count).fill(null),older:start>1,newer:true});`);
+    await wait("!!$q('.history-older button') && anchor()>0");
+    const wheel = async () => {
+      const point = await e(`(()=>{const r=view.getBoundingClientRect();
+        return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+      await cdp("Input.dispatchMouseEvent", {
+        type: "mouseWheel",
+        ...point,
+        deltaX: 0,
+        deltaY: -100,
+      });
+    };
+    const settle = () =>
+      e("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+    await e(`view.scrollTop=0;window.up=(opt={})=>view.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,...opt}));
+      up({ctrlKey:true});up({deltaX:240});up({deltaY:120});
+      const nested=document.createElement('div');nested.style.cssText='overflow:auto;height:10px';
+      nested.textContent='line '.repeat(200);view.append(nested);nested.scrollTop=15;
+      nested.dispatchEvent(new WheelEvent('wheel',{deltaY:-10,bubbles:true}));nested.remove()`);
+    await settle();
+    assert.equal(await e("older().length"), 0);
+    assert.equal(await e("view.scrollTop"), 0);
+    const top = await e("anchor()");
+    for (let i = 0; i < 4; i++) await wheel();
+    await settle();
+    assert.deepEqual(await e("older().map(r=>r.anchor)"), ["r10"]);
+    await e("respond(0,5,5)");
+    await wait(`view.scrollTop>150 && Math.abs(anchor()-${top})<3`);
+    // Keep using the wheel so the user's gesture takes over from anchor restoration.
+    for (let i = 0; i < 14 && (await e("older().length")) === 1; i++) {
+      await wheel();
+      await settle();
+    }
+    assert.equal(await e("older().length"), 2);
+    assert.equal(await e("older()[1].anchor"), "r5");
+    assert.ok(await e("view.scrollTop>0"), "read ahead before reaching the boundary");
+    await e("respond(1,1,4)");
+    await wait("!$q('.history-older')");
+    await e("view.scrollTop=0");
+    await wheel();
+    await settle();
+    assert.deepEqual(await e("[older().length,demo.writes]"), [2, 0]);
+  }, fixture);
+});
+
+test("prefetch before hitting the edge, but do not spin on a failed read", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await cdp("Emulation.setDeviceMetricsOverride", desktopReader);
+    await e(`(${navigate})();demo.connection.serviceFeatures.push('resource.window');prepare();
+      window.older=()=>requests.filter(r=>r.direction==='older');
+      window.up=()=>view.dispatchEvent(new WheelEvent('wheel',{deltaY:-80}));`);
+    await wait("!!$q('.history-older button') && view.scrollHeight-view.clientHeight>400");
+    await e("view.scrollTop=400");
+    await wait("view.scrollTop===400");
+    await e("up();view.scrollTop=240");
+    await wait("view.scrollTop===240");
+    await e("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+    assert.equal(await e("older().length"), 1);
+    await e("older()[0].reject(Error('offline'))");
+    await wait("view.innerText.includes('暂时无法接上')");
+    await e("view.scrollTop=0;up();up()");
+    assert.equal(await e("older().length"), 1);
+    await e("tap('.history-older button')");
+    await wait("older().length===2");
+    await e("tap('.history-older button')");
+    await wait("older()[1].signal.aborted");
+    assert.equal(await e("demo.writes"), 0);
   }, fixture);
 });
 

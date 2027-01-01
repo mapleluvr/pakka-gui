@@ -44,3 +44,66 @@ test('isolated launcher checks ports/digests before spawn and journals partial f
   await rm(root,{recursive:true,force:true});
  }
 });
+
+test(
+  'isolated launcher journals the child before waiting and requires its observed path before continuing',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    // Windows may not expose the image immediately after Start-Process. Model both
+    // outcomes on the same process object, without relying on machine load.
+    const probe = `
+ function Start-Process {
+  $child = [pscustomobject]@{ Id=$PID; StartTime=[datetime]::UtcNow; Path=$null; waited=$false }
+  $child | Add-Member ScriptMethod WaitForExit {
+   param($ms)
+   $saved = Get-Content -LiteralPath (Join-Path $env:PROBE_ROOT 'manual-owner.json') -Raw | ConvertFrom-Json
+   $row = $saved.processes[0]
+   if ($row.id -ne $this.Id -or $row.state -ne 'path-pending' -or $row.path) { throw 'Missing pending owner' }
+   $this.waited=$true
+   return $false
+  }
+  $child | Add-Member ScriptMethod Refresh {
+   if ($this.waited -and $env:PROBE_MODE -eq 'late') { $this.Path='observed.exe' }
+  }
+  return $child
+ }
+ & $env:PROBE_LAUNCHER -Config (Join-Path $env:PROBE_ROOT 'isolated.json') -StartTargets -NoGui
+ `;
+    for (const mode of ['late', 'missing']) {
+      const root = await mkdtemp(join(tmpdir(), 'pakka-launch-path-'));
+      try {
+        const job = {
+          role: 'first',
+          exe: process.execPath,
+          cwd: root,
+          ports: [],
+          environment: { PAKKA_HOME: root },
+        };
+        const targets = mode === 'late' ? [job] : [job, { ...job, role: 'must-not-start' }];
+        await writeFile(
+          join(root, 'isolated.json'),
+          JSON.stringify({ root, environment: {}, files: [], targets }),
+        );
+        const run = execute('pwsh', ['-NoProfile', '-NonInteractive', '-Command', probe], {
+          env: { ...process.env, PROBE_ROOT: root, PROBE_MODE: mode, PROBE_LAUNCHER: script },
+          timeout: 15000,
+        });
+        if (mode === 'late') await run;
+        else await assert.rejects(run, /Process path unavailable/);
+        const { processes } = JSON.parse(await readFile(join(root, 'manual-owner.json'), 'utf8'));
+        assert.deepEqual(
+          processes.map((p) => [p.role, p.state, p.path]),
+          [
+            [
+              'first',
+              mode === 'late' ? 'started' : 'path-unavailable',
+              mode === 'late' ? 'observed.exe' : null,
+            ],
+          ],
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  },
+);

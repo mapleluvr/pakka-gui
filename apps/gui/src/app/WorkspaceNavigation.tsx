@@ -175,6 +175,8 @@ export function WorkspaceNavigation({
         context === "panel" &&
         zone === "library" &&
         !!e.row?.resourceId &&
+        !directory.error &&
+        !connection?.detached &&
         !!directory.data.personal;
     const current = isOpen ? e.key === active : activeAddress === e.address;
     const duplicate = (titleCounts.get(e.title) ?? 0) > 1;
@@ -360,9 +362,14 @@ export function WorkspaceNavigation({
             </p>
           )}
           {zone === "library" && directory.error && (
-            <button className="rail-text" onClick={directory.refresh}>
-              重新读取对话目录
-            </button>
+            <div role="status">
+              {!!filtered.length && <p className="rail-empty">{directory.error}</p>}
+              {!connection?.detached && (
+                <button className="rail-text" onClick={directory.refresh}>
+                  重新读取对话目录
+                </button>
+              )}
+            </div>
           )}
         </div>
         <footer>

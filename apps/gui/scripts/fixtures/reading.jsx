@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
+import { useWorkspaceBinding } from "../../src/app/useWorkspaceBinding.js";
+import { useDirectory } from "../../src/app/rail/useDirectory.js";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { UiContextProvider } from "@pakka/webui-sdk/react";
@@ -51,7 +53,7 @@ const feeds = new Set();
 function publish() {
   const data = JSON.stringify({
     version: POCKET_VERSION,
-    serverId: "demo",
+    serverId: demo.connection.serverId,
     streamId: "stream",
     sequence: ++sequence,
     kind: "conversation",
@@ -190,6 +192,58 @@ const bindings = (demo.connection = {
 const active = { ui, plugin: "conversations", view: "history" };
 function Demo() {
   const [epoch, reopen] = useState(0);
+  const [activeWire, connect] = useState(bindings);
+  const [status, link] = useState("connected");
+  const { connection: wire } = useWorkspaceBinding(activeWire, false, false, {
+    nodeId: "demo",
+    status,
+  });
+  demo.disconnect = (reason = "offline") => {
+    link(reason);
+    connect(null);
+  };
+  const [rail, load] = useState(null);
+  window.dir = useDirectory(rail, !!rail).data;
+  demo.directory = (mode) =>
+    load({
+      ...bindings,
+      workbench: {
+        request: async ({ op }) => {
+          if (op === "list") {
+            if (mode === "partial") throw TypeError("offline");
+            return { kind: "list", navigation: mode === "deny" ? [] : [{ name: "原对话" }] };
+          }
+          if (op === "session.list") {
+            if (mode === "deny") throw Object.assign(Error(), { code: "FORBIDDEN" });
+            return {
+              kind: "sessions",
+              sessions: [{ name: mode === "partial" ? "新分组" : "原分组" }],
+            };
+          }
+          return { kind: "navigation", view: { folders: [] } };
+        },
+      },
+    });
+  demo.switchWire = (serverId, hold = false, actor = "owner") => {
+    const source = demo.connection;
+    const next = {
+      ...source,
+      identity: serverId,
+      serverId,
+      person: { ...source.person, id: actor },
+      workbench: {
+        request: (cmd, options) =>
+          cmd.op === "hello" && hold
+            ? new Promise((resolve) => {
+                window.waitingFor = serverId;
+                window.releaseWire = () => resolve({});
+              })
+            : bindings.workbench.request(cmd, options),
+      },
+    };
+    demo.connection = next;
+    connect(next);
+  };
   demo.reopen = () => reopen((n) => n + 1);
   const [mode, setMode] = useState("light");
   const [editor, setEditor] = useState(null);
@@ -209,7 +263,7 @@ function Demo() {
           <div className="workspace" style={{ display: "block" }}>
             <ShellStage active={active} mobile={innerWidth < 720} collapsed toggle={() => {}}>
               <div className="page">
-                <ConversationView key={epoch} ui={ui} bindings={bindings} />
+                {wire && <ConversationView key={epoch} ui={ui} bindings={wire} />}
                 <WorkspaceEditor
                   ui={ui}
                   bindings={bindings}

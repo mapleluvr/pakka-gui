@@ -4,10 +4,7 @@ import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import type { UiContext } from "@pakka/webui-sdk";
 import type { PocketClientResult } from "@pakka/client/pocket";
-import type {
-  PocketNavigation,
-  PocketPersonalNavigation,
-} from "@pakka/protocol/pocket";
+import type { PocketNavigation, PocketPersonalNavigation } from "@pakka/protocol/pocket";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import type { useWorkspaceChange } from "../../integrations/pakka/useWorkspaceChange.js";
 import { workspaceFeedback } from "./workspace-feedback.js";
@@ -43,6 +40,7 @@ export function WorkspaceEditor({
   change,
   error,
   save,
+  canSave = true,
 }: {
   ui: UiContext;
   bindings: PakkaConnection;
@@ -53,6 +51,7 @@ export function WorkspaceEditor({
   change: ReturnType<typeof useWorkspaceChange>;
   error: string | null;
   save(): Promise<void>;
+  canSave?: boolean;
 }) {
   if (!editor) return null;
   const blocked = change.busy || !!change.pending;
@@ -62,11 +61,9 @@ export function WorkspaceEditor({
       ? !!editor.row.resourceId && !!navigation
       : editor.kind === "folder-delete" ||
         (!!editor.name.trim() &&
-          editor.name.trim().length <=
-            (editor.kind === "folder" ? 64 : 120))) &&
+          editor.name.trim().length <= (editor.kind === "folder" ? 64 : 120))) &&
     (editor.kind !== "session" || !!editor.cwd.trim()) &&
-    (editor.kind !== "conversation" ||
-      (!!editor.sessionId && !!editor.profile));
+    (editor.kind !== "conversation" || (!!editor.sessionId && !!editor.profile));
   const title =
     editor.kind === "metadata"
       ? editor.action === "rename"
@@ -78,10 +75,7 @@ export function WorkspaceEditor({
           session: "新建 Session",
           conversation: "新建对话",
           move: "移动到文件夹",
-          folder:
-            editor.kind === "folder" && editor.id
-              ? "重命名文件夹"
-              : "新建文件夹",
+          folder: editor.kind === "folder" && editor.id ? "重命名文件夹" : "新建文件夹",
           "folder-delete": "删除文件夹",
         }[editor.kind];
   const submit =
@@ -102,16 +96,12 @@ export function WorkspaceEditor({
       close={() => setEditor(null)}
       footer={
         <>
-          <Button
-            label="取消"
-            variant="ghost"
-            onClick={() => setEditor(null)}
-          />
+          <Button label="取消" variant="ghost" onClick={() => setEditor(null)} />
           <Button
             label={change.busy ? "正在提交…" : submit}
             type="submit"
             form={`workspace-edit-${ui.instanceId}`}
-            isDisabled={blocked || !valid}
+            isDisabled={blocked || !valid || !canSave}
           />
         </>
       }
@@ -156,9 +146,7 @@ export function WorkspaceEditor({
               presentation="adaptive"
               controlClassName="touch-control"
             />
-            <p className="muted">
-              仅更新个人分类，所属 Session 和已打开页面的工作分组保持原样。
-            </p>
+            <p className="muted">仅更新个人分类，所属 Session 和已打开页面的工作分组保持原样。</p>
           </>
         ) : editor.kind === "metadata" && editor.action === "archive" ? (
           <p>
@@ -187,8 +175,7 @@ export function WorkspaceEditor({
                   value: row.id,
                   label:
                     row.name +
-                    ((sessions?.sessions.filter((s) => s.name === row.name)
-                      .length ?? 0) > 1
+                    ((sessions?.sessions.filter((s) => s.name === row.name).length ?? 0) > 1
                       ? ` · ${row.id.slice(0, 8)}`
                       : ""),
                 }))}
@@ -214,9 +201,7 @@ export function WorkspaceEditor({
                 <Selector
                   label="Agent preset"
                   value={editor.profile}
-                  options={[
-                    ...(defaults?.presets ?? [defaults?.profile ?? "default"]),
-                  ]}
+                  options={[...(defaults?.presets ?? [defaults?.profile ?? "default"])]}
                   onChange={(profile) => setEditor({ ...editor, profile })}
                   isDisabled={blocked}
                   presentation="adaptive"

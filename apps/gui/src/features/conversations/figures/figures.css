@@ -1,0 +1,210 @@
+.answer-range,
+.answer-compare,
+.answer-quiz {
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.answer-range {
+  padding: 0.95rem 1.2rem 1.75rem;
+  background: var(--app-surface);
+  border-radius: 1rem;
+}
+.answer-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  container-type: inline-size;
+}
+.answer-vector,
+.answer-metric {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.markdown-body .answer-range:has(+ .answer-compare[data-joined]) {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.markdown-body .answer-range + .answer-compare[data-joined] {
+  margin-block-start: 0;
+  padding: 0.6rem clamp(0.45rem, 2%, 1.2rem) 1.1rem;
+  background: var(--app-surface);
+  border-radius: 0 0 1rem 1rem;
+  column-gap: 0.5rem;
+}
+.answer-vector {
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+.answer-compare:has(.answer-vector) {
+  row-gap: 0.27rem;
+}
+.answer-metric b {
+  font-size: 1.35em;
+}
+.answer-vector svg {
+  display: block;
+  width: 100%;
+  max-width: 19rem;
+  margin-inline: auto;
+  color: var(--app-accent);
+}
+.answer-compare small,
+.answer-range small,
+.answer-quiz small,
+.answer-explanation {
+  color: var(--app-muted);
+  font-size: 0.9em;
+}
+.answer-quiz {
+  padding: 1.25rem;
+  background: var(--app-surface);
+  border-radius: 1rem;
+}
+.answer-quiz-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.answer-art,
+.answer-picture {
+  margin: 0;
+  min-width: 0;
+}
+.answer-picture > small {
+  display: block;
+  color: var(--app-muted);
+}
+.answer-raster {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  max-height: 25rem;
+  margin-inline: auto;
+}
+.answer-raster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+}
+.answer-enlarged img {
+  display: block;
+  min-width: 48rem;
+  max-width: none;
+}
+.answer-source {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--app-muted);
+  font-size: 0.9rem;
+}
+.answer-source details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.answer-source summary {
+  cursor: pointer;
+}
+.answer-art figcaption {
+  font-size: 0.93em;
+  color: var(--app-muted);
+  line-height: 1.6;
+}
+.answer-drawing {
+  background: #fff;
+  color: #191919;
+  border-radius: 1rem;
+  margin-block: 0.5rem;
+  overflow: hidden;
+}
+.answer-drawing svg {
+  width: 100%;
+  display: block;
+  max-height: 25rem;
+}
+.answer-enlarged {
+  overflow: auto;
+  max-height: calc(100dvh - 130px);
+  overscroll-behavior: contain;
+}
+.answer-enlarged svg {
+  max-height: none;
+  min-width: 48rem;
+}
+.answer-quiz-head strong {
+  font-size: 1.1em;
+}
+.answer-quiz-head span {
+  font-size: 0.9em;
+}
+.answer-question {
+  margin-block: 1.2rem;
+  scroll-margin-block-start: 0.75rem;
+}
+.answer-quiz details {
+  color: var(--app-muted);
+  font-size: 0.9rem;
+  margin-block: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.answer-quiz summary {
+  cursor: pointer;
+}
+.answer-quiz details div {
+  white-space: pre-wrap;
+}
+.answer-verdict {
+  scroll-margin-block: 0.5rem;
+}
+.answer-finish {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin-block-start: 0.4rem;
+}
+.answer-question > div {
+  min-width: 0;
+}
+.answer-explanation {
+  margin-block-start: 0.3rem;
+}
+.answer-question-title {
+  font-weight: 590;
+  margin-block-end: 0.33em;
+}
+.answer-option {
+  font-size: 1rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .answer-option {
+    display: flex;
+    align-items: center;
+    min-height: 2.65rem;
+  }
+}
+@container (max-width:24rem) {
+  .answer-vector {
+    font-size: 0.91rem;
+  }
+  .answer-vector small {
+    text-wrap: balance;
+  }
+}
+@container (max-width:16rem) {
+  .answer-vector,
+  .answer-metric {
+    grid-column: 1/-1;
+  }
+}

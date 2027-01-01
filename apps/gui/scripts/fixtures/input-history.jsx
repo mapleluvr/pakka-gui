@@ -255,6 +255,8 @@ const connection = {
           return {
             view: { configuration: { ref: target, current: {}, canConfigure: false }, presets: [] },
           };
+        case "generation-retry.read":
+          return probe.generation(c);
         case "primary-work.read": {
           if (probe.mode === "stale" && c.cursor) return result(c, "stale");
           if (probe.mode === "hold") {
@@ -324,7 +326,13 @@ function mount({ supported = true, theme = "light" } = {}) {
   root.render(
     <Theme theme={neutralTheme} mode={theme}>
       <Reader
-        bindings={{ ...connection, serviceFeatures: supported ? ["primary-work.read"] : [] }}
+        bindings={{
+          ...connection,
+          serviceFeatures: [
+            ...(supported ? ["primary-work.read"] : []),
+            ...(probe.generation ? ["generation-retry.read"] : []),
+          ],
+        }}
       />
     </Theme>,
   );

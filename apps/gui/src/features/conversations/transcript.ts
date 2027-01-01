@@ -4,7 +4,7 @@ import type {
   PocketPart,
   PocketSnapshot,
 } from "@pakka/protocol/pocket";
-import type { ConversationReference } from "@pakka/protocol/webui";
+import type { ConversationReference, GenerationRetryItem } from "@pakka/protocol/webui";
 
 type Call = Extract<PocketPart, { type: "toolCall" }>;
 export type ToolContent = {
@@ -39,14 +39,19 @@ export type IssueItem = Origin & {
   kind: "replyIssue";
   issue: ReplyIssue;
   order: number;
+  recovered?: boolean;
 };
 type IssueRow = IssueItem & { occurrences: IssueItem[] };
-type Body = Origin &
-  ({ kind: "message"; message: PocketMessage } | { kind: "display"; display: PocketDisplay });
+type Body = Origin & { interrupted?: boolean } & (
+    | { kind: "message"; message: PocketMessage }
+    | { kind: "display"; display: PocketDisplay }
+  );
+type Thought = { index: number; part: Extract<PocketPart, { type: "thinking" }> };
 export type Activity = Origin &
   (
     | { kind: "tool"; tool: ToolContent }
-    | { kind: "thought"; part: Extract<PocketPart, { type: "thinking" }> }
+    | { kind: "thought"; parts: Thought[] }
+    | { kind: "recovery"; generation: GenerationRetryItem }
   );
 export type ActivityGroup = Origin & {
   kind: "activity";
@@ -54,7 +59,7 @@ export type ActivityGroup = Origin & {
   attention?: boolean;
   matchCount?: number;
   label: string;
-  phase: "Done" | "Running" | "Failed" | "Stopped";
+  phase: "Done" | "Running" | "Failed" | "Stopped" | "Retrying" | "Unknown";
   failures: number;
   total: number;
 };
@@ -73,6 +78,7 @@ export function transcriptRows(
   entries: PocketSnapshot["entries"],
   live: PocketSnapshot["live"] | undefined,
   reference: ConversationReference,
+  retries: readonly GenerationRetryItem[] = [],
 ): TranscriptRow[] {
   let liveThinking = false;
   let order = 0;
@@ -126,6 +132,7 @@ export function transcriptRows(
       return;
     }
     // Preserve even intra-message boundaries between Commentary, activity and final text.
+    let run: Thought[] | undefined;
     let parts: PocketPart[] = [],
       first = 0;
     const flush = () => {
@@ -148,6 +155,7 @@ export function transcriptRows(
       if (part.type === "text" && !part.text.trim() && !part.contentReference) continue;
       if (origin.isLive) liveThinking = part.type === "thinking";
       if (part.type === "thinking" && !readableThought(part)) continue;
+      if (part.type !== "thinking") run = undefined;
       if (part.type === "text" || part.type === "image") {
         if (!parts.length) first = index;
         parts.push(part);
@@ -155,13 +163,20 @@ export function transcriptRows(
       }
       flush();
       if (part.type === "toolCall") tool(origin, part.id, part.name).declaration = part;
-      else
-        leaves.push({
-          ...origin,
-          key: `${origin.key}/thought/${index}`,
-          kind: "thought",
-          part,
-        });
+      else {
+        // A provider may emit several summaries for one stretch of thinking.
+        // Group only inside this message. Each original keeps its own position.
+        if (!run) {
+          run = [];
+          leaves.push({
+            ...origin,
+            key: `${origin.key}/thought/${index}`,
+            kind: "thought",
+            parts: run,
+          });
+        }
+        run.push({ index, part });
+      }
     }
     flush();
     finish();
@@ -191,7 +206,102 @@ export function transcriptRows(
   if (live?.message) message(live.message, liveOrigin);
   for (const t of live?.tools ?? [])
     tool({ ...liveOrigin, taskId: t.taskId }, t.callId, t.name).live = t;
+  insertRecoveries(leaves, entries, retries, reference.conversationId);
   return groupActivities(leaves, !!live?.busy, liveThinking, liveOrigin);
+}
+// Place the host's single generation summary at its own failed attempt. A
+// response can have no visible parts at all; in that case use its input, never
+// an unrelated neighbouring error or the current draft.
+function insertRecoveries(
+  leaves: (Body | ActivityItem)[],
+  history: PocketSnapshot["entries"],
+  retries: readonly GenerationRetryItem[],
+  source: string,
+) {
+  if (!retries.length) return;
+  const positions = new Map(history.map((e, n) => [e.id, n]));
+  const seen = new Set<string>();
+  for (const g of retries) {
+    if (seen.has(g.generationId)) continue;
+    seen.add(g.generationId);
+    // An ordinary first request already has its progress in the live rows.
+    // A synthetic recovery here would pin a second “Running” after the input.
+    if (
+      !g.retries &&
+      (g.state === "done" ||
+        (g.state === "running" &&
+          !g.actions.length &&
+          !g.reason &&
+          !g.truncated &&
+          g.attempts.every((a) => a.trigger === "initial" && a.state === "started" && !a.reason)))
+    )
+      continue;
+    const entries = new Map(g.attempts.filter((a) => a.entryId).map((a) => [a.entryId, a]));
+    let anchor = -1,
+      input = -1,
+      success = -1;
+    let anchorEntry: string | undefined;
+    for (const [i, leaf] of leaves.entries()) {
+      if (leaf.source !== source || !leaf.entryId) continue;
+      if (
+        leaf.entryId === g.inputEntryId &&
+        leaf.kind === "message" &&
+        leaf.message.role === "user"
+      )
+        input = i;
+      const a = entries.get(leaf.entryId);
+      if (!a) continue;
+      if (a.state === "done") {
+        if (success < 0) success = i;
+        continue;
+      }
+      if (leaf.kind === "message" && leaf.message.role === "assistant" && a.state !== "started")
+        leaf.interrupted = true;
+      if (leaf.kind === "replyIssue") leaf.recovered = true;
+      anchor = leaf.kind === "replyIssue" ? i : i + 1;
+      anchorEntry = leaf.entryId;
+    }
+    if (anchor < 0 && success >= 0) {
+      anchor = success;
+      anchorEntry = leaves[success]!.entryId;
+    }
+    if (anchor < 0) {
+      // Even a zero-part assistant entry is a valid location.
+      const empty = [...history]
+        .reverse()
+        .find((e) => (e.sourceConversationId ?? e.conversationId) === source && entries.has(e.id));
+      if (empty) {
+        anchorEntry = empty.id;
+        const pos = positions.get(empty.id)!;
+        anchor = leaves.findIndex(
+          (l) => l.isLive || (!!l.entryId && positions.get(l.entryId)! > pos),
+        );
+        if (anchor < 0) anchor = leaves.length;
+      }
+    }
+    if (anchor < 0 && input >= 0) {
+      anchor = input + 1;
+      while (anchor < leaves.length) {
+        const next = leaves[anchor]!;
+        if (
+          next.source !== source ||
+          next.kind === "message" ||
+          next.kind === "display" ||
+          next.kind === "replyIssue"
+        )
+          break;
+        anchor++;
+      }
+    }
+    if (anchor < 0) continue;
+    leaves.splice(anchor, 0, {
+      key: "retry/" + g.generationId,
+      kind: "recovery",
+      generation: g,
+      source,
+      entryId: anchorEntry ?? g.inputEntryId,
+    });
+  }
 }
 // Similarity only affects adjacent presentation. Each occurrence keeps its own
 // toolCallId or source entry and its own original-content authorization path.
@@ -223,12 +333,12 @@ function groupActivities(
     }
     const same = tail?.source === leaf.source;
     const last = tail?.kind === "activity" ? tail.items.at(-1) : undefined;
-    const stopped = last?.kind === "replyIssue" && last.issue.stopped;
+    const stopped = last?.kind === "replyIssue" && last.issue.stopped && !last.recovered;
     // Internal generation/execution task IDs do not divide a reading segment.
     // Each item retains its task and original-content identity after grouping.
     if (same && tail?.kind === "activity" && !stopped) {
       tail.items.push(leaf);
-    } else if (leaf.kind === "replyIssue") {
+    } else if (leaf.kind === "replyIssue" && !leaf.recovered) {
       if (same && tail?.kind === "replyIssue" && similar(fingerprint(tail), fingerprint(leaf))) {
         tail.occurrences.push(leaf);
       } else rows.push({ ...leaf, occurrences: [leaf] });
@@ -272,27 +382,42 @@ function activeAction(calls: Extract<Activity, { kind: "tool" }>[], liveThinking
 function summarize(row: ActivityGroup, active: boolean, liveThinking: boolean) {
   const calls = row.items.filter((x) => x.kind === "tool");
   const thoughts = row.items.filter((x) => x.kind === "thought").length;
-  const modelErrors = row.items.filter((x) => x.kind === "replyIssue" && !x.issue.stopped).length;
+  const records = row.items.filter((x) => x.kind === "recovery");
+  const retryCount = records.reduce((sum, x) => sum + x.generation.retries, 0);
+  const recovery =
+    records.find((x) => x.generation.state === "waiting" || x.generation.state === "running")
+      ?.generation ?? records.at(-1)?.generation;
+  const modelErrors = row.items.filter(
+    (x) => x.kind === "replyIssue" && !x.issue.stopped && !x.recovered,
+  ).length;
   const toolErrors = calls.filter((x) => x.tool.result?.isError).length;
   const last = row.items.at(-1);
-  const terminal = last?.kind === "replyIssue" ? last.issue : undefined;
-  const running = active && !terminal?.stopped;
+  const terminal = last?.kind === "replyIssue" && !last.recovered ? last.issue : undefined;
+  const running =
+    recovery?.state === "running" ||
+    (active && (!recovery || recovery.state === "done") && !terminal?.stopped);
   row.attention = toolErrors + modelErrors > 0;
   row.failures = toolErrors;
   row.total = row.items.length;
-  if (running) row.phase = "Running";
-  else if (terminal?.stopped) row.phase = "Stopped";
-  else if (terminal) row.phase = "Failed";
+  if (terminal && !running) row.phase = terminal.stopped ? "Stopped" : "Failed";
+  else if (recovery?.state === "waiting") row.phase = "Retrying";
+  else if (recovery?.state === "unknown") row.phase = "Unknown";
+  else if (recovery?.state === "failed" || recovery?.state === "exhausted") row.phase = "Failed";
+  else if (recovery?.state === "stopped") row.phase = "Stopped";
+  else if (running) row.phase = "Running";
   const counts: string[] = [];
   for (const [n, label] of [
-    [calls.length, "tool call"],
     [thoughts, "thought"],
+    [calls.length, "tool call"],
+    [retryCount, "retry"],
     [toolErrors, "tool error"],
     [modelErrors, "model error"],
   ] as const)
-    if (n) counts.push(`${n} ${label}${n === 1 ? "" : "s"}`);
-  if (running) counts.push(latestError(row.items) ?? activeAction(calls, liveThinking));
-  row.label = `${row.phase} (${counts.join(", ")})`;
+    if (n)
+      counts.push(`${n} ${label === "retry" && n > 1 ? "retries" : label + (n === 1 ? "" : "s")}`);
+  if (running && !recovery)
+    counts.push(latestError(row.items) ?? activeAction(calls, liveThinking));
+  row.label = row.phase + (counts.length ? ` (${counts.join(", ")})` : "");
 }
 function latestError(items: ActivityItem[]) {
   // Result order (parallel tools may finish in reverse), never declaration order.
@@ -352,7 +477,8 @@ export function preview(row: Body | ActivityItem): string {
     const { title, reason, http, hint, detail } = row.issue;
     return [title, reason, http && `HTTP ${http}`, hint, detail].filter(Boolean).join("\n");
   }
-  if (row.kind === "thought") return row.part.thinking;
+  if (row.kind === "recovery") return row.generation.reason ?? "";
+  if (row.kind === "thought") return row.parts.map(({ part }) => part.thinking).join("\n");
   if (row.kind === "display") return row.display.text;
   if (row.kind === "message") return messageText(row.message);
   return [

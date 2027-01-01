@@ -99,6 +99,7 @@ export function hitRow(rows: TranscriptRow[], hit: HistoryHit) {
   return rows.find((row) => {
     if (row.kind === "activity")
       return row.items.some((item) => {
+        if (item.kind === "recovery") return false;
         if (item.kind === "tool")
           return (
             (item.entryId === hit.entryId || item.tool.resultEntry === hit.entryId) &&
@@ -109,7 +110,10 @@ export function hitRow(rows: TranscriptRow[], hit: HistoryHit) {
         return (
           item.entryId === hit.entryId &&
           (item.kind === "thought"
-            ? hit.field === "thinking"
+            ? hit.field === "thinking" &&
+              (hit.messageIndex === undefined || item.messageIndex === hit.messageIndex) &&
+              (hit.partIndex === undefined ||
+                item.parts.some(({ index }) => index === hit.partIndex))
             : hit.field === "error" || hit.field === "stopReason")
         );
       });

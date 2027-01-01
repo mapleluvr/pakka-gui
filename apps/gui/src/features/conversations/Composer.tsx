@@ -29,6 +29,7 @@ import {
 } from "../../integrations/pakka/connection.js";
 import { exactModel, modelKey, modelSelectionProblem } from "./modelCatalog.js";
 import { ConversationModelPicker } from "./ConversationModelPicker.js";
+import { pairedDraftNode, workspaceOwner } from "../../integrations/pakka/workspace.js";
 import { dispatchExtensionCommand } from "../../integrations/pakka/extensions.js";
 import { useConversationConfiguration } from "./useConversationConfiguration.js";
 import { useExtensionCommand } from "./useExtensionCommand.js";
@@ -41,7 +42,7 @@ export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
   return (
     <ScopedComposer
       key={JSON.stringify([
-        props.connection.identity,
+        workspaceOwner(props.connection),
         props.connection.nodeId,
         props.connection.person.id,
         props.target.sessionId,
@@ -84,12 +85,23 @@ function ScopedComposer({
   const { workspaces } = useFleet();
   const key = useMemo(
     () => ({
-      nodeId: connection.nodeId ?? "same-origin",
+      nodeId: connection.nodeId
+        ? pairedDraftNode(connection.nodeId, connection.fingerprint)
+        : workspaceOwner(connection),
       personId: connection.person.id,
       sessionId: target.sessionId,
       conversationId: target.conversationId,
     }),
-    [connection.nodeId, connection.person.id, target.sessionId, target.conversationId],
+    [
+      connection.nodeId,
+      connection.hostId,
+      connection.fingerprint,
+      connection.sessionId,
+      connection.origin,
+      connection.person.id,
+      target.sessionId,
+      target.conversationId,
+    ],
   );
   const buffer = useMemo(() => draftBuffer(workspaces, key), [workspaces, key]);
   const subscribe = useCallback(
@@ -123,8 +135,8 @@ function ScopedComposer({
   const commandPending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const composerSignal = useMemo(
-    () => AbortSignal.any([ui.signal, connection.signal]),
-    [ui.signal, connection.signal],
+    () => requestSignal(ui.signal, connection),
+    [ui.signal, connection],
   );
   const busy = disabled || config.busy || delivery.busy || extensionCommand.busy || resolving;
   const configurable =
@@ -197,7 +209,14 @@ function ScopedComposer({
     }
   }
   async function submit(selectedMode: InputMode = mode) {
-    if (edit !== buffer.version() || buffer.needsAdoption() || materials.blocked()) return;
+    if (
+      disabled ||
+      connection.operationSignal?.aborted ||
+      edit !== buffer.version() ||
+      buffer.needsAdoption() ||
+      materials.blocked()
+    )
+      return;
     if (draft.trim() === "/model" && !delivery.pending && !extensionCommand.pending) {
       setPicker("model");
       return;
@@ -382,7 +401,7 @@ function ScopedComposer({
           <Button
             label="核对配置原请求"
             variant="ghost"
-            isDisabled={config.busy || config.pending === "unreadable"}
+            isDisabled={disabled || config.busy || config.pending === "unreadable"}
             onClick={() => {
               void config.reconcile();
             }}
@@ -429,7 +448,7 @@ function ScopedComposer({
             placement="above"
             icon={<ComposerIcon name="plus" />}
             items={[
-              ...materials.menu,
+              ...(disabled ? [] : materials.menu),
               ...(["prompt", "steer", "followUp"] as const).map((value) => ({
                 label: inputModeLabel[value],
                 description: inputModeDescription[value],
@@ -505,6 +524,7 @@ function ScopedComposer({
           <div className="composer-model-group">
             <button
               type="button"
+              disabled={disabled}
               className="toolbar-choice composer-model-control"
               onClick={() => setPicker("model")}
               data-empty={!selectedModel || undefined}
@@ -630,7 +650,7 @@ function ScopedComposer({
               <Button
                 label="核对命令原请求"
                 variant="ghost"
-                isDisabled={extensionCommand.busy}
+                isDisabled={disabled || extensionCommand.busy}
                 onClick={() => {
                   setError(null);
                   void extensionCommand.check().then((acceptedText) => {
@@ -692,7 +712,7 @@ function ScopedComposer({
           )}
         </section>
       )}
-      {picker === "model" && (
+      {!disabled && picker === "model" && (
         <ConversationModelPicker
           key={JSON.stringify(target)}
           currentModel={config.configuration?.current?.model}

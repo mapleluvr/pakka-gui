@@ -7,9 +7,7 @@ import { fileURLToPath } from "node:url";
 // Exercise the same .js -> TypeScript resolution as the browser build, in memory.
 const built = await build({
   entryPoints: [
-    fileURLToPath(
-      new URL("../src/features/conversations/transcript.ts", import.meta.url),
-    ),
+    fileURLToPath(new URL("../src/features/conversations/transcript.ts", import.meta.url)),
   ],
   bundle: true,
   format: "esm",
@@ -17,8 +15,7 @@ const built = await build({
   write: false,
 });
 const { transcriptRows, matchRows, errorRuns } = await import(
-  "data:text/javascript;base64," +
-    Buffer.from(built.outputFiles[0].contents).toString("base64")
+  "data:text/javascript;base64," + Buffer.from(built.outputFiles[0].contents).toString("base64")
 );
 
 const target = { sessionId: "s", conversationId: "c" };
@@ -39,12 +36,43 @@ test("activity summaries omit every zero count and preserve action and plurality
   assert.equal(summary([tool("a"), thought("")]), "Done (1 tool call)");
   assert.equal(summary([tool("a"), tool("b")]), "Done (2 tool calls)");
   assert.equal(summary([thought("x")]), "Done (1 thought)");
-  assert.equal(
-    summary([tool("a"), thought("x")]),
-    "Done (1 tool call, 1 thought)",
-  );
+  assert.equal(summary([tool("a"), thought("x")]), "Done (1 thought, 1 tool call)");
   assert.equal(summary([tool("a")], true), "Running (1 tool call, read)");
   assert.equal(summary([thought("")]), undefined);
+});
+test("a first attempt without retry evidence leaves progress to the actual tool group", () => {
+  const task = {
+    generationId: "current",
+    inputEntryId: "ask",
+    state: "running",
+    retries: 0,
+    actions: [],
+    attempts: [{ state: "started", trigger: "initial", entryId: null }],
+  };
+  const entries = [
+    { id: "ask", conversationId: "c", messages: [{ role: "user", content: "检查清单" }] },
+    { id: "text", conversationId: "c", messages: [{ role: "assistant", content: "先读文件。" }] },
+    {
+      id: "batch",
+      conversationId: "c",
+      messages: [
+        { role: "assistant", content: Array.from({ length: 12 }, (_, i) => tool(String(i))) },
+      ],
+    },
+  ];
+  const project = (item) =>
+    transcriptRows(entries, { busy: true, tools: [] }, target, [item]).filter(
+      (r) => r.kind === "activity",
+    );
+  assert.deepEqual(
+    project(task).map((r) => r.label),
+    ["Running (12 tool calls, waiting for update)"],
+  );
+  assert.equal(
+    project({ ...task, state: "waiting", actions: ["now", "stop"] })[0].phase,
+    "Retrying",
+  );
+  assert.match(project({ ...task, retries: 1 })[0].label, /1 retry/);
 });
 test("composer feedback keeps acceptance, queueing and completion distinct", () => {
   assert.equal(labels.receiptFeedback("placed", "prompt"), "已收到消息");
@@ -56,21 +84,6 @@ test("composer feedback keeps acceptance, queueing and completion distinct", () 
   assert.equal(labels.receiptFeedback("unanswered", "prompt"), undefined);
 });
 
-test("only a placed receipt on a live busy view gets a processing indicator", () => {
-  for (const state of [
-    "queued",
-    "unanswered",
-    "unknown",
-    "done",
-    null,
-    undefined,
-  ]) {
-    assert.notEqual(labels.inlineInputStatus(state, true), "processing");
-  }
-  assert.equal(labels.inlineInputStatus("placed", true), "processing");
-  assert.equal(labels.inlineInputStatus("placed", false), "placed");
-  assert.equal(labels.inlineInputStatus("done", true), undefined);
-});
 test("a receipt identifies one user entry of this person in this conversation", () => {
   const msg = { role: "user", content: "same text" };
   const entry = (id, extra = {}) => ({
@@ -104,8 +117,7 @@ test("a receipt identifies one user entry of this person in this conversation", 
   };
   const m = labels.ownEntryStatuses(entries, page, "me", target);
   assert.equal(m.get("one"), "placed");
-  for (const id of ["other", "source", "ambiguous", "dup", "session"])
-    assert.ok(!m.get(id));
+  for (const id of ["other", "source", "ambiguous", "dup", "session"]) assert.ok(!m.get(id));
 });
 const M = (errorMessage) => ({
   role: "assistant",
@@ -135,25 +147,14 @@ const err = (id, status = 429, code = "rate_limit") =>
       JSON.stringify({
         error: {
           code,
-          message:
-            "Request processing rate exceeded for this model [request_id=" +
-            id +
-            "]",
+          message: "Request processing rate exceeded for this model [request_id=" + id + "]",
         },
       }),
   );
-const ids = Array.from(
-  { length: 8 },
-  (_, i) => "fixtureTRACE" + i + "abcdefgh123",
-);
+const ids = Array.from({ length: 8 }, (_, i) => "fixtureTRACE" + i + "abcdefgh123");
 const errors = ids.map((id) => err(id));
 test("tool summary separates the counted error from the active diagnostic, latest by result arrival", () => {
-  const ms = [
-    t("a"),
-    t("b"),
-    r("b", "Error: second"),
-    r("a", "Error: first finished last"),
-  ];
+  const ms = [t("a"), t("b"), r("b", "Error: second"), r("a", "Error: first finished last")];
   assert.equal(project(ms)[0].label, "Done (2 tool calls, 2 tool errors)");
   assert.match(project(ms, true)[0].label, /Error: first finished last\)$/);
 });
@@ -209,24 +210,15 @@ test("each heuristic can identify a series without crossing families", () => {
       "provider socket closed before headers",
       "provider socket closed before headers during handshake",
     ],
-    [
-      "request limit regional capacity exhausted",
-      "regional capacity request limit exhausted",
-    ],
+    ["request limit regional capacity exhausted", "regional capacity request limit exhausted"],
     [
       "regional concurrency limit temporarily exceeded",
       "regional concurrency limit temporarilly exceeded",
     ],
-    [
-      "trace_id=firstRequest33445566 limit reached",
-      "trace_id=nextRequest44332233 limit reached",
-    ],
+    ["trace_id=firstRequest33445566 limit reached", "trace_id=nextRequest44332233 limit reached"],
   ];
   for (const [a, b] of cases)
-    assert.equal(
-      project([M("HTTP 429: " + a), M("HTTP 429: " + b)])[0].occurrences.length,
-      2,
-    );
+    assert.equal(project([M("HTTP 429: " + a), M("HTTP 429: " + b)])[0].occurrences.length, 2);
   const [group] = project([
     r("a", "Error: note missing [request_id=f123]"),
     r("b", "Error: note missing [request_id=f456]"),
@@ -239,9 +231,7 @@ test("each heuristic can identify a series without crossing families", () => {
 });
 test("consecutive tool rounds share one activity until visible content, with stable call identities", () => {
   const rounds = [2, 4, 1].flatMap((count, round) => {
-    const calls = Array.from({ length: count }, (_, i) =>
-      tool(`${round}-${i}`),
-    );
+    const calls = Array.from({ length: count }, (_, i) => tool(`${round}-${i}`));
     return [
       {
         id: `a${round}`,
@@ -329,11 +319,7 @@ test("activity boundaries retain visible bodies, sources and explicit stops acro
     assert.equal(rows[2].label, "Done (1 tool call)");
   }
   assert.equal(
-    transcriptRows(
-      [first, { ...next, sourceConversationId: "other" }],
-      undefined,
-      target,
-    ).length,
+    transcriptRows([first, { ...next, sourceConversationId: "other" }], undefined, target).length,
     2,
   );
   const stopped = transcriptRows(

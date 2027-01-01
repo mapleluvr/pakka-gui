@@ -417,12 +417,13 @@ function createRegistry(connection: PakkaConnection) {
   };
 }
 export type MaterialRegistry = ReturnType<typeof createRegistry>;
-const registries = new WeakMap<PakkaConnection, MaterialRegistry>();
+const registries = new WeakMap<object, MaterialRegistry>();
 export function registryFor(connection: PakkaConnection) {
-  let instance = registries.get(connection);
+  const key = connection.catalogueKey ?? connection;
+  let instance = registries.get(key);
   if (!instance) {
     instance = createRegistry(connection);
-    registries.set(connection, instance);
+    registries.set(key, instance);
   }
   return instance;
 }

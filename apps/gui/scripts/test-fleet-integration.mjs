@@ -998,3 +998,83 @@ test("observeConversation uses identity-bound host stream and reports an unexpec
     [target],
   );
 });
+
+test("hello revalidates the owner before interpreting a new server as a restart", async (t) => {
+  globalThis.location = new URL(origin);
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  globalThis.document = { cookie: "pakka_csrf=" + "c".repeat(43) };
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+    delete globalThis.document;
+    delete globalThis.window;
+    delete globalThis.location;
+  });
+  const { connectPakka } = await load("integrations/pakka/connection.ts");
+  for (const mode of ["server", "person", "host", "login", "cancelled"]) {
+    let cut = false;
+    const host = rpcHost(),
+      life = new AbortController();
+    const events = [];
+    globalThis.fetch = async (url, init) => {
+      const response = await host.request(null, "POST", new URL(url).pathname, init.body);
+      const data = JSON.parse(new TextDecoder().decode(response.bytes));
+      if (cut) {
+        data.serverId = "new";
+        if (mode === "person") data.result.person.id = "visitor";
+        if (mode === "host") data.result.nodeId = "node_" + "B".repeat(22);
+        if (mode === "login") data.result.sessionId = "changed";
+        if (mode === "cancelled") life.abort();
+      }
+      return Response.json(data);
+    };
+    try {
+      const c = await connectPakka(origin, life.signal, (_, restart) => events.push(!!restart));
+      cut = true;
+      await assert.rejects(c.workbench.request({ op: "hello" }, { signal: life.signal }));
+      assert.deepEqual(events, mode === "cancelled" ? [] : [mode === "server"], mode);
+    } finally {
+      life.abort();
+    }
+  }
+});
+test("reader ownership and cross-tab delivered-byte ceiling are independent of server replacement", async () => {
+  const { workspaceOwner, detachedWorkspace } = await load("integrations/pakka/workspace.ts");
+  const wire = {
+    origin,
+    person,
+    hostId: nodeId,
+    serverId: "boot",
+    sessionId: "abc",
+    identity: "id",
+    serviceFeatures: [],
+    hostBridge: {},
+    providerAccountFetch() {},
+  };
+  const local = detachedWorkspace(wire);
+  assert(local.operationSignal.aborted && !local.signal.aborted);
+  assert.equal(local.hostBridge, undefined);
+  assert.equal(local.providerAccountFetch, undefined);
+  await assert.rejects(local.workbench.request({ op: "submit" }));
+  assert.equal(workspaceOwner(wire), workspaceOwner({ ...wire, serverId: "new" }));
+  for (const change of [
+    { hostId: "B" },
+    { origin: "https://else.test" },
+    { person: { id: "visitor" } },
+    { sessionId: "other" },
+    { nodeId },
+  ])
+    assert.notEqual(workspaceOwner(wire), workspaceOwner({ ...wire, ...change }));
+  const { delivered } = await load("features/conversations/delivered.ts");
+  const a = delivered(),
+    b = delivered();
+  a.register("only", "reader A");
+  assert.equal(b.get().size, 0);
+  for (let i = 0; i < 60; i++) b.register(String(i), "b".repeat(96000));
+  assert.equal(a.get().size, 0);
+  assert(b.get().size <= 44 && b.get().has("59"));
+  for (let i = 0; i < 270; i++) b.register("small:" + i, "1");
+  assert.equal(b.get().size, 256);
+  b.dispose();
+  assert.equal(b.get().size, 0);
+});

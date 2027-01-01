@@ -15,6 +15,7 @@ import {
 } from "@pakka/protocol/extensions";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import { viewHref } from "../../host/links.js";
+import { presentations } from "../../features/conversations/figures/presentations.js";
 import { registryFor } from "../../features/materials/registry.js";
 import { createConversationChecks, type ConversationChecks } from "./admission.js";
 import type { EntryItem, UiRegistry } from "../../host/registry.js";
@@ -333,6 +334,9 @@ export function attachPakkaExtensions(
         ...(scope ? { resource: conversationResource(scope.target) } : {}),
         release,
       });
+      if (!scope && requirement.api === 2) {
+        presentations(connection).register(row.manifest.id, module.answerFigures, active);
+      }
       publications.set(row.manifest.id, row.generation);
     } catch (reason) {
       release();

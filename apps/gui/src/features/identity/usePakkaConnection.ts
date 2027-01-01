@@ -12,6 +12,8 @@ export function usePakkaConnection(enabled = true) {
   const [connection, setConnection] = useState<PakkaConnection | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retaining, retain] = useState(false);
+  const [replacement, replace] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const current = useRef<PakkaConnection | null>(null);
   const admitting = useRef(false);
@@ -20,6 +22,8 @@ export function usePakkaConnection(enabled = true) {
     async (credential?: LoginCredential): Promise<boolean> => {
       if (!enabled || admitting.current) return false;
       admitting.current = true;
+      if (credential) retain(false);
+      else if (current.current) retain(true);
       setBusy(true);
       setError(null);
       controller.current?.abort();
@@ -28,24 +32,18 @@ export function usePakkaConnection(enabled = true) {
       const lifetime = new AbortController();
       controller.current = lifetime;
       try {
-        if (credential)
-          await exchangeCredential(
-            location.origin,
-            credential,
-            lifetime.signal,
-          );
-        const next = await connectPakka(
-          location.origin,
-          lifetime.signal,
-          (message) => {
-            if (!mounted.current || controller.current !== lifetime) return;
-            lifetime.abort();
-            current.current = null;
-            setConnection(null);
-            setError(message ?? "登录已失效，请重新登录 Pakka。");
-          },
-        );
+        if (credential) await exchangeCredential(location.origin, credential, lifetime.signal);
+        const next = await connectPakka(location.origin, lifetime.signal, (message, restart) => {
+          if (!mounted.current || controller.current !== lifetime) return;
+          retain(!!restart);
+          lifetime.abort();
+          if (restart) replace((v) => v + 1);
+          current.current = null;
+          setConnection(null);
+          setError(message ?? "登录已失效，请重新登录 Pakka。");
+        });
         if (!mounted.current || lifetime.signal.aborted) return false;
+        retain(false);
         current.current = next;
         setConnection(next);
         return true;
@@ -54,10 +52,13 @@ export function usePakkaConnection(enabled = true) {
           if (
             reason instanceof PocketRemoteError &&
             !credential &&
-            reason.code === "UNAUTHORIZED"
-          )
+            ["UNAUTHORIZED", "UNAUTHENTICATED", "FORBIDDEN", "HTTP_401", "HTTP_403"].includes(
+              reason.code,
+            )
+          ) {
+            retain(false);
             setError(null);
-          else if (
+          } else if (
             reason instanceof PocketRemoteError &&
             !credential &&
             reason.code === "UNKNOWN"
@@ -78,6 +79,7 @@ export function usePakkaConnection(enabled = true) {
     admitting.current = true;
     setBusy(true);
     setError(null);
+    retain(false);
     const previous = current.current;
     current.current = null;
     setConnection(null);
@@ -85,13 +87,9 @@ export function usePakkaConnection(enabled = true) {
     const request = new AbortController();
     controller.current = request;
     try {
-      await previous.workbench.request(
-        { op: "session.logout" },
-        { signal: request.signal },
-      );
+      await previous.workbench.request({ op: "session.logout" }, { signal: request.signal });
     } catch (reason) {
-      if (mounted.current)
-        setError(`界面已断开，服务端退出尚未确认。${describeFailure(reason)}`);
+      if (mounted.current) setError(`界面已断开，服务端退出尚未确认。${describeFailure(reason)}`);
     } finally {
       admitting.current = false;
       if (mounted.current) setBusy(false);
@@ -100,13 +98,34 @@ export function usePakkaConnection(enabled = true) {
   useEffect(() => {
     mounted.current = true;
     if (enabled) void login();
-    else { current.current=null;setConnection(null);setError(null); }
+    else {
+      retain(false);
+      current.current = null;
+      setConnection(null);
+      setError(null);
+    }
     return () => {
       mounted.current = false;
       controller.current?.abort();
     };
-  }, [enabled,login]);
-  return { connection, busy, error, login, logout };
+  }, [enabled, login]);
+  useEffect(() => {
+    if (!enabled || !replacement) return;
+    void login();
+  }, [enabled, replacement, login]);
+  useEffect(() => {
+    if (!enabled || !retaining || busy) return;
+    const retry = () => {
+      if (!document.hidden) void login();
+    };
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [enabled, retaining, busy, login]);
+  return { connection, busy, error, login, logout, retaining };
 }
 
 export function takeLoginCredential(): LoginCredential | undefined {

@@ -1,10 +1,11 @@
 import { useOutcomeRecovery } from "../../integrations/pakka/useOutcomeRecovery.js";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { DraftBuffer } from "../fleet/drafts.js";
 import { receiptFeedback } from "./input-labels.js";
 import { PocketRemoteError, type AgentRef, type PocketInputReceipt } from "@pakka/client/pocket";
 import { decodeOriginalConversationInput } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
+import { workspaceOwner } from "../../integrations/pakka/workspace.js";
 import { readPending, claimPending, clearPending } from "../../integrations/pakka/pending.js";
 import {
   describeFailure,
@@ -20,6 +21,7 @@ type OriginalInput = {
   /** Older local records can lack this field; never infer their original incarnation. */
   target?: AgentRef;
   receiptId?: string;
+  source?: string;
 };
 type Pending = OriginalInput | "unreadable" | null;
 function decodeOriginalInput(value: unknown): OriginalInput {
@@ -44,9 +46,6 @@ function decodeOriginalInput(value: unknown): OriginalInput {
   }
   return value as OriginalInput;
 }
-function restore(key: string): Pending {
-  return readPending(key, decodeOriginalInput);
-}
 /** Transport abort or view cleanup never reissues a message. Unresolved requests remain blocked. */
 export function useConversationInput(
   ui: UiContext,
@@ -62,6 +61,16 @@ export function useConversationInput(
     target.sessionId,
     target.conversationId,
   ]);
+  const owner = workspaceOwner(connection);
+  function decode(value: unknown) {
+    const original = decodeOriginalInput(value);
+    if (original.source ? original.source !== owner : !connection.nodeId && !!connection.hostId)
+      throw Error("原请求来源尚未核实");
+    return original;
+  }
+  function restore(id: string): Pending {
+    return readPending(id, decode);
+  }
   const [pending, setPending] = useState<Pending>(() => restore(key));
 
   useLayoutEffect(() => {
@@ -83,10 +92,23 @@ export function useConversationInput(
       window.clearTimeout(unlock);
     };
   }, [feedback]);
-  const admission = useRef(false);
-  const alive = () => !ui.signal.aborted && !connection.signal.aborted;
+  // The editor survives a replaced wire; an old lookup may never settle.
+  // Re-open only the lookup slot, not the reservation for the effect.
+  const admission = useMemo(() => ({ current: false, retired: false }), [connection, key, ui]);
+  useLayoutEffect(() => {
+    admission.retired = false;
+    setPending(restore(key));
+    setActivity(null);
+    return () => {
+      admission.retired = true;
+    };
+  }, [admission, key]);
+  const alive = () =>
+    !admission.retired &&
+    !ui.signal.aborted &&
+    !(connection.operationSignal ?? connection.signal).aborted;
   function release(requestId: string) {
-    const remaining = clearPending(key, requestId, decodeOriginalInput);
+    const remaining = clearPending(key, requestId, decode);
     if (alive()) setPending(remaining);
   }
   function accept(result: PocketInputReceipt, original: OriginalInput) {
@@ -150,9 +172,10 @@ export function useConversationInput(
       text,
       mode,
       target: ref,
+      source: workspaceOwner(connection),
     };
     try {
-      const reserved = claimPending(key, original, decodeOriginalInput);
+      const reserved = claimPending(key, original, decode);
       setPending(reserved);
       if (reserved === "unreadable" || reserved.requestId !== original.requestId) return false;
       buffer?.submitted(original.requestId);
@@ -170,7 +193,7 @@ export function useConversationInput(
       if (result.kind !== "receipt") throw new Error("提交回执未得到确认。");
       return accept(result.receipt, original) && alive();
     } catch (reason) {
-      if (reason instanceof PocketRemoteError && reason.outcome === "denied") {
+      if (alive() && reason instanceof PocketRemoteError && reason.outcome === "denied") {
         try {
           release(original.requestId);
         } catch {
@@ -216,6 +239,13 @@ export function useConversationInput(
         if (result.kind !== "receipt") throw new Error("未收到原请求回执。");
         accept(result.receipt, original);
       } else if (original.target) {
+        if (
+          original.target.sessionId !== target.sessionId ||
+          original.target.conversationId !== target.conversationId
+        ) {
+          setError("当前对话与原请求不符，暂时无法核对。");
+          return;
+        }
         const result = await connection.services.request(
           {
             op: "input.lookup",

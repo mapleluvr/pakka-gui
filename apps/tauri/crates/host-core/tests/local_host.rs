@@ -185,15 +185,18 @@ fn registry_deduplicates_and_persists_hidden_builtins_without_deleting_home() {
     p.builtin = true;
     let mut r = LocalRegistry::open(dir.path().join("app"), vec![p.clone(), p.clone()]).unwrap();
     assert_eq!(r.profiles().len(), 1);
-    assert!(r
-        .save_profile(None, "Duplicate".into(), p.pakka_home.clone())
-        .is_err());
+    assert!(
+        r.save_profile(None, "Duplicate".into(), p.pakka_home.clone())
+            .is_err()
+    );
     r.remove("test").unwrap();
     drop(r);
-    assert!(LocalRegistry::open(dir.path().join("app"), vec![p])
-        .unwrap()
-        .profiles()
-        .is_empty());
+    assert!(
+        LocalRegistry::open(dir.path().join("app"), vec![p])
+            .unwrap()
+            .profiles()
+            .is_empty()
+    );
     assert!(home.exists());
     assert!(validate_path(Path::new("relative")).is_err());
     assert!(validate_path(&dir.path().join("bad\npath")).is_err());
@@ -207,21 +210,46 @@ fn control_file_rejects_link_or_reparse_components_and_non_private_files() {
         &target.join("active.json"),
         json!({"port":12345,"secret":"x".repeat(43)}),
     );
-    assert!(read_control(&target.join("active.json")).is_err());
+    let file = target.join("active.json");
     let link = dir.path().join("link");
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-        assert!(read_control(&target.join("active.json")).is_err());
-        fs::set_permissions(
-            target.join("active.json"),
-            fs::Permissions::from_mode(0o600),
-        )
-        .unwrap();
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(read_control(&file).is_err());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         symlink(&target, &link).unwrap();
     }
     #[cfg(windows)]
     {
+        // A private TEMP can already satisfy the policy. Model an extra
+        // allow ACE with the null SID (no real principal) on this fixture only.
+        for private in [false, true] {
+            let script = r#"
+                $ErrorActionPreference = 'Stop'
+                $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                $acl = [Security.AccessControl.FileSecurity]::new()
+                $acl.SetOwner($me)
+                $acl.SetAccessRuleProtection($true, $false)
+                $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($me, 'FullControl', 'Allow'))
+                if ($env:PAKKA_TEST_PRIVATE -eq 'false') {
+                    $sid = [Security.Principal.SecurityIdentifier]::new('S-1-0-0')
+                    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'Read', 'Allow'))
+                }
+                $file = [IO.FileInfo]::new($env:PAKKA_TEST_CONTROL)
+                [IO.FileSystemAclExtensions]::SetAccessControl($file, $acl)
+            "#;
+            assert!(
+                std::process::Command::new("pwsh")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", script])
+                    .env("PAKKA_TEST_CONTROL", &file)
+                    .env("PAKKA_TEST_PRIVATE", private.to_string())
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert_eq!(read_control(&file).is_ok(), private);
+        }
         let status = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .arg(&link)
@@ -230,6 +258,7 @@ fn control_file_rejects_link_or_reparse_components_and_non_private_files() {
             .unwrap();
         assert!(status.success());
     }
+    assert!(read_control(&file).is_ok());
     assert!(read_control(&link.join("active.json")).is_err());
 }
 

@@ -2,7 +2,13 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { PocketSnapshot } from "@pakka/protocol/pocket";
 import type { EntryRef } from "./notebook/source-actions.js";
 import { PocketRemoteError } from "@pakka/client/pocket";
-import type { ConversationInputHistory, WebUiResults } from "@pakka/protocol/webui";
+import { supported, sameTarget } from "./retry/service.js";
+import { RetryTrace, generationState } from "./retry/RetryControls.js";
+import type {
+  ConversationInputHistory,
+  WebUiResults,
+  GenerationRetryItem,
+} from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
 import {
   describeFailure,
@@ -45,7 +51,7 @@ const conditions: Record<Found["eligibility"]["reason"], string> = {
   "local-refusal": "主机在发送前拒绝了这次尝试。",
   "input-limit": "输入超限，当前不能直接继续。",
   "route-changed": "模型路由已变化。",
-  unresolved: "尚不能确认上次尝试的结果。",
+  unresolved: "有尝试仍缺少结算证据，后续回复不会改变这条记录。",
   queue: "对话中有输入在排队，未指明是哪条输入。",
   active: "对话中有工作正在进行，未指明是哪项工作。",
   stale: "工作位置已变化。",
@@ -163,7 +169,7 @@ export function WorkInspection({
   return (
     <section className="work-inspection" aria-label="工作记录" ref={region} tabIndex={-1}>
       <header>
-        <strong>工作记录 · {inputStatus[item.receipt.status]}</strong>
+        <strong>工作记录 · 原回执：{inputStatus[item.receipt.status]}</strong>
         <button
           type="button"
           className="reader-action input-refresh"
@@ -187,6 +193,9 @@ export function WorkInspection({
       {loaded && "message" in loaded && <p role="status">{loaded.message}</p>}
       {page && (
         <>
+          {supported(connection) && (
+            <WorkRetries ui={ui} connection={connection} page={page} item={item} />
+          )}
           <WorkEvidence
             page={page}
             status={item.receipt.status}
@@ -214,6 +223,81 @@ export function WorkInspection({
         </>
       )}
     </section>
+  );
+}
+
+// Work inspection is anchored by the original receipt. Retry records are read
+// through today's binding, then joined only on the same input, work and owner.
+function WorkRetries({
+  ui,
+  connection,
+  item,
+  page,
+}: {
+  ui: UiContext;
+  connection: PakkaConnection;
+  item: Row;
+  page: Found;
+}) {
+  const [data, setData] = useState<
+    { items: readonly GenerationRetryItem[]; partial: boolean } | "failed"
+  >();
+  const { receipt } = item;
+  useEffect(() => {
+    const c = new AbortController();
+    const signal = AbortSignal.any([
+      c.signal,
+      requestSignal(ui.signal, connection),
+      AbortSignal.timeout(8000),
+    ]);
+    const { sessionId, conversationId } = receipt.target;
+    async function read() {
+      const { resolution } = await connection.services.request(
+        { op: "resource.resolve", reference: { kind: "conversation", sessionId, conversationId } },
+        { signal },
+      );
+      if (
+        resolution.status !== "loaded" ||
+        resolution.target.sessionId !== sessionId ||
+        resolution.target.conversationId !== conversationId
+      )
+        throw Error("Unavailable");
+      const result = await connection.services.request(
+        { op: "generation-retry.read", target: resolution.target, entryIds: [page.entryId] },
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (!sameTarget(result.target, resolution.target)) throw Error("Wrong conversation");
+      setData({
+        items: result.items.filter(
+          (g) =>
+            g.workId === page.workId &&
+            g.inputEntryId === page.entryId &&
+            g.receiptId === receipt.id,
+        ),
+        partial: result.truncated,
+      });
+    }
+    void read().catch(() => {
+      if (!c.signal.aborted) setData("failed");
+    });
+    return () => c.abort();
+  }, [connection, ui, receipt.id, receipt.target.sessionId, receipt.target.conversationId, page]);
+  if (!data) return null;
+  if (data === "failed") return <p className="muted">暂时无法核对生成重试。仍可查看原工作记录。</p>;
+  if (!data.items.length && !data.partial) return null;
+  const count = data.items.reduce((n, i) => n + i.retries, 0);
+  return (
+    <details className="panel-details work-retries">
+      <summary>
+        生成记录{count ? " · 重试 " + count + " 次" : ""}
+        {data.partial ? "（部分）" : ""}
+        {data.items.length === 1 && " · " + generationState[data.items[0]!.state]}
+      </summary>
+      {data.items.map((item) => (
+        <RetryTrace key={item.generationId} item={item} />
+      ))}
+    </details>
   );
 }
 
@@ -309,9 +393,9 @@ function WorkEvidence({
       <div className="work-summary" role="status">
         <strong>
           {page.unresolved
-            ? "结果未决"
+            ? "工作记录中有尝试结果未决"
             : conversationLimit
-              ? "本条输入 · " + inputStatus[status]
+              ? "原输入回执 · " + inputStatus[status]
               : conditions[reason]}
         </strong>
         {page.unresolved && (

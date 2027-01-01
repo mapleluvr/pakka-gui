@@ -1,0 +1,110 @@
+.retry-state {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0 0 8px 30px;
+  overflow-wrap: anywhere;
+}
+.retry-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.retry-description {
+  font-size: 0.94rem;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.retry-trace,
+.retry-batch {
+  margin-block: 2px;
+  color: var(--app-muted);
+  overflow-wrap: anywhere;
+}
+.retry-trace ol {
+  margin-block: 8px;
+  padding-inline-start: 1.4rem;
+}
+.retry-trace li + li {
+  margin-top: 4px;
+}
+.retry-trace li {
+  line-height: 1.55;
+}
+.retry-batch > .retry-trace {
+  margin-inline-start: 12px;
+}
+.retry-trace summary,
+.retry-batch > summary {
+  display: list-item;
+  cursor: pointer;
+  padding-block: 8px;
+  list-style: revert;
+}
+.retry-trace > summary,
+.retry-batch > summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  line-height: 1.5;
+  list-style: none;
+}
+.retry-trace .retry-identities {
+  color: var(--app-muted);
+  font-size: 0.9em;
+}
+.retry-trace .retry-diagnostic .reply-issue {
+  margin-block: 6px;
+}
+.retry-trace .identifier {
+  margin-block: 5px;
+}
+.retry-trace small {
+  display: block;
+  color: var(--app-muted);
+}
+.retry-tabs,
+.retry-options,
+.retry-buttons {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.retry-settings.flow {
+  gap: 12px;
+}
+.retry-source {
+  display: inline-block;
+}
+.retry-state small {
+  line-height: 1.55;
+}
+.retry-settings [role="status"] {
+  line-height: 1.5;
+}
+.retry-buttons {
+  gap: 4px;
+}
+.retry-tabs {
+  margin-bottom: 14px;
+}
+.retry-settings {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.retry-options:empty {
+  display: none;
+}
+.retry-options > div {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.retry-settings p,
+.retry-options small {
+  line-height: 1.55;
+  margin: 0;
+}

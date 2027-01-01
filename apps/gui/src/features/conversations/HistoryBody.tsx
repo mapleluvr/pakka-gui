@@ -1,15 +1,17 @@
+import type { AgentRef } from "@pakka/client/pocket";
 import { LocatedContent } from "./notebook/LocatedContent.js";
 import { sourceActions, type EntryRef, type SourceAction } from "./notebook/source-actions.js";
 import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { RecordSearch, FocusQuote } from "./RecordSearch.js";
+import type { ReadingReturn } from "./retained-history.js";
 import { useRecordPages } from "./useRecordPages.js";
 import { dateLabel, rowTime, timeLabel } from "./record-pages.js";
 import { Button } from "@astryxdesign/core/Button";
 import "./records.css";
 import type { ConversationInputHistory } from "@pakka/protocol/webui";
-import { inlineInputStatus, inputStatus, ownEntryStatuses } from "./input-labels.js";
+import { ownEntryStatuses } from "./input-labels.js";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
-import { MoreIcon, ReadingIcon } from "./ReadingIcons.js";
+import { MoreIcon } from "./ReadingIcons.js";
 
 import type { PocketSnapshot } from "@pakka/protocol/pocket";
 import { TextContent, type ContentBindings } from "./TextContent.js";
@@ -18,6 +20,7 @@ import { ReplyIssueCard } from "./ReplyIssueCard.js";
 import { ActivityStrip } from "./ActivityStrip.js";
 import { MessageBody } from "./ToolCard.js";
 
+import { PictureSources } from "./figures/pictures.js";
 import { TranscriptWindow } from "./TranscriptWindow.js";
 
 export function HistoryBody({
@@ -25,11 +28,15 @@ export function HistoryBody({
   located,
   clearLocated,
   entries: recent,
+  paintTail,
+  recovery,
   boundary,
   exitOlder,
   canStart,
   inputs,
   processingLive,
+  retryTarget,
+  connected,
   live,
   onFork,
   scroll,
@@ -39,6 +46,8 @@ export function HistoryBody({
   ...bindings
 }: ContentBindings & {
   followRevision: number;
+  paintTail(needed: boolean): void;
+  recovery: ReadingReturn;
   scroll: RefObject<HTMLElement | null>;
   controls?: HTMLElement | null;
   searchTarget?: HTMLElement | null;
@@ -51,11 +60,25 @@ export function HistoryBody({
   canStart: boolean;
   inputs: ConversationInputHistory | null;
   processingLive: boolean;
+  retryTarget?: AgentRef;
+  connected?: boolean;
   live?: PocketSnapshot["live"];
   onFork?(entryId: string): void;
 }) {
+  const paused = bindings.connection.operationSignal?.aborted;
   const [searchOpen, setSearchOpen] = useState(false);
-  const records = useRecordPages(bindings, recent, boundary, live, followRevision, located, scroll);
+  const records = useRecordPages(
+    bindings,
+    recent,
+    boundary,
+    live,
+    followRevision,
+    located,
+    scroll,
+    recovery,
+    retryTarget,
+    connected,
+  );
   const { page, rows, mark } = records;
   const entries = page.entries;
   useLayoutEffect(() => {
@@ -120,19 +143,7 @@ export function HistoryBody({
         : null,
     [located, rows],
   );
-  function turn(direction: "older" | "newer") {
-    const pending = records.busy === direction;
-    return (
-      <div className={"history-" + direction}>
-        <Button
-          variant="ghost"
-          label={pending ? "取消读取" : direction === "older" ? "载入更早记录" : "载入后续记录"}
-          isDisabled={!!records.busy && !pending}
-          onClick={() => (pending ? records.stop() : void records.extend(direction))}
-        />
-      </div>
-    );
-  }
+  const readingOlder = records.busy === "older";
   return (
     <div className="transcript">
       {searchTarget && (
@@ -144,7 +155,29 @@ export function HistoryBody({
           toggle={setSearchOpen}
         />
       )}
-      {page.older && turn("older")}
+      {page.older && (
+        <div className="history-older">
+          <Button
+            variant="ghost"
+            label={paused ? "更早记录尚未载入" : readingOlder ? "取消读取" : "载入更早记录"}
+            isDisabled={paused || (!!records.busy && !readingOlder)}
+            onClick={() => (readingOlder ? records.stop() : void records.extend("older"))}
+          />
+        </div>
+      )}
+      {!paused && (records.retry.stale || records.retry.snapshot.partial) && (
+        <div className="record-note" role="status">
+          {records.retry.stale
+            ? "暂时无法核对生成重试，已显示的记录可能有变化。"
+            : "部分生成记录尚未显示。"}
+          <Button
+            label="核对重试记录"
+            variant="ghost"
+            isDisabled={records.retry.checking}
+            onClick={records.retry.refresh}
+          />
+        </div>
+      )}
       {records.notice && <p role="status">{records.notice}</p>}
       {page.gaps > 0 && <p className="record-note">此段有 {page.gaps} 条记录未能完整显示。</p>}
       {!rows.length && canStart && followRevision === 0 && (
@@ -157,149 +190,178 @@ export function HistoryBody({
       <span className="visually-hidden" role="status">
         {streaming && "助手正在回复"}
       </span>
-      <TranscriptWindow
-        locateKey={destination}
-        searchOpen={searchOpen}
-        capture={records.capture}
-        move={records.move}
-        back={mark ? records.restore : undefined}
-        latest={exitOlder ?? (records.detached || mark ? records.reset : undefined)}
-        followRevision={followRevision}
-        scroll={scroll}
-        controls={controls}
-        rows={rows}
-        render={(row) => {
-          const when = dates.get(row.key);
-          const clock = when ? (
-            <time
-              className="record-time"
-              dateTime={new Date(when.timestamp).toISOString()}
-              title={new Date(when.timestamp).toLocaleString()}
-            >
-              {when.time}
-            </time>
-          ) : null;
-          const status =
-            row.kind === "message" &&
-            row.message.role === "user" &&
-            row.source === bindings.conversation.conversationId &&
-            row.entryId
-              ? statusByEntry.get(row.entryId)
-              : null;
-          const userLabel = status ? "你" : "用户";
-          const signal = inlineInputStatus(status, processingLive);
-          const forkMenu = (
-            entryId?: string,
-            sourceItems: ReturnType<typeof sourceActions> = [],
-          ) =>
-            (onFork && entryId) || sourceItems.length ? (
-              <MoreMenu
-                label="消息操作"
-                icon={<MoreIcon />}
-                alignment="end"
-                items={[
-                  ...sourceItems,
-                  ...(onFork && entryId
-                    ? [{ label: "从这里分叉", onClick: () => onFork(entryId) }]
-                    : []),
-                ]}
-              />
-            ) : undefined;
-          const menu = forkMenu(
-            row.entryId,
-            row.kind === "message"
-              ? sourceActions(row.message, bindings.conversation, onSource)
-              : [],
-          );
-          return (
-            <section className="history-entry" data-live={row.isLive || undefined}>
-              {when?.date && <div className="record-date">{when.date}</div>}
-              {mark?.key === row.key && (
-                <FocusQuote key={JSON.stringify(mark)} item={mark} bindings={bindings} />
-              )}
-              {row.kind !== "message" && clock}
-              {located && destination === row.key && (
-                <LocatedContent
-                  key={located.content.id}
-                  source={located}
-                  bindings={bindings}
-                  back={clearLocated}
+      <PictureSources entries={entries} bindings={bindings}>
+        <TranscriptWindow
+          locateKey={destination}
+          opportunity={
+            !records.retry.stale && records.retry.snapshot.current?.actions.length
+              ? records.retry.snapshot.current.generationId
+              : undefined
+          }
+          searchOpen={searchOpen}
+          onViewport={(pinned, nearTail, id) => {
+            records.viewport(pinned, id);
+            paintTail(!records.detached && nearTail);
+          }}
+          approach={records.approach}
+          capture={records.capture}
+          move={records.move}
+          back={mark ? records.restore : undefined}
+          latest={exitOlder ?? (records.detached || mark ? records.reset : undefined)}
+          followRevision={followRevision}
+          scroll={scroll}
+          controls={controls}
+          rows={rows}
+          render={(row) => {
+            const when = dates.get(row.key);
+            const clock = when ? (
+              <time
+                className="record-time"
+                dateTime={new Date(when.timestamp).toISOString()}
+                title={new Date(when.timestamp).toLocaleString()}
+              >
+                {when.time}
+              </time>
+            ) : null;
+            const status =
+              row.kind === "message" &&
+              row.message.role === "user" &&
+              row.source === bindings.conversation.conversationId &&
+              row.entryId
+                ? statusByEntry.get(row.entryId)
+                : null;
+            const userLabel = status ? bindings.connection.person.name?.trim() || "用户" : "用户";
+            const forkMenu = (
+              entryId?: string,
+              sourceItems: ReturnType<typeof sourceActions> = [],
+            ) =>
+              (onFork && entryId) || sourceItems.length ? (
+                <MoreMenu
+                  label="消息操作"
+                  icon={<MoreIcon />}
+                  alignment="end"
+                  items={[
+                    ...sourceItems,
+                    ...(onFork && entryId
+                      ? [{ label: "从这里分叉", onClick: () => onFork(entryId) }]
+                      : []),
+                  ]}
                 />
-              )}
-              {row.source !== bindings.conversation.conversationId && (
-                <p className="muted identifier">来自分叉源 Conversation {row.source}</p>
-              )}
-              {row.kind === "replyIssue" && (
-                <ErrorRun
-                  items={row.occurrences}
-                  render={(item) =>
-                    item.kind === "replyIssue" && (
-                      <ReplyIssueCard
-                        issue={item.issue}
-                        identity={item.key}
-                        actions={forkMenu(item.entryId)}
-                        {...bindings}
-                      />
-                    )
-                  }
-                />
-              )}
-              {row.kind === "activity" && (
-                <ActivityStrip
-                  group={row}
-                  onSource={onSource}
-                  onFork={onFork}
-                  filtering={false}
-                  {...bindings}
-                />
-              )}
-              {row.kind === "display" && (
-                <div className="message display">
-                  <TextContent
-                    compact
-                    extraActions={menu}
-                    text={row.display.text}
-                    reference={row.display.contentReference}
-                    {...bindings}
+              ) : undefined;
+            const menu = forkMenu(
+              row.entryId,
+              row.kind === "message"
+                ? sourceActions(row.message, bindings.conversation, onSource)
+                : [],
+            );
+            return (
+              <section className="history-entry" data-live={row.isLive || undefined}>
+                {when?.date && <div className="record-date">{when.date}</div>}
+                {mark?.key === row.key && (
+                  <FocusQuote key={JSON.stringify(mark)} item={mark} bindings={bindings} />
+                )}
+                {row.kind !== "message" && clock}
+                {located && destination === row.key && (
+                  <LocatedContent
+                    key={located.content.id}
+                    source={located}
+                    bindings={bindings}
+                    back={clearLocated}
                   />
-                </div>
-              )}
-              {row.kind === "message" && (
-                <div
-                  className={`message message-${row.message.role}`}
-                  data-streaming={row.key === streaming || undefined}
-                >
-                  <MessageBody
-                    heading={
-                      <>
-                        {row.message.role === "user" ? userLabel : "助手"}
-                        {clock}
-                        {signal && (
-                          <span className="message-input-status" data-state={signal}>
-                            {signal === "processing" ? (
-                              <>
-                                <ReadingIcon name="processing" />
-                                处理中
-                              </>
-                            ) : (
-                              inputStatus[signal]
-                            )}
-                          </span>
-                        )}
-                      </>
+                )}
+                {row.source !== bindings.conversation.conversationId && (
+                  <p className="muted identifier">来自分叉源 Conversation {row.source}</p>
+                )}
+                {row.kind === "replyIssue" && (
+                  <ErrorRun
+                    items={row.occurrences}
+                    render={(item) =>
+                      item.kind === "replyIssue" && (
+                        <ReplyIssueCard
+                          issue={item.issue}
+                          identity={item.key}
+                          actions={forkMenu(item.entryId)}
+                          {...bindings}
+                        />
+                      )
                     }
-                    extraActions={menu}
-                    message={row.message}
-                    identity={row.key}
+                  />
+                )}
+                {row.kind === "activity" && (
+                  <ActivityStrip
+                    group={row}
+                    retryTarget={retryTarget}
+                    retry={records.retry}
+                    onSource={onSource}
+                    onFork={onFork}
+                    filtering={false}
                     {...bindings}
                   />
-                </div>
-              )}
-            </section>
-          );
-        }}
-      />
-      {page.newer && turn("newer")}
+                )}
+                {row.kind === "display" && (
+                  <div className="message display">
+                    <TextContent
+                      compact
+                      extraActions={menu}
+                      text={row.display.text}
+                      reference={row.display.contentReference}
+                      {...bindings}
+                    />
+                  </div>
+                )}
+                {row.kind === "message" && row.interrupted && (
+                  <small className="muted">上次生成中断 · 以下是已收到的部分</small>
+                )}
+                {row.kind === "message" && (
+                  <div
+                    className={`message message-${row.message.role}`}
+                    role="group"
+                    aria-label={row.message.role === "assistant" ? "助手回复" : userLabel}
+                    data-streaming={row.key === streaming || undefined}
+                  >
+                    <MessageBody
+                      heading={
+                        <>
+                          {row.message.role === "user" && <bdi>{userLabel}</bdi>}
+                          {clock}
+                        </>
+                      }
+                      extraActions={menu}
+                      origin={row}
+                      message={row.message}
+                      identity={row.key}
+                      {...bindings}
+                    />
+                  </div>
+                )}
+              </section>
+            );
+          }}
+        />
+      </PictureSources>
+      {records.busy === "newer" && (
+        <span className="visually-hidden" role="status">
+          正在接续记录
+        </span>
+      )}
+      {records.forwardFailed && (
+        <div className="record-note" role="status">
+          {paused ? (
+            "这段记录尚未载入。"
+          ) : bindings.connection.serviceFeatures.includes("resource.window") ? (
+            <>
+              暂时无法接上这段记录。
+              <Button
+                variant="ghost"
+                label="重试接续"
+                onClick={() => void records.extend("newer")}
+              />
+            </>
+          ) : (
+            "当前主机无法补读中间这段记录，可回到最新。"
+          )}
+        </div>
+      )}
     </div>
   );
 }

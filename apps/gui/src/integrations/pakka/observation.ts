@@ -13,13 +13,16 @@ import type { PakkaConnection } from "./connection.js";
 /** Accumulate bytes up to one frame, including comments and unterminated lines. */
 export function pocketFrames(receive: (value: unknown) => void) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let frame = new Uint8Array(1024), length = 0, lineStart = 0;
+  let frame = new Uint8Array(1024),
+    length = 0,
+    lineStart = 0;
   return (chunk: Uint8Array) => {
     for (const byte of chunk) {
       if (length === POCKET_MAX_BYTES) throw Error("观察帧超过容量。");
       if (length === frame.length) {
         const next = new Uint8Array(Math.min(length * 2, POCKET_MAX_BYTES));
-        next.set(frame); frame = next;
+        next.set(frame);
+        frame = next;
       }
       frame[length++] = byte;
       if (byte !== 10) continue;
@@ -48,7 +51,7 @@ function previewStream(
   target: AgentRef,
   signal: AbortSignal,
   receive: (value: unknown) => void,
-  lost: () => void,
+  lost: (reason?: unknown) => void,
   reset: () => void,
 ): () => void {
   signal.throwIfAborted();
@@ -65,16 +68,33 @@ function previewStream(
       lifetime.abort();
       reset();
     };
-    const gap = () => {
+    const gap = (reason?: unknown) => {
       if (lifetime.signal.aborted) return;
-      close(); lost();
+      close();
+      lost(reason);
     };
     const feed = pocketFrames(receive);
-    signal.addEventListener("abort", close, {once:true});
-    void connection.hostBridge.stream(connection.nodeId, url.pathname + url.search, chunk => {
-      if (lifetime.signal.aborted) return;
-      try { feed(chunk); } catch { gap(); }
-    }, lifetime.signal, {nodeId: connection.nodeId, personId: connection.person.id, serverId: connection.serverId}).then(gap, gap);
+    signal.addEventListener("abort", close, { once: true });
+    void connection.hostBridge
+      .stream(
+        connection.nodeId,
+        url.pathname + url.search,
+        (chunk) => {
+          if (lifetime.signal.aborted) return;
+          try {
+            feed(chunk);
+          } catch {
+            gap();
+          }
+        },
+        lifetime.signal,
+        {
+          nodeId: connection.nodeId,
+          personId: connection.person.id,
+          serverId: connection.serverId,
+        },
+      )
+      .then(gap, gap);
     return close;
   }
   if (url.origin !== location.origin) throw new Error("观察要求同源连接。");
@@ -114,8 +134,8 @@ export function observeConversation(
   connection: PakkaConnection,
   target: AgentRef,
   signal: AbortSignal,
-  changed: (value: PocketObservedSnapshot) => void,
-  lost: () => void,
+  changed: (value: PocketObservedSnapshot, sameEntries: boolean) => void,
+  lost: (reason?: unknown) => void,
 ): () => void {
   let previous: PocketObservedSnapshot | undefined;
   return previewStream(
@@ -128,8 +148,16 @@ export function observeConversation(
         target,
       });
       if (next && next !== previous) {
+        // Only a successfully applied patch can attest that the saved slice
+        // was untouched. A snapshot (including a new stream) is a fresh base.
+        const frame = value as { kind: string; patch?: object };
+        const sameEntries =
+          frame.kind === "conversation.patch" &&
+          !!frame.patch &&
+          !("entries" in frame.patch) &&
+          !("entryIds" in frame.patch);
         previous = next;
-        changed(next);
+        changed(next, sameEntries);
       }
     },
     lost,
@@ -152,8 +180,7 @@ export function observeCollaboration(
     signal,
     (value) => {
       const event = decodePocketEvent(value);
-      if (event.serverId !== connection.serverId)
-        throw new Error("协作观察的服务身份不符。");
+      if (event.serverId !== connection.serverId) throw new Error("协作观察的服务身份不符。");
       if (event.kind !== "collaboration") return;
       const snapshot = event.snapshot;
       if (

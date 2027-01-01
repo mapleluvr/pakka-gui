@@ -1,8 +1,10 @@
+import { BuiltinWorkspace } from "../../app/useWorkspaceBinding.js";
+import { workspaceOwner } from "../../integrations/pakka/workspace.js";
 import { ComposerIcon } from "./ComposerIcons.js";
 import { ConversationUsage, UsageIcon } from "./ConversationUsage.js";
 import { NotebookTool } from "./notebook/NotebookTool.js";
 import type { EntryRef, SourceAction } from "./notebook/source-actions.js";
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConversationInputHistory } from "@pakka/protocol/webui";
 import type { AgentRef } from "@pakka/protocol/pocket";
 import { readDenied } from "./answer-read.js";
@@ -10,8 +12,12 @@ import type { UiViewProps } from "@pakka/webui-sdk";
 import { conversationReference } from "../../integrations/pakka/resources.js";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { ConversationPanelHost } from "./ConversationPanel.js";
+import { RetrySettings } from "./retry/RetrySettings.js";
+import { supported as supportsRetries } from "./retry/service.js";
 import { HistoryBody } from "./HistoryBody.js";
 import { ReadingIcon } from "./ReadingIcons.js";
+import { ReplyHost } from "./figures/reply.js";
+import { AnswerStream, useAnswerStream } from "./figures/stream.js";
 import { ReadingState } from "./ReadingState.js";
 import { useConversationHistory } from "./useConversationHistory.js";
 import { useConversationName } from "./useConversationName.js";
@@ -45,7 +51,7 @@ const observationLabels = {
 };
 export function ConversationView({
   ui,
-  bindings,
+  bindings: wire,
   contributions,
   onTitle,
 }: UiViewProps<PakkaConnection> & {
@@ -54,6 +60,7 @@ export function ConversationView({
 }) {
   const [chatTarget, setChatTarget] = useState<HTMLDivElement | null>(null);
   const [menuTarget, setMenuTarget] = useState<HTMLDivElement | null>(null);
+  const [retryOpen, setRetryOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const usageTrigger = useRef<HTMLButtonElement>(null);
   const menuTrigger = useRef<HTMLElement>(null);
@@ -71,12 +78,13 @@ export function ConversationView({
   const [feedbackTarget, setFeedbackTarget] = useState<HTMLDivElement | null>(null);
   const [stopTarget, setStopTarget] = useState<HTMLDivElement | null>(null);
   const [searchTarget, setSearchTarget] = useState<HTMLDivElement | null>(null);
-  const personal = usePeopleSettings(bindings).mode === "personal";
+  const reconnect = useContext(BuiltinWorkspace)?.reconnect;
+  const personal = usePeopleSettings(wire).mode === "personal";
   const sourceAction = useRef<SourceAction>(null);
   const [located, setLocated] = useState<EntryRef | null>(null),
     [locationError, setLocationError] = useState("");
   const locationRead = useRef<AbortController | null>(null);
-  useEffect(() => () => locationRead.current?.abort(), [ui, bindings]);
+  useEffect(() => () => locationRead.current?.abort(), [ui, wire]);
   const readingWidth = useReadingWidth();
   const reference = useMemo(() => conversationReference(ui.resource), [ui]);
   const [before, setBefore] = useState<string | undefined>();
@@ -86,12 +94,34 @@ export function ConversationView({
   const [forkEntry, setForkEntry] = useState<string | null>(null);
   const scroll = useRef<HTMLElement>(null);
   const [readingControls, setReadingControls] = useState<HTMLElement | null>(null);
-  const { resolution, history, error, loading, observation, withdraw } = useConversationHistory(
-    ui,
+  const {
+    resolution,
+    history,
+    error,
+    loading,
+    observation,
+    withdraw,
+    paintTail,
+    recovery,
     bindings,
-    reference,
-    before,
-    refresh,
+    paused,
+    pausedAt,
+    restricted,
+  } = useConversationHistory(ui, wire, reference, before, refresh);
+  const online = !paused && !loading && !error && observation === "live";
+  useEffect(() => {
+    if (restricted) setInputs(null);
+    if (paused) {
+      setForkEntry(null);
+      setUsageOpen(false);
+      setRetryOpen(false);
+      locationRead.current?.abort();
+    }
+  }, [paused, restricted]);
+  const answerStream = useAnswerStream(
+    { connection: bindings, conversation: reference, ui },
+    history?.status === "loaded" && !before ? history.snapshot.live : undefined,
+    withdraw,
   );
   const name = useConversationName(
     ui,
@@ -169,6 +199,9 @@ export function ConversationView({
   let stateText = "正在核对原资源…";
   if (status === "loaded") stateText = observationLabels[observation];
   else if (status) stateText = resolutionLabels[status];
+  if (wire.detached) stateText = page ? "离线 · 刷新重连" : "尚未取得记录 · 刷新重连";
+  else if ((paused || observation === "recovering") && page)
+    stateText = observation === "stopped" ? "同步已暂停 · 刷新重连" : "正在重连 · 暂不能发送";
   return (
     <ConversationPanelHost style={readingWidth.style}>
       <ShellConversationSlots
@@ -191,6 +224,7 @@ export function ConversationView({
             type="button"
             title="用量与调用"
             aria-label="用量与调用"
+            disabled={paused}
             onClick={() => setUsageOpen(true)}
           >
             <UsageIcon />
@@ -208,18 +242,13 @@ export function ConversationView({
             type="button"
             aria-label="刷新对话记录"
             title="刷新对话记录"
-            onClick={() => setRefresh((value) => value + 1)}
+            onClick={() => (reconnect ? reconnect() : setRefresh((value) => value + 1))}
           >
             <ReadingIcon name="refresh" />
           </button>
           {resolution?.status === "loaded" && (
             <InputActivity
-              key={JSON.stringify([
-                bindings.identity,
-                bindings.nodeId,
-                bindings.person.id,
-                resolution.target,
-              ])}
+              key={JSON.stringify([workspaceOwner(bindings), resolution.target])}
               stopTarget={stopTarget}
               ui={ui}
               connection={bindings}
@@ -230,11 +259,12 @@ export function ConversationView({
               setPage={setInputs}
               revision={refresh}
               running={running}
-              disabled={loading || !!error}
+              disabled={paused || history?.status !== "loaded"}
+              live={online}
             />
           )}
 
-          {resolution?.status === "loaded" && (
+          {online && resolution?.status === "loaded" && (
             <NotebookTool
               key={JSON.stringify(reference)}
               ref={sourceAction}
@@ -278,6 +308,20 @@ export function ConversationView({
                 <ReadingIcon name="refresh" />
                 刷新对话记录
               </button>
+              {online && resolution?.status === "loaded" && supportsRetries(bindings) && (
+                <button
+                  className="reader-action"
+                  type="button"
+                  onClick={() => {
+                    menu.current?.removeAttribute("open");
+                    menuTrigger.current?.focus({ preventScroll: true });
+                    setRetryOpen(true);
+                  }}
+                >
+                  <ReadingIcon name="refresh" />
+                  生成重试
+                </button>
+              )}
               {!personal && resolution?.status === "loaded" && <div ref={setChatTarget} />}
               <div ref={setMenuTarget} />
               <h2>会话标识</h2>
@@ -289,7 +333,8 @@ export function ConversationView({
         </div>
       </ShellConversationSlots>
       <Suspense fallback={null}>
-        {resolution?.status === "loaded" &&
+        {online &&
+          resolution?.status === "loaded" &&
           menuTarget &&
           contributions?.(resolution.target, menuTarget)}
       </Suspense>
@@ -315,7 +360,7 @@ export function ConversationView({
               </button>
             </div>
           )}
-          {resolution?.status === "loaded" && !personal && (
+          {online && resolution?.status === "loaded" && !personal && (
             <Collaboration
               ui={ui}
               connection={bindings}
@@ -348,7 +393,7 @@ export function ConversationView({
               {history.page.saved.busy ? "处理中" : "空闲"}；浏览不会恢复执行。
             </p>
           )}
-          {resolution?.status === "loaded" && bindings.person.role === "admin" && (
+          {online && resolution?.status === "loaded" && bindings.person.role === "admin" && (
             <ForkConversation
               ui={ui}
               connection={bindings}
@@ -357,63 +402,87 @@ export function ConversationView({
               close={() => setForkEntry(null)}
             />
           )}
-          <ReadingState
-            withdraw={withdraw}
-            followRevision={followRevision}
-            controls={readingControls}
-            key={`${reference.sessionId}/${reference.conversationId}`}
+          <ReplyHost.Provider
+            value={{
+              ui,
+              connection: bindings,
+              conversation: reference,
+              inputs,
+              target: resolution?.status === "loaded" ? resolution.target : undefined,
+              ready: online && !before && !running && history?.status === "loaded",
+            }}
           >
-            {page && (
-              <>
-                <HistoryBody
-                  key={before ?? "latest"}
-                  followRevision={before ? 0 : followRevision}
-                  scroll={scroll}
-                  controls={readingControls}
-                  searchTarget={searchTarget}
-                  onSource={
-                    resolution?.status === "loaded"
-                      ? (mode, r, text) => sourceAction.current?.(mode, r, text)
-                      : undefined
-                  }
-                  located={located}
-                  clearLocated={() => setLocated(null)}
-                  canStart={
-                    history?.status === "loaded" &&
-                    !before &&
-                    !page.entriesTruncated &&
-                    !running &&
-                    !error &&
-                    !loading
-                  }
-                  entries={page.entries}
-                  boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
-                  exitOlder={
-                    before
-                      ? () => {
-                          setBefore(undefined);
-                          setLocated(null);
-                          setFollowRevision((n) => n + 1);
-                        }
-                      : undefined
-                  }
-                  inputs={resolution?.status === "loaded" ? inputs : null}
-                  processingLive={
-                    !before && observation === "live" && !loading && !error && running
-                  }
-                  live={history?.status === "loaded" && !before ? history.snapshot.live : undefined}
-                  onFork={
-                    resolution?.status === "loaded" && bindings.person.role === "admin"
-                      ? setForkEntry
-                      : undefined
-                  }
-                  ui={ui}
-                  connection={bindings}
-                  conversation={reference}
-                />
-              </>
-            )}
-          </ReadingState>
+            <AnswerStream.Provider value={answerStream}>
+              <ReadingState
+                paused={paused || observation === "recovering"}
+                synced={pausedAt}
+                withdraw={withdraw}
+                followRevision={followRevision}
+                controls={readingControls}
+                key={JSON.stringify([workspaceOwner(wire), reference, restricted])}
+              >
+                {page && (
+                  <>
+                    <HistoryBody
+                      key={JSON.stringify([workspaceOwner(wire), reference, before])}
+                      paintTail={paintTail}
+                      recovery={recovery}
+                      followRevision={before ? 0 : followRevision}
+                      scroll={scroll}
+                      controls={readingControls}
+                      searchTarget={searchTarget}
+                      onSource={
+                        online && resolution?.status === "loaded"
+                          ? (mode, r, text) => sourceAction.current?.(mode, r, text)
+                          : undefined
+                      }
+                      located={located}
+                      clearLocated={() => setLocated(null)}
+                      canStart={
+                        history?.status === "loaded" &&
+                        online &&
+                        !before &&
+                        !page.entriesTruncated &&
+                        !running &&
+                        !error &&
+                        !loading
+                      }
+                      entries={page.entries}
+                      boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
+                      exitOlder={
+                        before
+                          ? () => {
+                              setBefore(undefined);
+                              setLocated(null);
+                              setFollowRevision((n) => n + 1);
+                            }
+                          : undefined
+                      }
+                      inputs={resolution?.status === "loaded" ? inputs : null}
+                      retryTarget={resolution?.status === "loaded" ? resolution.target : undefined}
+                      connected={!before && observation === "live" && !loading && !error}
+                      processingLive={
+                        !before && observation === "live" && !loading && !error && running
+                      }
+                      live={
+                        history?.status === "loaded" && !before ? history.snapshot.live : undefined
+                      }
+                      onFork={
+                        online &&
+                        resolution?.status === "loaded" &&
+                        bindings.person.role === "admin"
+                          ? setForkEntry
+                          : undefined
+                      }
+                      ui={ui}
+                      connection={bindings}
+                      conversation={reference}
+                    />
+                  </>
+                )}
+              </ReadingState>
+            </AnswerStream.Provider>
+          </ReplyHost.Provider>
         </div>
       </section>
       <div className="conversation-reading-controls">
@@ -435,7 +504,7 @@ export function ConversationView({
               ui={ui}
               connection={bindings}
               target={resolution.target}
-              disabled={loading || !!error}
+              disabled={!online}
               running={running}
               onSubmitted={() => setFollowRevision((value) => value + 1)}
               changed={() => {
@@ -446,7 +515,17 @@ export function ConversationView({
           </div>
         </footer>
       )}
-      {usageOpen && (
+      {online && resolution?.status === "loaded" && (
+        <RetrySettings
+          open={retryOpen}
+          setOpen={setRetryOpen}
+          ui={ui}
+          connection={bindings}
+          target={resolution.target}
+          disabled={loading || !!error}
+        />
+      )}
+      {!paused && usageOpen && (
         <ConversationUsage
           ui={ui}
           connection={bindings}

@@ -134,6 +134,14 @@ test("same-frame bursts paint their last snapshot; settlement and a gap invalida
 
 test("only new live prose receives ink; settled, replaced and reduced-motion text reads immediately", async () => {
   await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    const setMotion = async (value) => {
+      await cdp("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value }],
+      });
+      await wait(`matchMedia('(prefers-reduced-motion: ${value})').matches`);
+    };
+    // The host may start with reduced motion. Exercise both preferences explicitly.
+    await setMotion("no-preference");
     await e(
       `(${scene})();window.showText=text=>demo.show([['user','检查构建']],text);showText('先核对')`,
     );
@@ -145,10 +153,13 @@ test("only new live prose receives ink; settled, replaced and reduced-motion tex
     assert.ok(await observe("先核对所有文件的内容和来源。"));
     await wait(`!CSS.highlights.get('pakka-arriving')?.size`);
     assert.equal(await observe("另一个快照"), 0);
-    await cdp("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
+    assert.equal(await e("one('.message-assistant .markdown-body').innerText"), "另一个快照");
+    await setMotion("reduce");
     assert.equal(await observe("另一个快照已经完成。"), 0);
+    assert.equal(
+      await e("one('.message-assistant .markdown-body').innerText"),
+      "另一个快照已经完成。",
+    );
     await e(`demo.show([['user','检查构建'],['assistant','归档后的正确回答。']])`);
     await wait(`one('.message-assistant .markdown-body')?.innerText==='归档后的正确回答。'`);
     assert.equal(await e(`!!CSS.highlights.get('pakka-arriving')?.size`), false);

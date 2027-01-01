@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { PocketSnapshot } from "@pakka/protocol/pocket";
 import type { EntryRef } from "./notebook/source-actions.js";
+import { readDenied } from "./answer-read.js";
 import { WorkInspection } from "./WorkInspection.js";
 import { Button } from "@astryxdesign/core/Button";
 import { ConversationPanel, useConversationPanelTrigger } from "./ConversationPanel.js";
@@ -11,11 +12,7 @@ import { PocketRemoteError, type AgentRef } from "@pakka/client/pocket";
 import { decodeTarget } from "@pakka/protocol/extension-rpc";
 import type { ConversationInputHistory } from "@pakka/protocol/webui";
 import type { UiContext } from "@pakka/webui-sdk";
-import {
-  claimPending,
-  clearPending,
-  readPending,
-} from "../../integrations/pakka/pending.js";
+import { claimPending, clearPending, readPending } from "../../integrations/pakka/pending.js";
 import {
   describeFailure,
   requestSignal,
@@ -43,10 +40,7 @@ function decodeControl(value: unknown): Control {
   )
     throw new Error("原控制请求不可读。");
   decodeTarget(value.target);
-  if (
-    value.op === "withdraw" &&
-    (!("id" in value) || typeof value.id !== "string" || !value.id)
-  )
+  if (value.op === "withdraw" && (!("id" in value) || typeof value.id !== "string" || !value.id))
     throw new Error("原回执不可读。");
   return value as Control;
 }
@@ -63,6 +57,7 @@ export function InputActivity({
   locate,
   setPage,
   disabled,
+  live,
   stopTarget,
 }: {
   stopTarget: HTMLElement | null;
@@ -76,6 +71,7 @@ export function InputActivity({
   locate(source: EntryRef): void;
   setPage(page: ConversationInputHistory | null): void;
   disabled: boolean;
+  live: boolean;
 }) {
   const key = JSON.stringify([
     "pakka-input-control",
@@ -127,11 +123,15 @@ export function InputActivity({
     const signal = requestSignal(ui.signal, connection);
     function revoke() {
       setRevoked(true);
-      setPage(null);
+      // Receipt evidence belongs to the reader. Revoking the operations
+      // channel closes live controls without erasing confirmed attribution.
       setExpanded(false);
     }
     if (signal.aborted) revoke();
-    else signal.addEventListener("abort", revoke, { once: true });
+    else {
+      setRevoked(false);
+      signal.addEventListener("abort", revoke, { once: true });
+    }
     return () => signal.removeEventListener("abort", revoke);
   }, [ui, connection, setPage]);
   const detailsId = useId();
@@ -148,13 +148,9 @@ export function InputActivity({
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([
-      controller.signal,
-      requestSignal(ui.signal, connection),
-    ]);
+    const signal = AbortSignal.any([controller.signal, requestSignal(ui.signal, connection)]);
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (disabled) {
-      setPage(null);
       setReading(false);
       setReadError(null);
       return () => controller.abort();
@@ -172,8 +168,7 @@ export function InputActivity({
         if (
           running ||
           value.page.items.some(
-            ({ receipt }) =>
-              receipt.status === "queued" || receipt.status === "placed",
+            ({ receipt }) => receipt.status === "queued" || receipt.status === "placed",
           )
         )
           timer = setTimeout(() => {
@@ -181,7 +176,7 @@ export function InputActivity({
           }, 1500);
       } catch (reason) {
         if (!signal.aborted) {
-          setPage(null);
+          if (readDenied(reason)) setPage(null);
           setReadError(describeFailure(reason, "read"));
         }
       } finally {
@@ -193,19 +188,9 @@ export function InputActivity({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [
-    ui,
-    connection,
-    target,
-    running,
-    revision,
-    refresh,
-    cursor,
-    disabled,
-    setPage,
-  ]);
+  }, [ui, connection, target, running, revision, refresh, cursor, disabled, setPage]);
   async function control(op: Control["op"], id?: string) {
-    if (admission.current || !alive() || disabled) return;
+    if (admission.current || !alive() || disabled || !live) return;
     const original: Control = {
       requestId: crypto.randomUUID(),
       target,
@@ -219,21 +204,14 @@ export function InputActivity({
     try {
       const reserved = claimPending(key, original, decodeControl);
       setPending(reserved);
-      if (
-        reserved === "unreadable" ||
-        reserved.requestId !== original.requestId
-      )
-        return;
+      if (reserved === "unreadable" || reserved.requestId !== original.requestId) return;
       const command =
-        op === "abort"
-          ? { op, target }
-          : { op, id: id!, sessionId: target.sessionId };
+        op === "abort" ? { op, target } : { op, id: id!, sessionId: target.sessionId };
       const result = await connection.workbench.request(command, {
         signal: requestSignal(ui.signal, connection),
         requestId: original.requestId,
       });
-      if (op === "abort" && result.kind !== "updated")
-        throw new Error("停止结果未得到确认。");
+      if (op === "abort" && result.kind !== "updated") throw new Error("停止结果未得到确认。");
       if (op === "withdraw") {
         if (result.kind !== "receipt" || result.receipt.id !== id)
           throw new Error("撤回结果未得到确认。");
@@ -244,20 +222,14 @@ export function InputActivity({
       if (alive()) {
         setPending(remaining);
         setNotice(
-          op === "abort"
-            ? "停止操作已返回；请核对活动和各输入回执。"
-            : "已取得原输入的最新回执。",
+          op === "abort" ? "停止操作已返回；请核对活动和各输入回执。" : "已取得原输入的最新回执。",
         );
         setRefresh((value) => value + 1);
       }
     } catch (reason) {
       if (reason instanceof PocketRemoteError && reason.outcome === "denied")
         try {
-          const remaining = clearPending(
-            key,
-            original.requestId,
-            decodeControl,
-          );
+          const remaining = clearPending(key, original.requestId, decodeControl);
           if (alive()) setPending(remaining);
         } catch {
           /* Preserve the original. */
@@ -271,8 +243,7 @@ export function InputActivity({
   async function check() {
     const original = readPending(key, decodeControl);
     setPending(original);
-    if (!original || original === "unreadable" || admission.current || !alive())
-      return;
+    if (!original || original === "unreadable" || admission.current || !alive()) return;
     admission.current = true;
     setBusy(true);
     setError(null);
@@ -287,29 +258,16 @@ export function InputActivity({
           { signal: requestSignal(ui.signal, connection) },
         );
         if (result.kind !== "receipt") throw new Error("未收到原回执。");
-        if (
-          result.receipt.status === "done" ||
-          result.receipt.status === "unanswered"
-        ) {
-          const remaining = clearPending(
-            key,
-            original.requestId,
-            decodeControl,
-          );
+        if (result.receipt.status === "done" || result.receipt.status === "unanswered") {
+          const remaining = clearPending(key, original.requestId, decodeControl);
           if (alive()) {
             setPending(remaining);
-            setNotice(
-              `原输入已结束：${inputStatus[result.receipt.status]}。未重复撤回。`,
-            );
+            setNotice(`原输入已结束：${inputStatus[result.receipt.status]}。未重复撤回。`);
           }
         } else if (alive())
-          setNotice(
-            `原输入为${inputStatus[result.receipt.status]}，控制结果仍需核对。`,
-          );
+          setNotice(`原输入为${inputStatus[result.receipt.status]}，控制结果仍需核对。`);
       } else if (alive())
-        setNotice(
-          "停止请求的结果仍未知；当前活动与输入回执仅供观察，不确认此前停止的效果。",
-        );
+        setNotice("停止请求的结果仍未知；当前活动与输入回执仅供观察，不确认此前停止的效果。");
       if (alive()) setRefresh((value) => value + 1);
     } catch (reason) {
       if (alive()) setError(describeFailure(reason, "read"));
@@ -328,12 +286,7 @@ export function InputActivity({
             className="composer-primary"
             aria-label="停止当前工作"
             title="停止当前工作"
-            disabled={
-              disabled ||
-              busy ||
-              !!pending ||
-              connection.person.role !== "admin"
-            }
+            disabled={!live || disabled || busy || !!pending || connection.person.role !== "admin"}
             onClick={(event) => {
               // Send and Stop share a target. The second tap of a double-click
               // may land after handoff. Keep keyboard (0) and fresh clicks (1).
@@ -457,9 +410,7 @@ export function InputActivity({
                   <summary>控制请求详情</summary>
                   <dl>
                     <dt>操作</dt>
-                    <dd>
-                      {pending.op === "abort" ? "停止当前工作" : "撤回此输入"}
-                    </dd>
+                    <dd>{pending.op === "abort" ? "停止当前工作" : "撤回此输入"}</dd>
                     <dt>原请求</dt>
                     <dd>{pending.requestId}</dd>
                     {pending.id && (
@@ -513,7 +464,7 @@ export function InputActivity({
                         }
                       : undefined
                   }
-                  disabled={disabled || busy || !!pending}
+                  disabled={!live || disabled || busy || !!pending}
                   onWithdraw={
                     item.receipt.status === "queued" && connection.person.role !== "viewer"
                       ? () => {

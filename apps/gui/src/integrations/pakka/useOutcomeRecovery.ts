@@ -23,7 +23,7 @@ export function useOutcomeRecovery({
   const current = useRef({ identity, blocked, lookup });
   current.current = { identity, blocked, lookup };
   const viewSignal = ui.signal;
-  const connectionSignal = connection.signal;
+  const connectionSignal = connection.operationSignal ?? connection.signal;
   const active = useSyncExternalStore(
     (notify) => (viewSignal.aborted ? () => {} : ui.subscribeLocation(notify)),
     () => !viewSignal.aborted && ui.getLocation()?.instanceId === ui.instanceId,

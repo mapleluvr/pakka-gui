@@ -268,10 +268,18 @@ export class FleetStore {
           connection = await this.connect(
             ep,
             life.signal,
-            (msg) => fail(msg ?? "UNAUTHENTICATED"),
+            (msg, replacement) => {
+              if (life.signal.aborted) return;
+              if (replacement) {
+                void this.probeNode(id);
+                return;
+              }
+              fail(msg ?? "UNAUTHENTICATED");
+            },
             {
               nodeId: id,
               nodeName: row.alias || ping.displayName,
+              fingerprint: row.pinnedFingerprint,
               activeEndpoint: ep,
               host: this.host,
               isStopping: () => this.localStoppingNodeId === id,

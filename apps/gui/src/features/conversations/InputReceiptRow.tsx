@@ -35,12 +35,11 @@ export function InputReceiptRow({
       <header>
         <span>{inputModeLabel[item.mode]}</span>
         <span className="input-status-pill" data-status={receipt.status}>
+          {receipt.status === "unanswered" ? "原回执 · " : ""}
           {inputStatus[receipt.status]}
         </span>
       </header>
-      <p className="input-preview">
-        {expanded || !clipped ? preview : `${excerpt}…`}
-      </p>
+      <p className="input-preview">{expanded || !clipped ? preview : `${excerpt}…`}</p>
       {(clipped || truncated) && (
         <div className="input-preview-tools">
           {clipped && (
@@ -57,9 +56,7 @@ export function InputReceiptRow({
         </div>
       )}
       {receipt.reason && (
-        <p className="input-reason">
-          {reasons.get(receipt.reason) ?? receipt.reason}
-        </p>
+        <p className="input-reason">{reasons.get(receipt.reason) ?? receipt.reason}</p>
       )}
       {receipt.status === "unknown" && (
         <p className="input-reason">

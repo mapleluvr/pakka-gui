@@ -1,5 +1,17 @@
 import type { UiPlugin, UiRuntimeRequirement } from "./contracts.js";
 
+/** Optional named export `answerFigures` on an approved API 2 app module.
+ * The host supplies a frozen flat record. Validate every field, return null
+ * for unsupported input, and put no side effects in draw: rendering can repeat.
+ * Only reconstructed, bounded static SVG is displayed. */
+export interface UiAnswerFigure {
+  readonly id: string;
+  readonly version: number;
+  readonly draw: (
+    props: Readonly<Record<string, string | number>>,
+  ) => { readonly title: string; readonly svg: string } | null;
+}
+
 export type {
   UiHandoffBinding,
   UiMaterial,
@@ -47,9 +59,7 @@ function identifier(value: string): boolean {
 }
 
 /** Check declarative metadata before importing a separately delivered UI module. Not a code sandbox. */
-export function assertUiRuntime(
-  requirement: unknown,
-): asserts requirement is UiRuntimeRequirement {
+export function assertUiRuntime(requirement: unknown): asserts requirement is UiRuntimeRequirement {
   if (
     !requirement ||
     typeof requirement !== "object" ||
@@ -71,18 +81,9 @@ export function defineUiPlugin<Bindings = undefined>(
   if (plugin.api === 2) {
     if (
       !plugin.metadata ||
-      [
-        "description",
-        "publisher",
-        "source",
-        "interaction",
-        "capabilities",
-      ].some((key) => {
-        const value =
-          plugin.metadata?.[key as keyof NonNullable<typeof plugin.metadata>];
-        return (
-          typeof value !== "string" || !value.trim() || value.length > 2048
-        );
+      ["description", "publisher", "source", "interaction", "capabilities"].some((key) => {
+        const value = plugin.metadata?.[key as keyof NonNullable<typeof plugin.metadata>];
+        return typeof value !== "string" || !value.trim() || value.length > 2048;
       })
     )
       throw new Error("UI API 2 requires complete plugin metadata");
@@ -109,14 +110,10 @@ export function defineUiPlugin<Bindings = undefined>(
   }
   return Object.freeze({
     ...plugin,
-    ...(plugin.metadata
-      ? { metadata: Object.freeze({ ...plugin.metadata }) }
-      : {}),
+    ...(plugin.metadata ? { metadata: Object.freeze({ ...plugin.metadata }) } : {}),
     ...(plugin.entries
       ? {
-          entries: Object.freeze(
-            plugin.entries.map((entry) => Object.freeze({ ...entry })),
-          ),
+          entries: Object.freeze(plugin.entries.map((entry) => Object.freeze({ ...entry }))),
         }
       : {}),
     ...(plugin.residents
@@ -126,14 +123,10 @@ export function defineUiPlugin<Bindings = undefined>(
           ),
         }
       : {}),
-    views: Object.freeze(
-      plugin.views.map((view) => Object.freeze({ ...view })),
-    ),
+    views: Object.freeze(plugin.views.map((view) => Object.freeze({ ...view }))),
     ...(plugin.commands
       ? {
-          commands: Object.freeze(
-            plugin.commands.map((command) => Object.freeze({ ...command })),
-          ),
+          commands: Object.freeze(plugin.commands.map((command) => Object.freeze({ ...command }))),
         }
       : {}),
   });

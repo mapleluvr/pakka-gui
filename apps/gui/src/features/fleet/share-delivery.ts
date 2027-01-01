@@ -1,5 +1,6 @@
 import type { WorkspaceStore } from "@pakka/gui-fleet";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
+import { pairedDraftNode } from "../../integrations/pakka/workspace.js";
 import { deliverSharedDraft } from "./drafts.js";
 import type { FleetJumpOptions, FleetJumpTarget } from "./FleetUiContext.js";
 
@@ -11,16 +12,13 @@ export interface ShareDeliveryAuthority {
     readonly activeNodeId: string | null;
     readonly activeConnection: Pick<
       PakkaConnection,
-      "nodeId" | "person" | "signal" | "workbench"
+      "nodeId" | "fingerprint" | "person" | "signal" | "workbench"
     > | null;
   };
   selectionEpoch(): number;
   selectNode(nodeId: string): Promise<boolean>;
   ackShareItem(shareId: string): Promise<void>;
-  jumpToNodeConversation(
-    target: FleetJumpTarget,
-    options?: FleetJumpOptions,
-  ): Promise<boolean>;
+  jumpToNodeConversation(target: FleetJumpTarget, options?: FleetJumpOptions): Promise<boolean>;
 }
 
 export interface ShareDeliveryInput {
@@ -84,7 +82,9 @@ export async function executeShareDelivery(
     conversationId = cId ?? "";
   } else {
     const list = await conn.workbench.request({ op: "list" }).catch(() => {
-      throw new ShareDeliveryError("未写入草稿。请连接目标主机并重新读取对话列表，再选择投递目标。");
+      throw new ShareDeliveryError(
+        "未写入草稿。请连接目标主机并重新读取对话列表，再选择投递目标。",
+      );
     });
     if (
       authority.selectionEpoch() !== lockedEpoch ||
@@ -110,7 +110,10 @@ export async function executeShareDelivery(
   if (
     authority.selectionEpoch() !== lockedEpoch ||
     preCommitSnap.activeNodeId !== chosenNodeId ||
-    preCommitSnap.activeConnection?.nodeId !== chosenNodeId
+    preCommitSnap.activeConnection?.nodeId !== chosenNodeId ||
+    conn.signal.aborted ||
+    preCommitSnap.activeConnection.person.id !== conn.person.id ||
+    preCommitSnap.activeConnection.fingerprint !== conn.fingerprint
   ) {
     throw new ShareDeliveryError("目标主机在确认前已切换，请重新核对目标后投递。");
   }
@@ -119,7 +122,7 @@ export async function executeShareDelivery(
   const deliveredDraft = deliverSharedDraft(
     authority.workspaces,
     {
-      nodeId: chosenNodeId,
+      nodeId: pairedDraftNode(chosenNodeId, conn.fingerprint),
       personId: conn.person.id,
       sessionId,
       conversationId,
@@ -133,21 +136,25 @@ export async function executeShareDelivery(
     try {
       await authority.ackShareItem(input.activeShareId);
     } catch {
-      throw new ShareDeliveryError("已写入目标对话草稿，分享队列是否已更新尚未确认。请先查看原草稿，避免重复投递。");
+      throw new ShareDeliveryError(
+        "已写入目标对话草稿，分享队列是否已更新尚未确认。请先查看原草稿，避免重复投递。",
+      );
     }
     acknowledged = true;
   }
 
   // 3. Guarded navigation: if active node moved away while awaiting ackShareItem,
   // expectedSelectionEpoch cancels stale hash mutation so Node B never receives Node A's route.
-  const navigated = await authority.jumpToNodeConversation(
-    {
-      nodeId: chosenNodeId,
-      sessionId,
-      conversationId,
-    },
-    { expectedSelectionEpoch: lockedEpoch },
-  ).catch(() => false);
+  const navigated = await authority
+    .jumpToNodeConversation(
+      {
+        nodeId: chosenNodeId,
+        sessionId,
+        conversationId,
+      },
+      { expectedSelectionEpoch: lockedEpoch },
+    )
+    .catch(() => false);
 
   return { deliveredDraft, acknowledged, navigated };
 }

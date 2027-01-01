@@ -1,6 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef, useId, type ReactNode } from "react";
 import { useUiContext } from "@pakka/webui-sdk/react";
 import Markdown from "react-markdown";
+import { useLiveInk } from "./useLiveInk.js";
+import { useAnswerPart } from "./figures/stream.js";
+import { AnswerFigures } from "./figures/AnswerFigures.js";
+import { storedKey, type AnswerOrigin } from "./figures/progress.js";
 import { CodeSample } from "./CodeSample.js";
 import "./answer.css";
 import remarkGfm from "remark-gfm";
@@ -16,7 +20,7 @@ import type { UiContext } from "@pakka/webui-sdk";
 import { OriginalContent } from "./OriginalContent.js";
 import type { ContentSource } from "../../integrations/pakka/content.js";
 import { useAnswerText } from "./answer-read.js";
-import { useOriginalDisclosure, useReadingControls } from "./ReadingState.js";
+import { useOriginalDisclosure, useReadingControls, useRegisterSource } from "./ReadingState.js";
 
 export type ContentBindings = Omit<ContentSource, "reference"> & {
   ui: UiContext;
@@ -170,6 +174,7 @@ export const ContentPreview = memo(function ContentPreview({
   return <p className="message-text">{text}</p>;
 });
 export function TextContent({
+  answerOrigin,
   text,
   reference,
   format = "text",
@@ -186,6 +191,7 @@ export function TextContent({
   text: string;
   reference?: PocketContentReference;
   format?: "markdown" | "text" | "json";
+  answerOrigin?: AnswerOrigin;
   panel?: { title: string; originalTitle?: string };
   preview?: ReactNode;
 }) {
@@ -218,22 +224,61 @@ export function TextContent({
     else setOpen(true);
   }
   const region = useRef<HTMLDivElement>(null);
+  const part = useAnswerPart(answerOrigin);
   const answer = useAnswerText(
     bindings,
     reference,
     region,
     format === "markdown" && !panel && !preview && !open,
+    !!answerOrigin &&
+      (!!part?.prior || text.includes("<!--pakka-ui:") || text.includes("pakka-image:")),
   );
   const clipped = reference?.previewComplete === false && answer.body === undefined;
   const blocked = clipped && answer.stage === "blocked";
-  const rendered = answer.body ?? text;
+  // Fragment boundaries are untrusted. Hide reserved record lines in this
+  // literal preview only; do not join fragments or interpret them as markup.
+  const rendered =
+    part?.live?.text ??
+    answer.body ??
+    (clipped && answerOrigin
+      ? text
+          .split("\n")
+          .map((line) =>
+            line.startsWith("<!--pakka-ui:") || (line.endsWith("-->") && line.includes('"}'))
+              ? "…"
+              : line,
+          )
+          .join("\n")
+      : text);
+  useLiveInk(
+    region,
+    answerOrigin?.isLive && !clipped && !part?.live && !open && !preview && format === "markdown"
+      ? rendered
+      : undefined,
+  );
+  const semantic = useRef<(() => string) | null>(null);
+  const key =
+    answerOrigin &&
+    !clipped &&
+    !blocked &&
+    format === "markdown" &&
+    (rendered.includes("<!--pakka-ui:") || rendered.includes("pakka-image:"))
+      ? storedKey(bindings, answerOrigin, reference)
+      : undefined;
+  const register = useRegisterSource();
+  const sourceKey =
+    key && !open ? "read:" + JSON.stringify([bindings.conversation, reference]) : undefined;
+  useLayoutEffect(() => {
+    if (register && sourceKey && semantic.current) return register(sourceKey, semantic.current());
+  }, [register, sourceKey, rendered]);
+  const prior = part?.prior && rendered.startsWith(part.prior.text) ? part.prior.state : undefined;
   const originalTitle = panel?.originalTitle ?? panel?.title ?? "";
   const originalLabel = open ? "收起原文" : `${originalTitle}原文与搜索`;
   const actions = (
     <>
       {!(open && original) && !blocked && (
         <CopyButton
-          text={() => rendered}
+          text={() => semantic.current?.() ?? rendered}
           compact={Boolean(compact || heading || panel)}
           label={
             panel
@@ -301,9 +346,31 @@ export function TextContent({
       {!(open && original) && (
         <div ref={region} className="answer-render">
           {!blocked &&
-            (preview ?? (
-              <ContentPreview text={rendered} format={panel ? "json" : clipped ? "text" : format} />
-            ))}
+            (preview ??
+              (key || part?.live ? (
+                <AnswerFigures
+                  key={key ?? part?.key}
+                  origin={answerOrigin!}
+                  connection={bindings.connection}
+                  original={key}
+                  session={part?.live?.state}
+                  prior={prior}
+                  text={rendered}
+                  copy={semantic}
+                  components={markdownComponents}
+                  plugins={[remarkGfm, remarkMath, mathNotation]}
+                />
+              ) : (
+                <ContentPreview
+                  text={rendered}
+                  format={panel ? "json" : clipped ? "text" : format}
+                />
+              )))}
+          {part?.incomplete && (
+            <div className="preview-notice" role="status">
+              仅显示已核对的部分，等待更新。
+            </div>
+          )}
           {clipped && (
             <div className="preview-notice" role="status">
               {blocked
@@ -314,7 +381,9 @@ export function TextContent({
                     ? "未能补齐回答，保留片段。"
                     : answer.stage === "pending"
                       ? "正在补齐回答 · 当前为片段"
-                      : "仅显示片段，可在原文中分段阅读或搜索。"}
+                      : bindings.connection.operationSignal?.aborted
+                        ? "这段记录尚未载入，显示已收到的片段。"
+                        : "仅显示片段，可在原文中分段阅读或搜索。"}
               {answer.stage === "failed" && (
                 <Button
                   className="answer-retry"

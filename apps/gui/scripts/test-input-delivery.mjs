@@ -252,3 +252,19 @@ test("ordinary edits and independent shared drafts stay sendable", async () => {
     ]);
   }, options);
 });
+
+test("an unresolved draft is never disclosed or sent to a replacement host", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate, wait } = browser;
+    await lose(browser);
+    await evaluate("inputProbe.fingerprint='untrusted';inputProbe.mount()");
+    await wait("document.querySelector('.workspace')?.dataset.generation==='2'");
+    await evaluate("new Promise(resolve=>setTimeout(()=>resolve(true),1200))");
+    assert.deepEqual(
+      await evaluate(
+        "[inputProbe.reads.length,inputProbe.writes.length,document.querySelector('.composer-draft textarea').value,document.querySelector('.composer-feedback pre')?.textContent??null]",
+      ),
+      [0, 1, "", null],
+    );
+  }, options);
+});

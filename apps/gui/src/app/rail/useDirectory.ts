@@ -1,11 +1,9 @@
+import { readDirectory } from "../../integrations/pakka/directory.js";
 import { useEffect, useState } from "react";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import type { Directory } from "./catalog.js";
 const empty: Directory = { rows: [], sessions: [] };
-export function useDirectory(
-  connection: PakkaConnection | null,
-  active: boolean,
-) {
+export function useDirectory(connection: PakkaConnection | null, active: boolean) {
   const [value, set] = useState<Directory>(empty),
     [error, setError] = useState(""),
     [loading, busy] = useState(false),
@@ -31,29 +29,25 @@ export function useDirectory(
     if (!connection || !active) return;
     const controller = new AbortController(),
       signal = AbortSignal.any([connection.signal, controller.signal]);
-    const request = connection.workbench.request;
+    if (connection.detached) {
+      busy(false);
+      setError("连接已断开 · 显示上次目录");
+      return;
+    }
     busy(true);
-    setError("");
-    void Promise.allSettled([
-      request({ op: "list" }, { signal }),
-      request({ op: "navigation.read" }, { signal }),
-      request({ op: "session.list" }, { signal }),
-    ]).then(([a, b, c]) => {
+    void readDirectory(connection, signal, {
+      list: (list) => {
+        if (list !== undefined) set((old) => ({ ...old, rows: list?.navigation ?? [] }));
+      },
+      personal: (data) => {
+        if (data !== undefined) set((old) => ({ ...old, personal: data?.view }));
+      },
+      sessions: (data) => {
+        if (data !== undefined) set((old) => ({ ...old, sessions: data?.sessions ?? [] }));
+      },
+    }).then((message) => {
       if (signal.aborted) return;
-      const list =
-          a.status === "fulfilled" && a.value.kind === "list" ? a.value : null,
-        personal =
-          b.status === "fulfilled" && b.value.kind === "navigation"
-            ? b.value.view
-            : undefined,
-        sessions =
-          c.status === "fulfilled" && c.value.kind === "sessions"
-            ? c.value.sessions
-            : [];
-      set({ rows: list?.navigation ?? [], personal, sessions });
-      setError(
-        !list ? "对话列表未能读取。" : !personal ? "个人文件夹暂不可用。" : "",
-      );
+      setError(message);
       busy(false);
     });
     return () => controller.abort();

@@ -1,10 +1,9 @@
+import { deniedColumn } from "../../integrations/pakka/directory.js";
+import { workspaceOwner } from "../../integrations/pakka/workspace.js";
 import { useEffect, useState } from "react";
 import type { UiContext } from "@pakka/webui-sdk";
 import type { ConversationReference } from "@pakka/protocol/webui";
-import {
-  requestSignal,
-  type PakkaConnection,
-} from "../../integrations/pakka/connection.js";
+import { requestSignal, type PakkaConnection } from "../../integrations/pakka/connection.js";
 
 /** Names come from the current authorized loaded list; a saved reference stays explicit. */
 export function useConversationName(
@@ -14,15 +13,17 @@ export function useConversationName(
   loaded: boolean,
   revision: number,
 ) {
-  const [name, setName] = useState<string | null>(null);
+  const [value, save] = useState<{ key: string; name: string | null }>();
+  const key = JSON.stringify([workspaceOwner(connection), reference]);
+  const setName = (name: string | null) => save({ key, name });
   useEffect(() => {
-    setName(null);
-    if (!loaded) return;
+    if (!loaded) {
+      setName(null);
+      return;
+    }
+    if (connection.operationSignal?.aborted) return;
     const controller = new AbortController();
-    const signal = AbortSignal.any([
-      controller.signal,
-      requestSignal(ui.signal, connection),
-    ]);
+    const signal = AbortSignal.any([controller.signal, requestSignal(ui.signal, connection)]);
     void connection.workbench
       .request({ op: "list" }, { signal })
       .then((result) => {
@@ -34,17 +35,10 @@ export function useConversationName(
         );
         setName(row?.name ?? null);
       })
-      .catch(() => {
-        if (!signal.aborted) setName(null);
+      .catch((reason) => {
+        if (!signal.aborted && deniedColumn(reason)) setName(null);
       });
     return () => controller.abort();
-  }, [
-    ui,
-    connection,
-    reference.sessionId,
-    reference.conversationId,
-    loaded,
-    revision,
-  ]);
-  return name;
+  }, [ui, connection, reference.sessionId, reference.conversationId, loaded, revision]);
+  return loaded && value?.key === key ? value.name : null;
 }

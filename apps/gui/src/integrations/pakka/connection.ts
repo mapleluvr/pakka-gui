@@ -16,6 +16,7 @@ import type { NodeModpackReport } from "./modpack.js";
 import type { Ping } from "@pakka/gui-tauri-bridge";
 
 export interface FleetConnectionOptions {
+  fingerprint?: string;
   nodeId: string;
   nodeName: string;
   activeEndpoint: string;
@@ -27,6 +28,9 @@ export interface FleetConnectionOptions {
 }
 
 export interface PakkaConnection {
+  readonly hostId?: string;
+  readonly fingerprint?: string;
+  readonly detached?: boolean;
   readonly bundles?: ContentAddressedBundleStore;
   readonly protocol?: Ping["protocol"];
   readonly modpack?: NodeModpackReport;
@@ -42,6 +46,10 @@ export interface PakkaConnection {
   readonly serverId: string;
   readonly sessionId: string;
   readonly signal: AbortSignal;
+  /** Per-reader operation lifetime. The workspace remains usable while suspended. */
+  readonly operationSignal?: AbortSignal;
+  /** Views share their connection's local catalogues, never its operation lifetime. */
+  readonly catalogueKey?: object;
   readonly workbench: PocketClient;
   readonly services: WebUiServiceClient;
   readonly extensions: ExtensionClient;
@@ -68,7 +76,7 @@ export function csrf(): string | null {
 export async function connectPakka(
   sameOrigin: string,
   signal: AbortSignal,
-  expired: (message?: string) => void,
+  expired: (message?: string, replacement?: boolean) => void,
   node?: FleetConnectionOptions,
 ): Promise<PakkaConnection> {
   let identity: { nodeId: string; personId?: string; serverId?: string } | undefined = node && {
@@ -151,8 +159,8 @@ export async function connectPakka(
     }
   }
   function checkServer<T extends { readonly serverId: string }>(result: T): T {
-    if (result.serverId !== hello.serverId) {
-      expired("Pakka 已重新启动，请重新连接以核对当前身份。");
+    if (!signal.aborted && result.serverId !== hello.serverId) {
+      expired("Pakka 已重新启动，请重新连接以核对当前身份。", true);
       throw new Error("Pakka 服务身份已变化，原请求仍需核对。");
     }
     return result;
@@ -163,14 +171,25 @@ export async function connectPakka(
     client: PocketClient,
     options?: Parameters<PocketClient["request"]>[1],
   ) {
-    const result = checkServer(await client.request({ op: "hello" }, options));
-    if (result.kind !== "hello" || result.person.id !== helloPerson) {
-      expired("登录身份已变化，请重新连接。");
+    const result = await client.request({ op: "hello" }, options);
+    signal.throwIfAborted();
+    options?.signal?.throwIfAborted();
+    if (
+      result.kind !== "hello" ||
+      result.person.id !== helloPerson ||
+      result.nodeId !== helloNode ||
+      result.sessionId !== helloSession ||
+      result.fingerprint !== helloFingerprint
+    ) {
+      expired("UNAUTHENTICATED");
       throw new Error("登录身份已变化。");
     }
-    return result;
+    return checkServer(result);
   }
   const helloPerson = hello.person.id;
+  const helloNode = hello.nodeId,
+    helloSession = hello.sessionId,
+    helloFingerprint = hello.fingerprint;
   function createExtensionScope(): ExtensionClient {
     const extensions = createExtensionClient({
       ...binding,
@@ -266,6 +285,8 @@ export async function connectPakka(
       };
     },
     serviceFeatures: capabilities.capabilities.features,
+    hostId: hello.nodeId,
+    fingerprint: node?.fingerprint ?? hello.fingerprint,
     identity: JSON.stringify([...(node ? [node.nodeId] : []), hello.serverId, hello.person.id]),
     ...(node && {
       nodeId: node.nodeId,
@@ -373,7 +394,7 @@ export async function exchangeCredential(
 }
 
 export function requestSignal(ui: AbortSignal, connection: PakkaConnection) {
-  return AbortSignal.any([ui, connection.signal]);
+  return AbortSignal.any([ui, connection.operationSignal ?? connection.signal]);
 }
 // The older form and content helpers throw plain Errors. Only fixed local
 // instructions can cross this boundary; arbitrary exception bodies may contain

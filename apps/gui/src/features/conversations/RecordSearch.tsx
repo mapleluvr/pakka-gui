@@ -40,8 +40,11 @@ function localText(
 ) {
   if (row.kind === "message" && row.message.role === "assistant" && sources.size) {
     const { content, contentReference } = row.message;
-    const loaded = (ref: unknown, text: string) =>
-      ref ? (sources.get(JSON.stringify([bindings.conversation, ref])) ?? text) : text;
+    const loaded = (ref: unknown, text: string) => {
+      if (!ref) return text;
+      const key = JSON.stringify([bindings.conversation, ref]);
+      return sources.get("read:" + key) ?? sources.get(key) ?? text;
+    };
     return typeof content === "string"
       ? loaded(contentReference, content)
       : content
@@ -99,7 +102,25 @@ function localResults(
   }
   return matches.reverse();
 }
-function Snippet({ item }: { item: Match }) {
+// A hit can start in the middle of a serialized declaration. Never decode it
+// into controls. Quote just the matching text when field delimiters intrude;
+// retain the immutable server hit and its byte offset for opening the original.
+function excerpt(item: Match) {
+  if (item.title !== "正文" && item.title !== "助手") return item;
+  const { snippet, start, end } = item;
+  const syntax =
+    /<!--pakka-ui:|-->|"(?:items|question|options|correct|explanation|svg|alt|props|group|input|label|id|title|type|version|ref|mode)"\s*:|",\s*"\w+"\s*:/;
+  if (!syntax.test(snippet)) return item;
+  const left = snippet.slice(0, start);
+  const right = snippet.slice(end);
+  const opening = Math.max(left.lastIndexOf('"'), left.lastIndexOf("\n"));
+  const closing = right.search(/["\r\n]/);
+  const begin = opening < 0 ? 0 : opening + 1;
+  const stop = closing < 0 ? snippet.length : end + closing;
+  return { ...item, snippet: snippet.slice(begin, stop), start: start - begin, end: end - begin };
+}
+function Snippet({ item: original }: { item: Match }) {
+  const item = excerpt(original);
   const before = Array.from(item.snippet.slice(0, item.start).replace(/\s+/g, " "));
   const after = Array.from(item.snippet.slice(item.end).replace(/\s+/g, " "));
   return (
@@ -208,7 +229,8 @@ export function RecordSearch({
   const task = useRef<AbortController>(null);
   const withdraw = useWithdraw();
   const { connection, conversation, ui } = bindings;
-  const supported = connection.serviceFeatures.includes("resource.search");
+  const paused = !!connection.operationSignal?.aborted;
+  const supported = !paused && connection.serviceFeatures.includes("resource.search");
   const remote = !!result;
   function cancel() {
     task.current?.abort();
@@ -227,11 +249,20 @@ export function RecordSearch({
     setQuery("");
     toggle(false);
   }
-  const button = useConversationPanelTrigger("search", open, () => toggle(true), close);
+  const button = useConversationPanelTrigger(
+    "search",
+    open,
+    () => {
+      records.beginSearch();
+      toggle(true);
+    },
+    close,
+  );
   useLayoutEffect(() => {
     if (!open) close();
+    else cancel();
     return () => task.current?.abort();
-  }, [open, connection, conversation, ui]);
+  }, [open, connection, conversation, ui, paused]);
   const valid = !!query.trim();
   const sources = useMountedSources(open && !remote);
   const matches = useMemo(
@@ -411,13 +442,18 @@ export function RecordSearch({
             )}
             {!remote && (
               <p className="record-note">
-                当前查找已载入的预览及屏内回答。
-                {!supported
-                  ? "此主机不支持全对话搜索。"
-                  : query.length > 128
-                    ? "全对话关键词限 128 个字符。"
-                    : "“搜全对话”查找主机已保存的文字。"}
+                当前查找已载入的预览和保留的回答。
+                {connection.operationSignal?.aborted
+                  ? "连接恢复后可查更多。"
+                  : !supported
+                    ? "此主机不支持全对话搜索。"
+                    : query.length > 128
+                      ? "全对话关键词限 128 个字符。"
+                      : "“搜全对话”查找主机已保存的文字。"}
               </p>
+            )}
+            {paused && result && (
+              <p className="record-note">上次检索结果 · 恢复连接后可定位或继续查找。</p>
             )}
             {remote && result?.gaps !== 0 && (
               <p className="record-note">有 {result?.gaps} 条记录无法完整核对。</p>
@@ -427,7 +463,7 @@ export function RecordSearch({
                 className="record-hit"
                 type="button"
                 key={i}
-                disabled={busy}
+                disabled={busy || (paused && !!result)}
                 onClick={() => select(item)}
               >
                 <small>
@@ -447,7 +483,7 @@ export function RecordSearch({
                   className="record-next"
                   label="继续搜索"
                   variant="ghost"
-                  isDisabled={busy}
+                  isDisabled={busy || paused}
                   onClick={() => search(result)}
                 />
               ) : (

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { RetrySettings } from "../conversations/retry/RetrySettings.js";
+import { supported as supportsRetries } from "../conversations/retry/service.js";
 import { UiIcon } from "../../sdk/icons.js";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog } from "@astryxdesign/core/Dialog";
@@ -86,6 +88,7 @@ export function ConversationProfileView({
   const [presets, setPresets] = useState<readonly PresetRow[]>([]);
   const [draft, setDraft] = useState(() => readProfileDraft(key, decodeDraft));
   const [part, setPart] = useState<(typeof sections)[number]["id"]>("basic");
+  const [retryOpen, setRetryOpen] = useState(false);
   const [dialog, setDialog] = useState<"review" | "promote" | "preview" | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -607,6 +610,19 @@ export function ConversationProfileView({
                 </div>
               </aside>
               <div className="profile-main-editor" hidden={narrow && part === "source"}>
+                {view && supportsRetries(connection) && (
+                  <div className="actions">
+                    <Button label="生成重试" variant="ghost" onClick={() => setRetryOpen(true)} />
+                    <RetrySettings
+                      ui={ui}
+                      connection={connection}
+                      target={view.target}
+                      open={retryOpen}
+                      setOpen={setRetryOpen}
+                      disabled={offline}
+                    />
+                  </div>
+                )}
                 <ProfileFields
                   ui={ui}
                   connection={connection}

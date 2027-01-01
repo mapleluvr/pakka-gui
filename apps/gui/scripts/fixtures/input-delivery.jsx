@@ -67,6 +67,7 @@ function mount(conversationId = "c") {
   session = new AbortController();
   const connection = {
     nodeId: "node",
+    fingerprint: probe.fingerprint,
     person: { id: "me", role: "driver" },
     identity: ++generation,
     signal: session.signal,

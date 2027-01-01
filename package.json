@@ -1,7 +1,7 @@
 {
   "name": "pakka-gui-workspace",
   "private": true,
-  "version": "0.1.1-alpha30",
+  "version": "0.1.1-alpha31",
   "type": "module",
   "workspaces": [
     "packages/sdk",
@@ -30,8 +30,8 @@
   "devDependencies": {
     "@astryxdesign/core": "0.7.15",
     "@astryxdesign/theme-neutral": "0.7.15",
-    "@pakka/client": "file:vendor/pakka-client-0.1.0-reading-753e3511d930.tgz",
-    "@pakka/protocol": "file:vendor/pakka-protocol-0.1.0-reading-d2fc26ce3d26.tgz",
+    "@pakka/client": "file:vendor/pakka-client-0.1.0-retry-a7c8df5e1d92.tgz",
+    "@pakka/protocol": "file:vendor/pakka-protocol-0.1.0-retry-1b8399896745.tgz",
     "@stylexjs/stylex": "0.19.2",
     "@tanstack/react-virtual": "3.13.12",
     "@tauri-apps/cli": "^2.13.0",

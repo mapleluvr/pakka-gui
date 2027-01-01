@@ -1,3 +1,6 @@
+::highlight(pakka-arriving) {
+  color: color-mix(in srgb, currentColor 68%, transparent);
+}
 .conversation-reading .message-assistant .answer-render {
   min-width: 0;
   font-size: 1rem;

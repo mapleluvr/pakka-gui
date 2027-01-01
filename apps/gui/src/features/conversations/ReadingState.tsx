@@ -3,12 +3,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useSyncExternalStore,
   useState,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { delivered as answerSources } from "./delivered.js";
 import type { SearchCursor } from "../../integrations/pakka/content.js";
 
 export type ReadingAnchor = { index: number; offset: number };
@@ -32,32 +34,6 @@ type ReadingMemory = {
   open: Map<string, boolean>;
   originals: Map<string, OriginalPosition>;
 };
-// Only mounted, successfully hydrated sources participate in local lookup.
-// Removing a row also removes its lookup; never populate the disclosure memory.
-function answerSources() {
-  let sources: ReadonlyMap<string, string> = new Map();
-  const listeners = new Set<() => void>();
-  function change(key: string, body?: string) {
-    const next = new Map(sources);
-    if (body === undefined) next.delete(key);
-    else next.set(key, body);
-    sources = next;
-    for (const notify of listeners) notify();
-  }
-  return {
-    get: () => sources,
-    subscribe(fn: () => void) {
-      listeners.add(fn);
-      return () => {
-        listeners.delete(fn);
-      };
-    },
-    register(key: string, body: string) {
-      change(key, body);
-      return () => change(key);
-    },
-  };
-}
 const empty = answerSources();
 type ReadingScope = ReadingMemory & {
   sources: ReturnType<typeof answerSources>;
@@ -67,24 +43,30 @@ type ReadingScope = ReadingMemory & {
   controls: HTMLElement | null;
 };
 const ReadingContext = createContext<ReadingScope | null>(null);
+export const BodySettled = createContext<(() => void) | null>(null);
 
-/** View-local control positions only. Body bytes never enter storage or this retained map. */
+/** One disclosure: remote I/O can stop without releasing the reading window. */
 export function ReadingState({
   children,
   controls = null,
   followRevision = 0,
   withdraw,
+  paused = false,
+  synced,
 }: {
   children: ReactNode;
   controls?: HTMLElement | null;
   followRevision?: number;
   withdraw?: () => void;
+  paused?: boolean;
+  synced?: number;
 }) {
   const [memory] = useState<ReadingMemory>(() => ({
     open: new Map(),
     originals: new Map(),
   }));
   const [sources] = useState(answerSources);
+  useLayoutEffect(() => () => sources.dispose(), [sources]);
   const [original, setOriginal] = useState<string | null>(null);
   useEffect(() => {
     if (followRevision > 0) setOriginal(null);
@@ -93,10 +75,21 @@ export function ReadingState({
     () => ({ ...memory, original, setOriginal, controls, withdraw, sources }),
     [memory, original, controls, withdraw, sources],
   );
-  return <ReadingContext.Provider value={scope}>{children}</ReadingContext.Provider>;
+  return (
+    <StaleContext.Provider value={paused ? (synced ?? 0) : null}>
+      <ReadingContext.Provider value={scope}>{children}</ReadingContext.Provider>
+    </StaleContext.Provider>
+  );
+}
+const StaleContext = createContext<number | null>(null);
+export function useLastSync() {
+  return useContext(StaleContext);
 }
 export function useRegisterSource() {
   return useContext(ReadingContext)?.sources.register;
+}
+export function useDelivered() {
+  return useContext(ReadingContext)?.sources;
 }
 export function useMountedSources(open: boolean) {
   const scope = useContext(ReadingContext);

@@ -1,4 +1,6 @@
-import { useEffect, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { BuiltinWorkspace } from "./useWorkspaceBinding.js";
+import { workspaceOwner } from "../integrations/pakka/workspace.js";
+import { useContext, useEffect, useState, useSyncExternalStore, type MouseEvent } from "react";
 import type { ViewTarget } from "@pakka/webui-sdk";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
@@ -125,6 +127,7 @@ function ApplicationShell({
   refreshExtensions(): Promise<void>;
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const workspace = useContext(BuiltinWorkspace)?.connection ?? identity.connection;
   const active = state.instances.find((v) => v.id === navigation.active);
   return (
     <>
@@ -133,7 +136,7 @@ function ApplicationShell({
       </a>
       <div className="workspace" data-sidebar-collapsed={sidebarCollapsed}>
         <WorkspaceNavigation
-          key={identity.connection?.identity ?? "offline"}
+          key={workspace ? workspaceOwner(workspace) : "offline"}
           expand={() => setSidebarCollapsed(false)}
           registry={registry}
           state={state}
@@ -144,7 +147,7 @@ function ApplicationShell({
           linkClick={linkClick}
           select={select}
           restore={navigation.restore}
-          connection={identity.connection}
+          connection={workspace}
           account={(close) => identityControls.controls(close, refreshExtensions)}
         />
         <ShellStage

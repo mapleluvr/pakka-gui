@@ -445,7 +445,10 @@ button.directory-choice {
   width: 100%;
   min-width: 0;
 }
-.transcript-row,
+.transcript-row {
+  display: flow-root;
+  min-width: 0;
+}
 .original-line {
   position: absolute;
   top: 0;

@@ -23,7 +23,11 @@ export function useMaterialDraft(
   useLayoutEffect(() => {
     if (!node || !ui.subscribeLocation) return;
     const end = new AbortController();
-    const signal = AbortSignal.any([ui.signal, connection.signal, end.signal]);
+    const signal = AbortSignal.any([
+      ui.signal,
+      connection.operationSignal ?? connection.signal,
+      end.signal,
+    ]);
     if (signal.aborted) return;
     const identity = { node, actor: connection.person.id, target };
     const live = () => !signal.aborted;

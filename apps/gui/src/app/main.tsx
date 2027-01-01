@@ -1,4 +1,6 @@
-import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BuiltinWorkspace, useWorkspaceBinding } from "./useWorkspaceBinding.js";
+import { workspaceOwner } from "../integrations/pakka/workspace.js";
 import { createRoot } from "react-dom/client";
 import { defineUiPlugin, type UiViewProps, type ViewTarget } from "@pakka/webui-sdk";
 import { createUiRegistry, type UiRegistry } from "../host/registry.js";
@@ -65,42 +67,54 @@ const PeopleView = lazy(() =>
   })),
 );
 
-function WorkspaceRoute(props: UiViewProps<PakkaConnection>) {
-  return <WorkspaceView {...props} />;
+function WorkspaceRoute(props: UiViewProps<string>) {
+  const wire = useContext(BuiltinWorkspace)?.connection;
+  return wire && workspaceOwner(wire) === props.bindings ? (
+    <WorkspaceView {...props} bindings={wire} />
+  ) : null;
 }
 function PeopleRoute(props: UiViewProps<PakkaConnection>) {
   return <PeopleView {...props} />;
 }
 
-function conversationPlugin(extensions: PakkaExtensions, registry: UiRegistry) {
-  function History(props: UiViewProps<PakkaConnection>) {
+function conversationPlugin(registry: UiRegistry) {
+  function History(props: UiViewProps<string>) {
+    const workspace = useContext(BuiltinWorkspace);
+    const wire = workspace?.connection;
+    const extensions = workspace?.extensions;
     const title = useCallback(
       (name: string) => {
         if (!props.ui.signal.aborted) registry.setTitle(props.ui.instanceId, name);
       },
       [props.ui],
     );
+    if (!wire || workspaceOwner(wire) !== props.bindings) return null;
     return (
       <ConversationView
         {...props}
+        bindings={wire}
         onTitle={title}
-        contributions={(target, menuTarget) => (
-          <ConversationExtensions
-            menuTarget={menuTarget}
-            ui={props.ui}
-            target={target}
-            extensions={extensions}
-            preferenceKey={JSON.stringify([
-              "pakka.plugin-menu",
-              props.bindings.serverId,
-              props.bindings.person.id,
-            ])}
-          />
-        )}
+        contributions={
+          !extensions
+            ? undefined
+            : (target, menuTarget) => (
+                <ConversationExtensions
+                  menuTarget={menuTarget}
+                  ui={props.ui}
+                  target={target}
+                  extensions={extensions}
+                  preferenceKey={JSON.stringify([
+                    "pakka.plugin-menu",
+                    wire.serverId,
+                    wire.person.id,
+                  ])}
+                />
+              )
+        }
       />
     );
   }
-  return defineUiPlugin<PakkaConnection>({
+  return defineUiPlugin<string>({
     api: 1,
     runtime: "react19-astryx0.7.15",
     id: "conversations",
@@ -151,6 +165,7 @@ function Root() {
     : {
         connection: fleet.activeConnection,
         busy: fleet.connecting,
+        retaining: false,
         error: fleet.connectionError,
         login: async () => {
           if (!fleet.activeNodeId) return false;
@@ -160,6 +175,13 @@ function Root() {
           if (fleet.activeNodeId) await fleet.logoutNode(fleet.activeNodeId);
         },
       };
+  const { connection: workspace, owner } = useWorkspaceBinding(
+    identity.connection,
+    useCookie,
+    cookie.retaining,
+    fleet.nodes.find((n) => n.nodeId === fleet.activeNodeId),
+  );
+  const [published, setPublished] = useState<{ source: PakkaConnection; api: PakkaExtensions }>();
   const current = useRef<PakkaConnection | null>(null);
   const extensions = useRef<ReturnType<typeof attachPakkaExtensions> | null>(null);
   current.current = identity.connection;
@@ -255,13 +277,25 @@ function Root() {
       if (notice) registry.dismiss(notice);
     };
   }, [fleet.hostKind, identity.connection?.person.id, registry]);
-  useEffect(() => {
+  // The bundled routes retain only the owner key. Remote contributions
+  // remain connection-scoped and never survive a binding change.
+  useLayoutEffect(() => {
+    if (!owner) return;
+    registry.publish({ plugin: conversationPlugin(registry), generation: owner, bindings: owner });
+    return () => {
+      try {
+        registry.remove("conversations");
+      } catch {
+        /* Reported by registry. */
+      }
+    };
+  }, [owner, registry]);
+  useLayoutEffect(() => {
     const connection = identity.connection;
     if (!connection) return;
     const attached = attachPakkaExtensions(connection, registry);
-    const conversations = conversationPlugin(attached, registry);
+    setPublished({ source: connection, api: attached });
     const plugins = [
-      conversations,
       modelSettings(connection),
       hostVersionSettings,
       ...(connection.serviceFeatures.includes("conversation-profile")
@@ -305,6 +339,7 @@ function Root() {
     });
     return () => {
       if (extensions.current === attached) extensions.current = null;
+      setPublished((previous) => (previous?.api === attached ? undefined : previous));
       try {
         attached.dispose();
       } catch {
@@ -348,30 +383,42 @@ function Root() {
     [identity.connection],
   );
   return (
-    <Application
-      registry={registry}
-      prepareView={prepareView}
-      identity={identity}
-      initialCredential={initialCredential}
-      refreshExtensions={async () => {
-        const attached = extensions.current;
-        try {
-          await attached?.refresh();
-        } catch {
-          if (
-            !attached ||
-            extensions.current !== attached ||
-            identity.connection?.signal.aborted ||
-            identity.connection?.isStopping?.()
-          )
-            return;
-          registry.notice({
-            tone: "warning",
-            message: "插件发现未能完成，请检查连接后重试。",
-          });
-        }
+    <BuiltinWorkspace.Provider
+      value={{
+        connection: workspace,
+        reconnect: workspace?.detached
+          ? () => {
+              if (!identity.busy) void identity.login();
+            }
+          : undefined,
+        extensions: published?.source === workspace ? published?.api : undefined,
       }}
-    />
+    >
+      <Application
+        registry={registry}
+        prepareView={prepareView}
+        identity={identity}
+        initialCredential={initialCredential}
+        refreshExtensions={async () => {
+          const attached = extensions.current;
+          try {
+            await attached?.refresh();
+          } catch {
+            if (
+              !attached ||
+              extensions.current !== attached ||
+              identity.connection?.signal.aborted ||
+              identity.connection?.isStopping?.()
+            )
+              return;
+            registry.notice({
+              tone: "warning",
+              message: "插件发现未能完成，请检查连接后重试。",
+            });
+          }
+        }}
+      />
+    </BuiltinWorkspace.Provider>
   );
 }
 

@@ -51,7 +51,6 @@
   }
 }
 .history-older,
-.history-newer,
 .record-date {
   display: flex;
   align-items: center;

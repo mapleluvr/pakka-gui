@@ -37,10 +37,15 @@ const scenes = [
         ),
       );
       await capture("wide");
-      await tap(".transcript-tail-controls button");
-      await wait(
-        "document.querySelector('.transcript-tail-controls button').innerText.includes('最新')",
-      );
+      const follow = ".transcript-tail-controls button";
+      const label = (s) =>
+        wait("document.querySelector('" + follow + "')?.innerText.trim()===" + JSON.stringify(s));
+      // Pausing while still at the tail offers following again, not a jump.
+      await label("暂停跟随");
+      await tap(follow);
+      await label("跟随新回复");
+      await tap(follow);
+      await label("暂停跟随");
       assert.equal(await evaluate("demo.writes"), 1);
     },
   },

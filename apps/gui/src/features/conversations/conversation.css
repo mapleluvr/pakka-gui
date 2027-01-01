@@ -75,23 +75,6 @@
 .reading-icon {
   flex: none;
 }
-.message-input-status {
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.8125rem;
-  font-weight: 400;
-  color: var(--app-muted);
-}
-.message-input-status[data-state="processing"] .reading-icon {
-  color: var(--app-accent);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .message-input-status[data-state="processing"] .reading-icon {
-    animation: reading-input-spin 1.4s linear 2;
-  }
-}
 @keyframes reading-input-spin {
   to {
     transform: rotate(1turn);
@@ -108,6 +91,7 @@
   padding: 16px;
 }
 .conversation-reading {
+  overflow-anchor: none;
   min-height: 0;
   min-width: 0;
   overflow: auto;
@@ -382,6 +366,20 @@ details[open] > summary > .activity-chevron {
     animation: reading-input-spin 1.4s linear infinite;
   }
 }
+.activity-strip > summary > span:has(.tool-progress) {
+  flex: 1;
+  overflow: hidden;
+}
+.tool-progress {
+  display: block;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-family-code);
+  font-weight: normal;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
 .activity-tree {
   margin-inline-start: 11px;
   padding-inline-start: 16px;
@@ -504,6 +502,15 @@ details[open] > summary > .activity-chevron {
 }
 .tool-panel {
   min-width: 0;
+}
+.thought-body {
+  margin-block: 4px 12px;
+  min-width: 0;
+}
+.thought-parts > summary {
+  cursor: pointer;
+  color: var(--app-muted);
+  padding-block: 10px;
 }
 .thought-row > .tool-panel {
   margin: 0 0 8px 32px;
@@ -793,41 +800,20 @@ details[open] > summary > .activity-chevron {
   font-size: 0.9rem;
   font-weight: 650;
 }
-.conversation-reading .message-label::before {
-  content: "";
-  width: 3px;
-  height: 24px;
-  flex-shrink: 0;
-  background: #3478f6;
-  border-radius: 2px;
+.conversation-reading .message-label bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.conversation-reading .message-assistant .message-label::before {
-  background: #9561e9;
-}
-.conversation-reading .message-assistant[data-streaming] .message-label::before {
-  background: linear-gradient(#9561e9 0 6px, transparent 6px) 0 0 / 100% 9px;
+.conversation-reading .message-assistant .message-heading:not(:has(time, button)) {
+  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .conversation-reading .message-assistant[data-streaming] .message-label::before {
-    animation: reply-progress 1.4s ease-in-out 2;
-  }
   .activity-strip .activity-mark {
     transition: color 160ms ease-out;
   }
-  .transcript:has([data-streaming], .activity-strip[data-running])
-    .message-input-status[data-state="processing"]
-    .reading-icon {
-    animation: none;
-  }
-  .message-input-status,
   .composer-primary > svg,
   .floating-composer .dictation > button > svg {
     animation: reply-appear 150ms ease-out;
-  }
-}
-@keyframes reply-progress {
-  to {
-    background-position-y: 9px;
   }
 }
 @keyframes reply-appear {

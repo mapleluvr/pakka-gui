@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,7 +34,12 @@ function failedFrontend(lines) {
       {
         cwd: import.meta.dirname,
         encoding: "utf8",
-        env: { ...process.env, TEST_ROOT: root, TEST_REPORT: lines(root).join("\n") },
+        // A Windows runner can pass a short TEMP alias while PowerShell expands it.
+        env: {
+          ...process.env,
+          TEST_ROOT: root,
+          TEST_REPORT: lines(root, realpathSync.native(root)).join("\n"),
+        },
       },
     );
     assert.equal(result.status, 17);
@@ -53,7 +58,7 @@ function failedFrontend(lines) {
 }
 
 test("frontend failure reports only known spec and TAP locations from the control checkout", () => {
-  const output = failedFrontend((root) => [
+  const output = failedFrontend((root, resolved) => [
     "\uFFFD failing tests: PRIVATE_TITLE",
     "test at scripts\\test-isolated-launcher.mjs:13:1",
     "\x1b[31mtest at scripts/test-isolated-launcher.mjs:13:1\x1b[0m",
@@ -63,6 +68,7 @@ test("frontend failure reports only known spec and TAP locations from the contro
     "    location: 'scripts\\\\test-work-inspection.mjs:1:1'",
     '  location: "test/bridge.test.ts:52:7"',
     "test at apps/gui/scripts/test-continuity.mjs:101:2",
+    "test at " + join(resolved, "apps/gui/scripts/test-handoff.mjs") + ":22:1",
     "✖ PRIVATE_TITLE (1ms)",
     "error: PRIVATE_ASSERTION",
     "npm error code 1",
@@ -73,11 +79,16 @@ test("frontend failure reports only known spec and TAP locations from the contro
     "failed test: apps/gui/scripts/test-work-inspection.mjs:1:1",
     "failed test: apps/tauri/bridge/test/bridge.test.ts:52:7",
     "failed test: apps/gui/scripts/test-continuity.mjs:101:2",
+    "failed test: apps/gui/scripts/test-handoff.mjs:22:1",
   ]);
 });
 
 test("frontend output cannot use other stages' diagnostics or arbitrary paths", () => {
-  const output = failedFrontend(() => [
+  const output = failedFrontend((root, resolved) => [
+    "test at " + root + "-other/apps/gui/scripts/test-handoff.mjs:1:1",
+    "test at " + resolved + "-other/apps/gui/scripts/test-handoff.mjs:1:1",
+    "test at " + root + "/../apps/gui/scripts/test-handoff.mjs:1:1",
+    "test at " + root + "/scripts/test-handoff.mjs:1:1",
     "test at scripts/test-never-existed.mjs:2:2",
     "test at ../scripts/test-handoff.mjs:1:1",
     "test at C:\\private\\apps\\gui\\scripts\\test-handoff.mjs:2:1",

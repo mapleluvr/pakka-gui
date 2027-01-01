@@ -266,11 +266,34 @@ test("older legacy pages prepend without jumping, local find returns to the old 
 });
 test("versioned search is explicit; stale/cancelled replies stay out, gaps accumulate, exact location returns to live", async () => {
   await withShellModelBrowser(async ({ evaluate: e, wait }) => {
-    await e(
-      "(" +
-        navigate +
-        ")();demo.connection.serviceFeatures.push('resource.search','resource.window');prepare()",
-    );
+    const start = () => {
+      demo.connection.serviceFeatures.push("resource.search", "resource.window");
+      // The tail can ask for timestamps between any click and its reply.
+      // Keep every read in the journal, but pair replies only with foreground actions.
+      window.isTimeRead = (r) =>
+        r.op === "resource.window" &&
+        r.reference.sessionId === "demo" &&
+        r.reference.conversationId === "reading" &&
+        r.anchor === undefined &&
+        r.direction === undefined &&
+        r.version === undefined &&
+        r.limit === 32;
+      window.actions = () => requests.filter((r) => !isTimeRead(r));
+      prepare();
+    };
+    await e(`(${navigate})();(${start})()`);
+    let index = 0;
+    const expectRead = async (op, fields) => {
+      await wait(`actions().length > ${index}`);
+      await e(`window.pendingRead = actions()[${index++}]`);
+      assert.equal(await e("pendingRead.op"), op);
+      assert.deepEqual(
+        await e("[pendingRead.reference.sessionId,pendingRead.reference.conversationId]"),
+        ["demo", "reading"],
+      );
+      for (const [key, value] of Object.entries(fields))
+        assert.equal(await e(`pendingRead.${key}`), value);
+    };
     await wait("!!$q('.history-older')&&anchor()>0");
     await e("openFind()");
     await wait("!!$q('[data-kind=search] input')");
@@ -278,36 +301,38 @@ test("versioned search is explicit; stale/cancelled replies stay out, gaps accum
     await wait("!!$q('.record-remote')");
     assert.equal(await e("requests.filter(r=>r.op==='resource.search').length"), 0);
     await e("tap('.record-remote')");
-    await wait("requests.at(-1)?.query==='old'");
-    await e("window.early=requests.at(-1);put('琥珀桥')");
+    await expectRead("resource.search", { query: "old", cursor: undefined });
+    await e("window.early=pendingRead;put('琥珀桥')");
     await wait("early.signal.aborted");
     await e(
       "early.resolve({hits:[{...hit,snippet:'late arrival'}],coverage:'complete',scanned:1});tap('.record-remote')",
     );
-    await wait("requests.at(-1)?.query==='琥珀桥'");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: undefined });
     await e(
-      "requests.at(-1).resolve({hits:[{...hit,entryId:'r3'}],coverage:'partial',gaps:1,scanned:3,next:'continue'})",
+      "pendingRead.resolve({hits:[{...hit,entryId:'r3'}],coverage:'partial',gaps:1,scanned:3,next:'continue'})",
     );
     await wait("!!$q('.record-next')");
     await e("tap('.record-next')");
-    await wait("requests.at(-1)?.cursor==='continue'");
-    await e("requests.at(-1).resolve({hits:[hit],coverage:'complete',scanned:3})");
+    await wait("requests.some(isTimeRead)");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: "continue" });
+    await e("pendingRead.resolve({hits:[hit],coverage:'complete',scanned:3})");
     await wait("document.querySelectorAll('.record-hit mark').length===2");
     assert.match(await e("$q('.record-coverage').innerText"), /缺口/);
     assert.equal(await e("$q('.record-hit mark').innerText"), "琥珀桥");
     await e("document.querySelectorAll('.record-hit')[1].click()");
-    await wait("requests.at(-1)?.anchor==='r2'");
-    assert.equal(await e("requests.at(-1).version"), "v");
-    await e("requests.at(-1).resolve({...page,status:'changed'})");
+    await expectRead("resource.window", { direction: "around", anchor: "r2" });
+    assert.equal(await e("pendingRead.version"), "v");
+    await e("pendingRead.resolve({...page,status:'changed'})");
     await wait("$q('[data-kind=search]')?.innerText.includes('变化')");
     assert.equal(await e("!!$q('.record-focus')"), false);
     await e("tap('.record-remote')");
-    await wait("requests.at(-1)?.query==='琥珀桥'");
-    await e("requests.at(-1).resolve({hits:[hit],coverage:'complete',scanned:6})");
+    await expectRead("resource.search", { query: "琥珀桥", cursor: undefined });
+    await e("pendingRead.resolve({hits:[hit],coverage:'complete',scanned:6})");
     await wait("!!$q('.record-hit mark')");
     await e("tap('.record-hit')");
-    await wait("requests.at(-1)?.anchor==='r2'");
-    await e("requests.at(-1).resolve(page)");
+    await expectRead("resource.window", { direction: "around", anchor: "r2" });
+    assert.equal(await e("pendingRead.version"), "v");
+    await e("pendingRead.resolve(page)");
     await wait("!!$q('.record-focus mark')");
     assert.equal(
       await e("$q('.record-focus').closest('[data-transcript-key]').dataset.transcriptKey"),
@@ -318,6 +343,7 @@ test("versioned search is explicit; stale/cancelled replies stay out, gaps accum
     await wait("!!$q('.return-reading')");
     await e("tap('.return-reading')");
     await wait("!$q('.record-focus')&&anchor()>0");
+    assert.equal(await e("actions().length"), 6);
     assert.equal(await e("demo.writes"), 0);
   }, fixture);
 });

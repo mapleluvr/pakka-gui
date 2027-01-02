@@ -599,3 +599,41 @@ test("manual Retry-After is a separate read deadline, never an auto dispatch", a
     assert.equal(await e("writes.length"), 0);
   }, reading);
 });
+test("only an exact work attempt joins the generation record and the original receipt", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait }) => {
+    await start(e);
+    await e("(" + retryFixture + ")()");
+    await e(`const call=demo.connection.services.request;
+ window.calls=[];demo.connection.serviceFeatures=[...demo.connection.serviceFeatures,"primary-work.read"];
+ const receipt={id:"receipt",entryId:"question",target:{...agent,incarnation:"then-1"},status:"unanswered",actorId:"owner",requestId:"r-1"};
+ demo.connection.services.request=(c,o)=>{
+ calls.push(c);
+ if(c.op==="input.history")return Promise.resolve({page:{items:[{receipt,mode:"prompt",preview:"发来问题"}]}});
+ if(c.op==="primary-work.read")return Promise.resolve({kind:"primary-work",actorId:"owner",target:c.target,receiptId:c.receiptId,
+ inspection:{status:"found",entryId:"question",workId:"work",revision:"w",unresolved:true,eligibility:{status:"denied",reason:"unresolved"},
+ attemptCount:12,groupCount:0,toolGroups:[],attempts:[{attemptId:"attempt-12",position:12,status:"unknown",reason:"transport",inputTokens:null,outputTokens:null,providerInputTokens:null,retryOf:null}]}});
+ return call(c,o)};
+ retry({state:"unknown",reason:"unknown",automatic:1,limit:3,retries:1,dueAt:null,actions:[],
+ attempts:[{trigger:"initial",attemptId:"elsewhere",entryId:null,state:"unknown",reason:null},{trigger:"automatic",attemptId:"attempt-12",entryId:"fail",state:"failed",reason:"auth"}]});demo.reopen()`);
+    await wait("!!document.querySelector('.retry-state')");
+    const body = await e('document.querySelector(".retry-state").innerText');
+    assert.match(body, /未完成/);
+    assert.doesNotMatch(body, /派发情况待确认/);
+    await e(
+      '[...document.querySelectorAll("button")].find(b=>b.textContent==="核对原工作").click()',
+    );
+    await wait('!!document.querySelector(".work-retries")');
+    await e('document.querySelector(".work-retries").open=true');
+    const rows = await e('[...document.querySelectorAll(".work-retries li")].map(l=>l.innerText)');
+    assert.match(rows[0], /本轮首次请求.*未匹配/s);
+    assert.doesNotMatch(rows[0], /传输异常/);
+    assert.match(rows[1], /身份验证失败.*整项工作第 12 次请求.*上游处理未确认.*传输异常/s);
+    assert.deepEqual(
+      await e(
+        'calls.filter(c=>c.op==="primary-work.read").map(c=>[c.receiptId,c.target.incarnation])',
+      ),
+      [["receipt", "then-1"]],
+    );
+    assert(!(await e("calls.some(c=>c.op.endsWith('write'))")));
+  }, reading);
+});

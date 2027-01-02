@@ -1,10 +1,23 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { startEvent, type Trigger } from "../../integrations/pakka/diagnostics.js";
+import {
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PocketSnapshot } from "@pakka/protocol/pocket";
 import type { EntryRef } from "./notebook/source-actions.js";
 import { readDenied } from "./answer-read.js";
 import { WorkInspection } from "./WorkInspection.js";
 import { Button } from "@astryxdesign/core/Button";
-import { ConversationPanel, useConversationPanelTrigger } from "./ConversationPanel.js";
+import {
+  ConversationPanel,
+  useConversationPanelTrigger,
+  usePanelContext,
+} from "./ConversationPanel.js";
 import { InputReceiptRow } from "./InputReceiptRow.js";
 import { createPortal } from "react-dom";
 import { ComposerIcon } from "./ComposerIcons.js";
@@ -47,6 +60,7 @@ function decodeControl(value: unknown): Control {
 
 /** Server-owned receipts; a lost mutation response only leads to observation. */
 export function InputActivity({
+  openWork,
   ui,
   connection,
   target,
@@ -60,6 +74,7 @@ export function InputActivity({
   live,
   stopTarget,
 }: {
+  openWork?: Ref<(id: string) => void>;
   stopTarget: HTMLElement | null;
   ui: UiContext;
   connection: PakkaConnection;
@@ -84,6 +99,13 @@ export function InputActivity({
     readPending(key, decodeControl),
   );
   const [cursor, setCursor] = useState<string | undefined>();
+  const [displayedCursor, setDisplayedCursor] = useState<string | undefined>();
+  const cause = useRef<Trigger>("open");
+  function readPage(next?: string) {
+    cause.current = "manual";
+    setCursor(next);
+    setRefresh((n) => n + 1);
+  }
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
@@ -107,6 +129,13 @@ export function InputActivity({
             receipt.target.conversationId === target.conversationId,
         )
       : [];
+  const { activate } = usePanelContext();
+  useImperativeHandle(openWork, () => (id) => {
+    if (!supportsWork || !rows.some((row) => row.receipt.id === id)) return;
+    activate("history");
+    setExpanded(true);
+    select(id);
+  });
   const inspected =
     expanded && supportsWork && selected
       ? rows.find(({ receipt }) => receipt.id === selected)
@@ -138,12 +167,15 @@ export function InputActivity({
   const historyTrigger = useConversationPanelTrigger(
     "history",
     expanded,
-    () => setExpanded(true),
+    () => {
+      if (readError && !reading && !disabled) readPage(cursor);
+      setExpanded(true);
+    },
     () => setExpanded(false),
   );
   useEffect(() => {
-    if (!busy && (pending || error || readError)) setExpanded(true);
-  }, [pending, error, readError, busy]);
+    if (!busy && (pending || error)) setExpanded(true);
+  }, [pending, error, busy]);
   const admission = useRef(false);
   const alive = () => !ui.signal.aborted && !connection.signal.aborted;
   useEffect(() => {
@@ -155,7 +187,8 @@ export function InputActivity({
       setReadError(null);
       return () => controller.abort();
     }
-    const read = async () => {
+    const read = async (source: Trigger) => {
+      const event = startEvent(connection.signal, target, "inputs", source);
       setReading(true);
       setReadError(null);
       try {
@@ -163,7 +196,12 @@ export function InputActivity({
           { op: "input.history", target, ...(cursor ? { cursor } : {}) },
           { signal },
         );
-        if (signal.aborted) return;
+        if (signal.aborted) {
+          event.mark("discarded");
+          return;
+        }
+        event.mark("ok");
+        setDisplayedCursor(cursor);
         setPage(value.page);
         if (
           running ||
@@ -172,18 +210,23 @@ export function InputActivity({
           )
         )
           timer = setTimeout(() => {
-            void read();
+            void read("timer");
           }, 1500);
       } catch (reason) {
+        event.mark(signal.aborted ? "discarded" : readDenied(reason) ? "denied" : "failed", reason);
         if (!signal.aborted) {
-          if (readDenied(reason)) setPage(null);
+          if (readDenied(reason)) {
+            setPage(null);
+            setDisplayedCursor(undefined);
+          }
           setReadError(describeFailure(reason, "read"));
         }
       } finally {
         if (!signal.aborted) setReading(false);
       }
     };
-    void read();
+    void read(cause.current);
+    cause.current = "revision";
     return () => {
       controller.abort();
       clearTimeout(timer);
@@ -303,7 +346,14 @@ export function InputActivity({
         className="input-summary"
         ref={trigger}
         aria-label="我的输入"
-        title={pending ? "我的输入 · 控制请求待核对" : "我的输入"}
+        aria-description={readError ? "上次读取失败，打开后重新核对。" : undefined}
+        title={
+          pending
+            ? "我的输入 · 控制请求待核对"
+            : readError
+              ? "我的输入 · 上次读取失败，打开后重新核对"
+              : "我的输入"
+        }
         aria-controls={expanded ? detailsId : undefined}
         {...historyTrigger}
       >
@@ -361,7 +411,7 @@ export function InputActivity({
                 aria-disabled={reading || disabled}
                 title={reading ? "正在刷新输入清单…" : "刷新输入状态"}
                 onClick={() => {
-                  if (!reading && !disabled) setRefresh((value) => value + 1);
+                  if (!reading && !disabled) readPage(cursor);
                 }}
               >
                 <ReadingIcon name={reading ? "processing" : "refresh"} />
@@ -370,14 +420,14 @@ export function InputActivity({
           }
           footer={
             !inspected &&
-            (cursor || page?.nextCursor) && (
+            (displayedCursor || cursor || page?.nextCursor) && (
               <>
-                {cursor && (
+                {(displayedCursor || cursor) && (
                   <Button
                     label="最近输入"
                     variant="ghost"
                     isDisabled={reading || disabled}
-                    onClick={() => setCursor(undefined)}
+                    onClick={() => readPage()}
                   />
                 )}
                 {page?.nextCursor && (
@@ -385,7 +435,7 @@ export function InputActivity({
                     label="更早输入"
                     variant="ghost"
                     isDisabled={reading || disabled}
-                    onClick={() => setCursor(page.nextCursor)}
+                    onClick={() => readPage(page.nextCursor)}
                   />
                 )}
               </>
@@ -434,6 +484,11 @@ export function InputActivity({
           )}
           {readError && (
             <p role="alert" className="error-text">
+              {page
+                ? displayedCursor === cursor
+                  ? "仍显示上次读取的输入。"
+                  : "仍显示上一页，可再次翻页。"
+                : ""}
               输入清单读取失败：{readError}
             </p>
           )}

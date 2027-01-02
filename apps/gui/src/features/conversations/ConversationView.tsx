@@ -13,7 +13,7 @@ import { conversationReference } from "../../integrations/pakka/resources.js";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { ConversationPanelHost } from "./ConversationPanel.js";
 import { RetrySettings } from "./retry/RetrySettings.js";
-import { supported as supportsRetries } from "./retry/service.js";
+import { ReviewOriginal, supported as supportsRetries } from "./retry/service.js";
 import { HistoryBody } from "./HistoryBody.js";
 import { ReadingIcon } from "./ReadingIcons.js";
 import { ReplyHost } from "./figures/reply.js";
@@ -44,6 +44,7 @@ const resolutionLabels = {
 };
 const observationLabels = {
   reading: "正在连接实时更新…",
+  baseline: "已取回记录，等待实时更新 · 暂不能发送",
   live: "",
   recovering: "正在重新连接，新的消息可能延迟显示",
   stopped: "实时更新已暂停",
@@ -88,6 +89,7 @@ export function ConversationView({
   const readingWidth = useReadingWidth();
   const reference = useMemo(() => conversationReference(ui.resource), [ui]);
   const [before, setBefore] = useState<string | undefined>();
+  const openWork = useRef<(id: string) => void>(null);
   const [inputs, setInputs] = useState<ConversationInputHistory | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [followRevision, setFollowRevision] = useState(0);
@@ -248,6 +250,7 @@ export function ConversationView({
           </button>
           {resolution?.status === "loaded" && (
             <InputActivity
+              openWork={openWork}
               key={JSON.stringify([workspaceOwner(bindings), resolution.target])}
               stopTarget={stopTarget}
               ui={ui}
@@ -423,61 +426,86 @@ export function ConversationView({
               >
                 {page && (
                   <>
-                    <HistoryBody
-                      key={JSON.stringify([workspaceOwner(wire), reference, before])}
-                      paintTail={paintTail}
-                      recovery={recovery}
-                      followRevision={before ? 0 : followRevision}
-                      scroll={scroll}
-                      controls={readingControls}
-                      searchTarget={searchTarget}
-                      onSource={
-                        online && resolution?.status === "loaded"
-                          ? (mode, r, text) => sourceAction.current?.(mode, r, text)
-                          : undefined
-                      }
-                      located={located}
-                      clearLocated={() => setLocated(null)}
-                      canStart={
-                        history?.status === "loaded" &&
-                        online &&
-                        !before &&
-                        !page.entriesTruncated &&
-                        !running &&
-                        !error &&
-                        !loading
-                      }
-                      entries={page.entries}
-                      boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
-                      exitOlder={
-                        before
-                          ? () => {
-                              setBefore(undefined);
-                              setLocated(null);
-                              setFollowRevision((n) => n + 1);
-                            }
-                          : undefined
-                      }
-                      inputs={resolution?.status === "loaded" ? inputs : null}
-                      retryTarget={resolution?.status === "loaded" ? resolution.target : undefined}
-                      connected={!before && observation === "live" && !loading && !error}
-                      processingLive={
-                        !before && observation === "live" && !loading && !error && running
-                      }
-                      live={
-                        history?.status === "loaded" && !before ? history.snapshot.live : undefined
-                      }
-                      onFork={
-                        online &&
-                        resolution?.status === "loaded" &&
-                        bindings.person.role === "admin"
-                          ? setForkEntry
-                          : undefined
-                      }
-                      ui={ui}
-                      connection={bindings}
-                      conversation={reference}
-                    />
+                    <ReviewOriginal
+                      value={(item) => {
+                        if (
+                          paused ||
+                          !item.receiptId ||
+                          resolution?.status !== "loaded" ||
+                          !bindings.serviceFeatures.includes("primary-work.read")
+                        )
+                          return;
+                        const receipt = inputs?.items.find(
+                          ({ receipt: r }) =>
+                            r.id === item.receiptId &&
+                            r.entryId === item.inputEntryId &&
+                            r.actorId === bindings.person.id &&
+                            r.target.sessionId === reference.sessionId &&
+                            r.target.conversationId === reference.conversationId,
+                        )?.receipt;
+                        if (receipt) return () => openWork.current?.(receipt.id);
+                      }}
+                    >
+                      <HistoryBody
+                        key={JSON.stringify([workspaceOwner(wire), reference, before])}
+                        paintTail={paintTail}
+                        recovery={recovery}
+                        followRevision={before ? 0 : followRevision}
+                        scroll={scroll}
+                        controls={readingControls}
+                        searchTarget={searchTarget}
+                        onSource={
+                          online && resolution?.status === "loaded"
+                            ? (mode, r, text) => sourceAction.current?.(mode, r, text)
+                            : undefined
+                        }
+                        located={located}
+                        clearLocated={() => setLocated(null)}
+                        canStart={
+                          history?.status === "loaded" &&
+                          online &&
+                          !before &&
+                          !page.entriesTruncated &&
+                          !running &&
+                          !error &&
+                          !loading
+                        }
+                        entries={page.entries}
+                        boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
+                        exitOlder={
+                          before
+                            ? () => {
+                                setBefore(undefined);
+                                setLocated(null);
+                                setFollowRevision((n) => n + 1);
+                              }
+                            : undefined
+                        }
+                        inputs={resolution?.status === "loaded" ? inputs : null}
+                        retryTarget={
+                          resolution?.status === "loaded" ? resolution.target : undefined
+                        }
+                        connected={!before && observation === "live" && !loading && !error}
+                        processingLive={
+                          !before && observation === "live" && !loading && !error && running
+                        }
+                        live={
+                          history?.status === "loaded" && !before
+                            ? history.snapshot.live
+                            : undefined
+                        }
+                        onFork={
+                          online &&
+                          resolution?.status === "loaded" &&
+                          bindings.person.role === "admin"
+                            ? setForkEntry
+                            : undefined
+                        }
+                        ui={ui}
+                        connection={bindings}
+                        conversation={reference}
+                      />
+                    </ReviewOriginal>
                   </>
                 )}
               </ReadingState>

@@ -20,14 +20,9 @@ import type {
   UpgradePreview,
 } from "@pakka/gui-tauri-bridge";
 import { connectPakka, type PakkaConnection } from "../../integrations/pakka/connection.js";
+import { startEvent } from "../../integrations/pakka/diagnostics.js";
 import type { NodeModpackReport } from "../../integrations/pakka/modpack.js";
-import {
-  endpointKind,
-  readRoster,
-  saveRoster,
-  type RosterStorage,
-  type RosterNode,
-} from "./roster.js";
+import { endpointKind, RosterJournal, type RosterStorage, type RosterNode } from "./roster.js";
 
 import {
   connectionMessage,
@@ -116,6 +111,7 @@ export class FleetStore {
   private pairing = false;
   private loggingOut: string | null = null;
   private current: ReturnType<FleetStore["state"]>;
+  private readonly roster: RosterJournal;
   constructor(
     runtime: Runtime,
     private readonly storage?: RosterStorage,
@@ -123,7 +119,8 @@ export class FleetStore {
   ) {
     this.hostKind = runtime.kind;
     this.host = runtime.host;
-    for (const row of readRoster(storage)) this.rows.set(row.nodeId, view(row));
+    this.roster = new RosterJournal(storage);
+    for (const row of this.roster.initial()) this.rows.set(row.nodeId, view(row));
     this.current = this.state();
   }
   private state() {
@@ -145,6 +142,7 @@ export class FleetStore {
       connectionError: node?.lastError ?? null,
       tofuAlert: this.alert,
       pendingPair: this.pair,
+      rosterIssue: this.roster.issue,
       shareItems: this.shares,
       inboxItems,
       totalUnread: inboxItems.filter((i) => !i.read).length,
@@ -176,24 +174,37 @@ export class FleetStore {
     this.current = this.state();
     for (const cb of this.listeners) cb();
   }
-  private save() {
-    saveRoster(this.storage, this.rows.values());
+  private async save(id?: string) {
+    const event = startEvent(undefined, this.roster, "roster", id ? "other" : "manual");
+    const additions = await (id
+      ? this.roster.update(id, this.rows.get(id) ?? null)
+      : this.roster.flush());
+    event.mark(this.roster.issue ? "partial" : "ok");
+    for (const row of additions)
+      if (!this.rows.has(row.nodeId)) this.rows.set(row.nodeId, view(row));
   }
+  retryRoster = async () => {
+    await this.save();
+    this.emit();
+  };
   private stop(id: string) {
     this.lives.get(id)?.abort();
     this.lives.delete(id);
     this.connections.delete(id);
     const row = this.rows.get(id);
-    if (row) row.modpack = null;
+    if (row) {
+      row.modpack = null;
+      row.activeEndpoint = null;
+      row.endpointKind = null;
+      row.rttMs = null;
+      if (["connected", "connecting", "reconnecting"].includes(row.status)) row.status = "offline";
+    }
   }
   selectNode = async (id: string) => {
     if (!this.rows.has(id)) throw Error("节点未登记。");
     ++this.selectionVersion;
     if (this.active && this.active !== id) {
       this.stop(this.active);
-      const previous = this.rows.get(this.active);
-      if (previous && ["connecting", "reconnecting"].includes(previous.status))
-        previous.status = "offline";
     }
     this.active = id;
     return this.probeNode(id);
@@ -317,13 +328,14 @@ export class FleetStore {
           lastSummary: ping.summary,
           displayName: ping.displayName,
         });
-        this.save();
         this.connections.set(id, connection);
         if (this.localProfiles.some((p) => p.id === this.localIssue?.profileId && p.nodeId === id))
           this.localIssue = null;
         row.status = "connected";
         this.emit();
-        return true;
+        await this.save(id);
+        this.emit();
+        return !life.signal.aborted;
       }
       throw last;
     } catch (error) {
@@ -359,6 +371,8 @@ export class FleetStore {
     this.pairing = true;
     try {
       await this.host.exchange(id, ep);
+      // Do not expose the previous identity while the replacement waits for storage.
+      this.stop(preview.nodeId);
       this.rows.set(
         preview.nodeId,
         view({
@@ -373,11 +387,12 @@ export class FleetStore {
           addedAt: this.rows.get(preview.nodeId)?.addedAt ?? Date.now(),
         }),
       );
-      this.save();
       if (this.pair?.id === id) {
         if (this.captureVersion === capture) ++this.captureVersion;
         this.pair = null;
       }
+      this.emit();
+      await this.save(preview.nodeId);
       const connected =
         selection === this.selectionVersion
           ? await this.selectNode(preview.nodeId)
@@ -392,8 +407,9 @@ export class FleetStore {
       ep = endpointOrigin(endpoint);
     if (!row) throw Error("节点未登记。");
     await this.host.approveEndpoint(id, ep);
+    if (this.rows.get(id) !== row) return;
     row.endpoints = [...new Set([...row.endpoints, ep])];
-    this.save();
+    await this.save(id);
     this.emit();
   };
   logoutNode = async (id: string) => {
@@ -406,7 +422,11 @@ export class FleetStore {
     try {
       const response = await connection.workbench.request({ op: "session.logout" });
       if (response.kind !== "updated") throw Error("退出未确认");
-      await this.revokeNode(id);
+      try {
+        await this.revokeNode(id);
+      } catch {
+        row.lastError = "主机已确认退出，本机凭据清理尚未确认。请在「主机与连接」核对。";
+      }
     } catch {
       row.lastError = "退出尚未确认，请检查连接并核对当前登录授权。";
     } finally {
@@ -432,7 +452,7 @@ export class FleetStore {
     this.rows.delete(id);
     if (this.active === id) this.active = null;
     for (const item of this.inbox.items(id)) this.inbox.dismiss(item.target, item.id);
-    this.save();
+    await this.save(id);
     this.emit();
   };
   approveTofuRotation = async (id: string, old: string) => {
@@ -662,6 +682,7 @@ export class FleetStore {
         ? this.localProfiles.map((p) => (p.id === result.profile.id ? result.profile : p))
         : [...this.localProfiles, result.profile];
       const ep = endpointOrigin(result.activeEndpoint);
+      this.stop(result.nodeId);
       const existing = this.rows.get(result.nodeId);
       const mergedEndpoints = [
         ...new Set([ep, ...result.endpoints.map(endpointOrigin), ...(existing?.endpoints ?? [])]),
@@ -680,7 +701,8 @@ export class FleetStore {
           addedAt: existing?.addedAt ?? Date.now(),
         }),
       );
-      this.save();
+      this.emit();
+      await this.save(result.nodeId);
       const connected =
         selection === this.selectionVersion
           ? await this.selectNode(result.nodeId)

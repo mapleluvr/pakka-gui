@@ -1,5 +1,5 @@
 import type { IssueItem } from "../transcript.js";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { UiIcon } from "@pakka/webui-sdk/icons";
 import type { AgentRef } from "@pakka/client/pocket";
@@ -7,7 +7,7 @@ import type {
   GenerationRetryItem as Item,
   GenerationRetryReason as Reason,
 } from "@pakka/protocol/webui";
-import { useRetryWrite, type RetryHost, type RetryView } from "./service.js";
+import { ReviewOriginal, useRetryWrite, type RetryHost, type RetryView } from "./service.js";
 import "./retry.css";
 
 const reasons: Record<Reason, string> = {
@@ -31,14 +31,16 @@ export const generationState = {
   unknown: "结果待核对",
   done: "已完成",
 };
-const trigger = { initial: "首次请求", automatic: "自动重试", manual: "手动重试" };
+const trigger = { initial: "本轮首次请求", automatic: "自动重试", manual: "手动重试" };
 const result = { started: "已开始", failed: "失败", unknown: "结果未知", done: "已完成" };
 export function RetryTrace({
   item,
   diagnostics = [],
+  work,
   render,
 }: {
   item: Item;
+  work?: (attemptId: string) => string;
   diagnostics?: IssueItem[];
   render?: (i: IssueItem) => ReactNode;
 }) {
@@ -65,6 +67,7 @@ export function RetryTrace({
             trigger[a.trigger],
             http ? "HTTP " + http : result[a.state],
             a.reason && reasons[a.reason],
+            work?.(a.attemptId),
           ]
             .filter(Boolean)
             .join(" · ");
@@ -133,6 +136,7 @@ export function RetryControls({
     { kind: "conversation", target },
     item.generationId,
   );
+  const inspect = useContext(ReviewOriginal)(item);
   const current = view.snapshot.current === item;
   const [, tick] = useState(0);
   const seconds = left(item.dueAt, view),
@@ -191,7 +195,7 @@ export function RetryControls({
         : item.state === "stopped"
           ? "重试已停止"
           : item.state === "unknown"
-            ? "派发情况待确认"
+            ? "本次生成未完成。模型服务是否处理或计费，主机记录尚不能确认。"
             : null;
   return (
     <div className="retry-state">
@@ -199,6 +203,18 @@ export function RetryControls({
         <div className="retry-description">
           {[phase, reason, !phase && !reason ? "本次生成未完成" : null].filter(Boolean).join(" · ")}
         </div>
+      )}
+      {(item.state === "unknown" || item.state === "failed" || item.state === "exhausted") &&
+        inspect && <Button label="核对原工作" variant="ghost" onClick={inspect} />}
+      {item.state === "unknown" && (
+        <>
+          {!inspect &&
+            item.receiptId &&
+            host.connection.serviceFeatures.includes("primary-work.read") && (
+              <small>可从「我的输入」查找本人原回执。</small>
+            )}
+          <small>核对只查主机记录，不会重新发送。</small>
+        </>
       )}
       {current && !view.stale && manual !== null && (
         <small>
@@ -260,7 +276,7 @@ export function RetryControls({
               )}
             </div>
           )}
-          {(expired || manual === 0 || view.stale || item.state === "unknown") && current && (
+          {((current && (expired || manual === 0 || view.stale)) || item.state === "unknown") && (
             <Button
               label="核对重试状态"
               variant="ghost"

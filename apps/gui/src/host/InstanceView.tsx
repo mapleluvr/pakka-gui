@@ -60,6 +60,8 @@ export function InstanceView({
     return (
       <div
         className="plugin-surface-root"
+        hidden={view.paused}
+        inert={view.paused}
         data-plugin={view.organizationId}
         aria-label={`${view.sourceTitle} · ${view.title}`}
       >
@@ -100,13 +102,22 @@ export function InstanceView({
     );
   }
   return (
-    <article
-      hidden={!active}
-      className="page"
-      data-placement={view.placement}
-      aria-label={view.title}
-    >
-      {content}
-    </article>
+    <>
+      {active && view.paused && (
+        <div className="home-empty" role="status">
+          <p>插件页面已暂停。核实原版本后将恢复当前页面。</p>
+          <Button label="关闭页面" variant="ghost" onClick={close} />
+        </div>
+      )}
+      <article
+        hidden={!active || view.paused}
+        inert={view.paused}
+        className="page"
+        data-placement={view.placement}
+        aria-label={view.title}
+      >
+        {content}
+      </article>
+    </>
   );
 }

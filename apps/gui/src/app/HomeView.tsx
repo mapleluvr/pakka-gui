@@ -13,6 +13,7 @@ import {
   nodeHealthTone,
   useFleetUi,
 } from "../features/fleet/FleetUiContext.js";
+import { LocalDiagnostics } from "../features/fleet/LocalDiagnostics.js";
 import { endpointKind } from "../features/fleet/roster.js";
 import "./home.css";
 
@@ -280,12 +281,8 @@ export function HomeView({
     }
     if (fleet.hostKind === "tauri")
       return (
-        <button
-          className="home-primary"
-          type="button"
-          onClick={() => fleetUi.openOverlay("pair")}
-        >
-          配对第一台主机 <ArrowIcon />
+        <button className="home-primary" type="button" onClick={() => fleetUi.openOverlay("pair")}>
+          {fleet.rosterIssue ? "配对主机" : "配对第一台主机"} <ArrowIcon />
         </button>
       );
     return (
@@ -316,27 +313,36 @@ export function HomeView({
           <em>miracles begin.</em>
         </h1>
 
+        {fleet.rosterIssue && (
+          <p className="home-unavailable" role="status">
+            {fleet.rosterIssue}{" "}
+            <button
+              className="fleet-btn"
+              type="button"
+              onClick={() => fleetUi.openOverlay("roster")}
+            >
+              主机与连接
+            </button>
+          </p>
+        )}
         {fleet.nodes.length > 0 && activeNode && (
           <div className="home-fleet-subtitle" role="status">
-            <span
-              className="fleet-dot"
-              data-tone={nodeHealthTone(activeNode)}
-            />
+            <span className="fleet-dot" data-tone={nodeHealthTone(activeNode)} />
             <span>
               已连接 {connectedCount} / {fleet.nodes.length} 台 Pakka 主机
             </span>
             <span aria-hidden="true">·</span>
             <span>
               当前聚焦 {activeNode.alias || activeNode.displayName}
-              {activeNode.rttMs == null
-                ? ""
-                : `（${Math.max(1, Math.round(activeNode.rttMs))}ms）`}
+              {activeNode.rttMs == null ? "" : `（${Math.max(1, Math.round(activeNode.rttMs))}ms）`}
             </span>
           </div>
         )}
 
         {!connection && !busy && activeNode?.lastError && (
-          <p className="home-unavailable" role="status">{activeNode.lastError}</p>
+          <p className="home-unavailable" role="status">
+            {activeNode.lastError}
+          </p>
         )}
         {unavailable && (
           <p className="home-unavailable" role="status">
@@ -348,8 +354,13 @@ export function HomeView({
           {renderPrimaryAction()}
 
           {inspectLocal && (
-            <button className="home-secondary" type="button"
-              onClick={() => void fleet.selectNode(activeNode.nodeId)}>重新连接当前主机</button>
+            <button
+              className="home-secondary"
+              type="button"
+              onClick={() => void fleet.selectNode(activeNode.nodeId)}
+            >
+              重新连接当前主机
+            </button>
           )}
           {fleet.localSupported && !inspectLocal && (
             <button
@@ -358,9 +369,7 @@ export function HomeView({
               onClick={() => fleetUi.openOverlay("local")}
             >
               <span>
-                {localCountRunning > 0
-                  ? `本机实例（${localCountRunning} 运行中）`
-                  : "本机实例托管"}
+                {localCountRunning > 0 ? `本机实例（${localCountRunning} 运行中）` : "本机实例托管"}
               </span>
             </button>
           )}
@@ -377,10 +386,7 @@ export function HomeView({
       </header>
 
       {fleet.nodes.length > 0 && (
-        <section
-          className="home-fleet-section"
-          aria-labelledby="home-fleet-title"
-        >
+        <section className="home-fleet-section" aria-labelledby="home-fleet-title">
           <div className="home-section-heading">
             <h2 id="home-fleet-title">已配对主机（Fleet）</h2>
             <button
@@ -398,8 +404,7 @@ export function HomeView({
               const routeLabel = route ? endpointKindLabel(endpointKind(route)) : "待选路";
               const mods = describeModpack(node.modpack);
               let latency = node.status === "tofu-mismatch" ? "已拦截" : "离线";
-              if (node.rttMs != null)
-                latency = `${Math.max(1, Math.round(node.rttMs))}ms`;
+              if (node.rttMs != null) latency = `${Math.max(1, Math.round(node.rttMs))}ms`;
               let pillTone: "ok" | "warn" | "err" | "info" = "info";
               let pillLabel = node.lastError ? "连接失败" : "待连接";
               if (node.status === "connected") {
@@ -424,9 +429,7 @@ export function HomeView({
                   <span className="home-node-tile-main">
                     <span className="home-node-tile-title">
                       <span className="fleet-dot" data-tone={tone} />
-                      <span className="home-node-tile-name">
-                        {node.alias || node.displayName}
-                      </span>
+                      <span className="home-node-tile-name">{node.alias || node.displayName}</span>
                       {node.unreadCount > 0 && (
                         <span className="fleet-pill" data-tone="err">
                           {node.unreadCount}
@@ -456,9 +459,7 @@ export function HomeView({
           key={connection.identity}
           connection={connection}
           nodeLabel={
-            activeNode
-              ? activeNode.alias || activeNode.displayName
-              : (connection.nodeName ?? null)
+            activeNode ? activeNode.alias || activeNode.displayName : (connection.nodeName ?? null)
           }
           linkClick={linkClick}
         />
@@ -524,10 +525,7 @@ export function HomeView({
         )}
 
         {hasModelSettings && (
-          <a
-            href={viewHref({ plugin: "model-settings", view: "connections" })}
-            onClick={linkClick}
-          >
+          <a href={viewHref({ plugin: "model-settings", view: "connections" })} onClick={linkClick}>
             <span>
               <strong>提供商与模型</strong>
               <span>选择当前主机的模型与连接配置</span>
@@ -536,10 +534,7 @@ export function HomeView({
           </a>
         )}
         {!hasModelSettings && hasPeopleSettings && (
-          <a
-            href={viewHref({ plugin: "people-settings", view: "people" })}
-            onClick={linkClick}
-          >
+          <a href={viewHref({ plugin: "people-settings", view: "people" })} onClick={linkClick}>
             <span>
               <strong>设备与访问</strong>
               <span>管理当前主机的授权设备与协作成员</span>
@@ -561,6 +556,7 @@ export function HomeView({
           </button>
         )}
       </nav>
+      {!fleet.nodes.length && <LocalDiagnostics />}
     </section>
   );
 }

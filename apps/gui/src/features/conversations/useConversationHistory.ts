@@ -13,6 +13,7 @@ import {
 import { sameRecords, type ReadingReturn } from "./retained-history.js";
 import { workspaceOwner } from "../../integrations/pakka/workspace.js";
 import { lostAuthority, readerPort, verifyOwner } from "./conversation-io.js";
+import { startEvent } from "../../integrations/pakka/diagnostics.js";
 import { observeConversation } from "../../integrations/pakka/observation.js";
 
 export function useConversationHistory(
@@ -36,7 +37,7 @@ export function useConversationHistory(
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [observation, setObservation] = useState<
-    "reading" | "live" | "recovering" | "stopped" | "saved"
+    "reading" | "baseline" | "live" | "recovering" | "stopped" | "saved"
   >("reading");
   const active = useRef<AbortController | null>(null);
   const demand = useRef(true);
@@ -114,6 +115,7 @@ export function useConversationHistory(
     const gap = (reason?: unknown) => {
       if (signal.aborted) return;
       if (lostAuthority(reason)) {
+        startEvent(connection.signal, reference, "owner", "recovery").mark("denied", reason);
         withdraw();
         return;
       }
@@ -124,6 +126,10 @@ export function useConversationHistory(
       recovery.place = recovery.capture?.();
       setPausedAt(lastConfirmed);
       suspended = true;
+      startEvent(connection.signal, reference, "stream", "recovery").mark(
+        attempts >= 3 ? "stopped" : "paused",
+        reason,
+      );
       if (++attempts > 3) {
         setLoading(false);
         setObservation("stopped");
@@ -189,6 +195,9 @@ export function useConversationHistory(
         lastUpdate.current = lastConfirmed = Date.now();
         setHistory({ scope, value: content.history });
         setObservation("reading");
+      } else {
+        startEvent(connection.signal, reference, "stream", "recovery").mark("waiting");
+        setObservation("baseline");
       }
       // The client has already applied every transport patch in sequence. Merge
       // only paints within the same busy tail. Publish structural changes, the
@@ -269,10 +278,17 @@ export function useConversationHistory(
       );
       timer = setTimeout(gap, 15000);
     };
-    const resume = () => {
+    const resume = (event: Event) => {
       if (document.hidden || signal.aborted) return;
       if (suspended && attempts > 3) {
+        startEvent(
+          connection.signal,
+          reference,
+          "stream",
+          event.type === "focus" ? "focus" : event.type === "online" ? "online" : "visible",
+        ).mark("resumed");
         attempts = 0;
+        setObservation("recovering");
         void load().catch(gap);
       } else reveal.current?.();
     };
@@ -287,10 +303,12 @@ export function useConversationHistory(
     void load().catch(gap);
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", resume);
+    window.addEventListener("focus", resume);
     signal.addEventListener("abort", clear, { once: true });
     return () => {
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
       controller.abort();
       clear();
       signal.removeEventListener("abort", clear);

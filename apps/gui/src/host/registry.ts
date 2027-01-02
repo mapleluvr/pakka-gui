@@ -32,6 +32,7 @@ export interface EntryItem {
 }
 export interface OpenView extends NavigationItem {
   readonly publishedTitle: string;
+  readonly paused?: boolean;
   readonly organizationId: string;
   readonly id: string;
   readonly ui: UiContext;
@@ -82,6 +83,9 @@ export function createUiRegistry(options: {
   title?(target: ViewTarget, fallback: string): string;
 }) {
   const publications = new Map<string, Publication>();
+  const paused = new Set<string>();
+  const available = (id: string) => (paused.has(id) ? undefined : publications.get(id));
+  const visiblePublications = () => [...publications.keys()].flatMap((id) => available(id) ?? []);
   const instances = new Map<
     string,
     { view: OpenView; target: ViewTarget; dispose(): void }
@@ -109,23 +113,14 @@ export function createUiRegistry(options: {
   function changed(publicationChanged = false) {
     snapshot = Object.freeze({
       entries: publicationChanged
-        ? Object.freeze(
-            [...publications.values()].flatMap((value) => value.entries),
-          )
+        ? Object.freeze(visiblePublications().flatMap((value) => value.entries))
         : snapshot.entries,
       navigation: publicationChanged
-        ? Object.freeze(
-            [...publications.values()].flatMap((value) => value.navigation),
-          )
+        ? Object.freeze(visiblePublications().flatMap((value) => value.navigation))
         : snapshot.navigation,
-      instances: Object.freeze(
-        [...instances.values()].map((value) => value.view),
-      ),
+      instances: Object.freeze([...instances.values()].map((value) => value.view)),
       notices,
-      announcement:
-        notices.at(-1)?.event === latestNoticeEvent
-          ? notices.at(-1)
-          : undefined,
+      announcement: notices.at(-1)?.event === latestNoticeEvent ? notices.at(-1) : undefined,
     });
     for (const listener of listeners) listener();
   }
@@ -164,7 +159,11 @@ export function createUiRegistry(options: {
     notices = notices.filter((item) => !item.owners.includes(owner));
   }
   function active(owner: string, signal: AbortSignal) {
-    if (signal.aborted || (!instances.has(owner) && !invocations.has(owner)))
+    if (
+      signal.aborted ||
+      instances.get(owner)?.view.paused ||
+      (!instances.has(owner) && !invocations.has(owner))
+    )
       throw new Error("UI instance is no longer available");
   }
   function close(id: string) {
@@ -203,7 +202,7 @@ export function createUiRegistry(options: {
     placement?: SurfacePlacement,
     before?: string,
   ): string {
-    const publication = publications.get(target.plugin);
+    const publication = available(target.plugin);
     const view = publication?.views.get(target.view);
     if (!publication || !view)
       throw new Error("UI contribution is unavailable");
@@ -273,7 +272,7 @@ export function createUiRegistry(options: {
     },
     dispatch: async (target, text, owner, signal) => {
       active(owner, signal);
-      const publication = publications.get(target.plugin),
+      const publication = available(target.plugin),
         command = publication?.commands.get(target.command);
       if (!publication || !command)
         throw new Error("UI command is unavailable");
@@ -305,6 +304,7 @@ export function createUiRegistry(options: {
     if (cleanupFailures.has(id)) throw cleanupFailures.get(id);
     const publication = publications.get(id);
     if (!publication) return;
+    paused.delete(id);
     const failures: unknown[] = [];
     try {
       publication.facet.dispose();
@@ -354,8 +354,7 @@ export function createUiRegistry(options: {
       location = next;
       for (const listener of locationListeners) listener();
     },
-    hasView: (target: ViewTarget) =>
-      publications.get(target.plugin)?.views.has(target.view) ?? false,
+    hasView: (target: ViewTarget) => available(target.plugin)?.views.has(target.view) ?? false,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -387,11 +386,7 @@ export function createUiRegistry(options: {
         id: `resident:${resident.id}`,
         placement: "custom" as const,
       }));
-      if (
-        residentViews.some((resident) =>
-          plugin.views.some((view) => view.id === resident.id),
-        )
-      )
+      if (residentViews.some((resident) => plugin.views.some((view) => view.id === resident.id)))
         throw new Error("Resident and view identities collide");
       const views: Publication["views"] = new Map(
         [...plugin.views, ...residentViews].map((view) => [
@@ -411,13 +406,25 @@ export function createUiRegistry(options: {
       const commands: Publication["commands"] = new Map(
         (plugin.commands ?? []).map((command) => [
           command.id,
-          (ui: UiContext, text: string) =>
-            command.run({ ui, bindings: input.bindings }, text),
+          (ui: UiContext, text: string) => command.run({ ui, bindings: input.bindings }, text),
         ]),
       );
       const facet = createUiFacet(
         { pluginId: plugin.id, generation: input.generation },
-        ports,
+        {
+          ...ports,
+          getLocation: () => (paused.has(plugin.id) ? null : location),
+          subscribeLocation: (listener) =>
+            ports.subscribeLocation!(() => {
+              if (!paused.has(plugin.id)) listener();
+            }),
+          notice: (value, owner) => {
+            if (!paused.has(plugin.id)) ports.notice(value, owner);
+          },
+          close: (owner) => {
+            if (!paused.has(plugin.id)) close(owner);
+          },
+        },
       );
       const entries: EntryItem[] = (plugin.entries ?? []).map((entry) =>
         Object.freeze({
@@ -427,7 +434,7 @@ export function createUiRegistry(options: {
           sourceTitle: plugin.title,
           location: entry.location,
           async run() {
-            if (publications.get(plugin.id)?.facet !== facet)
+            if (available(plugin.id)?.facet !== facet)
               throw new Error("UI entry is no longer available");
             const id = crypto.randomUUID();
             const instance = facet.create({
@@ -485,10 +492,23 @@ export function createUiRegistry(options: {
     },
     remove,
     open,
+    // Pausing is reversible only on this exact publication. Never reuse a
+    // closed invocation or an entry from a superseded facet.
+    pause(id: string, value: boolean) {
+      if (!publications.has(id) || paused.has(id) === value) return;
+      if (value) paused.add(id);
+      else paused.delete(id);
+      for (const instance of instances.values())
+        if (instance.view.plugin === id)
+          instance.view = Object.freeze({ ...instance.view, paused: value });
+      if (value)
+        for (const [key, item] of invocations) if (item.context.pluginId === id) close(key);
+      changed(true);
+    },
     /** Undo recreates a UI instance. Released addressable scopes require fresh discovery of the same generation. */
     reopenTicket(id: string) {
       const instance = instances.get(id);
-      if (!instance) return null;
+      if (!instance || instance.view.paused) return null;
       const {
           target,
           view: { placement },
@@ -497,7 +517,9 @@ export function createUiRegistry(options: {
       const keys = [...instances.keys()],
         next = keys[keys.indexOf(id) + 1];
       const available = () =>
-        !!publication && publications.get(target.plugin) === publication;
+        !!publication &&
+        !paused.has(target.plugin) &&
+        publications.get(target.plugin) === publication;
       return {
         id,
         target,
@@ -547,11 +569,7 @@ export function createUiRegistry(options: {
         }
       notices = [];
       changed();
-      if (failures.length)
-        throw new AggregateError(
-          failures,
-          "UI registry cleanup is unconfirmed",
-        );
+      if (failures.length) throw new AggregateError(failures, "UI registry cleanup is unconfirmed");
     },
   });
 }

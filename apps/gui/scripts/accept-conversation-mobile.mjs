@@ -2,12 +2,50 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { measurePortraits } from "./mobile-matrix.mjs";
 
-const folder = fileURLToPath(
-  new URL("../../../docs/.temp/mobile-" + Date.now() + "/", import.meta.url),
-);
+const folder =
+  process.env.PAKKA_GUI_TEST_ARTIFACTS ||
+  fileURLToPath(new URL("../../../docs/.temp/mobile-" + Date.now() + "/", import.meta.url));
 console.log("Chromium touch emulation", folder);
 const fixture = (file, ready) => ({ entry: "scripts/fixtures/" + file + ".jsx", ready });
 const scenes = [
+  {
+    name: "reconcile",
+    options: fixture("input-history", '!!document.querySelector("[aria-label=我的输入]")'),
+    async run({ cdp, evaluate, wait, tap, capture }) {
+      const draft = '[aria-label="消息或命令"]';
+      const inputs = '[aria-label="我的输入"]';
+      const inspect = ".input-receipt .inspect-work";
+      const result = ".work-inspection";
+      const text = "接着核对，不要重复发出";
+      const workReads = "workProbe.calls.filter(c=>c.op==='primary-work.read')";
+      await tap(draft);
+      await cdp("Input.insertText", { text });
+      await tap(inputs);
+      await wait("document.querySelectorAll('.input-receipt').length===2");
+      await evaluate("workProbe.mode='offline'");
+      await tap(".input-receipt:nth-child(2) .inspect-work");
+      await wait("document.querySelector('.work-inspection')?.innerText.includes('连接')");
+      await capture("unconfirmed");
+      await evaluate("workProbe.mode='ready'");
+      await tap('[aria-label="重新核对工作"]');
+      await wait("document.querySelector('.work-inspection')?.innerText.includes('未决')");
+      await capture("unresolved");
+      const requests = await evaluate(workReads);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[0].receiptId, "receipt-1");
+      assert.deepEqual(requests[1], requests[0]);
+      await tap(".work-back");
+      await wait("!!document.activeElement?.matches('.input-receipt .inspect-work')");
+      assert.equal(await evaluate("document.querySelectorAll('" + inspect + "').length"), 2);
+      await tap('[aria-label="关闭我的输入"]');
+      await wait("!document.querySelector('" + result + "')");
+      assert.equal(await evaluate("document.querySelector('" + draft + "').value"), text);
+      await tap(inputs);
+      await wait("!!document.querySelector('.input-receipt .inspect-work')");
+      await capture("return");
+      assert.equal(await evaluate(workReads + ".length"), 2);
+    },
+  },
   {
     name: "reply",
     options: fixture("reading", '!!document.querySelector(".composer-draft textarea")'),

@@ -12,6 +12,7 @@ export interface CheckState {
   readonly invalidOffers: readonly string[];
 }
 
+import { startEvent } from "./diagnostics.js";
 /** Authenticated capabilities distinguish an older service from a failed check. */
 export function admissionMode(connection: Pick<PakkaConnection, "serviceFeatures" | "protocol">) {
   const features = connection.serviceFeatures;
@@ -134,6 +135,7 @@ export function createConversationChecks(
 
   async function refresh() {
     if (signal.aborted) return;
+    const event = startEvent(connection.signal, target, "admission");
     round?.abort();
     const turn = (round = new AbortController());
     if (mode !== "current") return publish(mode);
@@ -179,7 +181,9 @@ export function createConversationChecks(
             : { ...row, allowed: false, reason: "unavailable" as const };
         }),
       });
+      event.mark("ok");
     } catch (error) {
+      event.mark(active.aborted ? "discarded" : "failed", error);
       if (active.aborted) return;
       publish(failurePhase(error));
     }

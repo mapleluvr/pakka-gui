@@ -10,6 +10,7 @@ import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { endpointKind } from "./roster.js";
 import { consumeClipboardPairInput, SecretPairUriInput } from "./secret-pair-input.js";
 import { executeShareDelivery, ShareDeliveryError } from "./share-delivery.js";
+import { LocalDiagnostics } from "./LocalDiagnostics.js";
 import { LocalHostModal } from "./LocalHostModal.js";
 import { RemoteHostModal } from "./RemoteHostModal.js";
 import { ModalShell } from "./ModalShell.js";
@@ -27,6 +28,7 @@ function nodeStatusBadge(node: FleetNodeView): {
   if (node.status === "tofu-mismatch") {
     return { tone: "err", text: "公钥指纹变更 · 已拦截" };
   }
+  if (node.status === "unpaired") return { tone: "warn", text: "未绑定" };
   if (node.status === "auth-expired") {
     return { tone: "err", text: "令牌已过期 · 需重配对" };
   }
@@ -100,27 +102,41 @@ function RosterModal({ onClose }: { onClose: () => void }) {
         </>
       }
     >
+      {fleet.rosterIssue && (
+        <div className="fleet-node-card">
+          <p className="fleet-local-blocker" role="status">
+            {fleet.rosterIssue}
+          </p>
+          <div>
+            <button className="fleet-btn" type="button" onClick={() => void fleet.retryRoster()}>
+              核对并保存本机登记
+            </button>
+          </div>
+        </div>
+      )}
       {feedback && (
         <p className="fleet-pill" data-tone="info" role="status">
           {feedback}
         </p>
       )}
       {fleet.nodes.length === 0 ? (
-        <div className="fleet-node-card">
-          <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
-            尚未绑定远端或本机节点。在任意运行 Pakka Runtime 的主机执行{" "}
-            <code className="fleet-mono">pakka pair</code>，然后粘贴生成的配对链接。
-          </p>
-          <div>
-            <button
-              type="button"
-              className="fleet-btn fleet-btn-primary"
-              onClick={() => fleetUi.openOverlay("pair")}
-            >
-              立即配对第一台主机
-            </button>
+        fleet.rosterIssue ? null : (
+          <div className="fleet-node-card">
+            <p style={{ color: "var(--app-muted)", fontSize: "0.86rem" }}>
+              尚未绑定远端或本机节点。在任意运行 Pakka Runtime 的主机执行{" "}
+              <code className="fleet-mono">pakka pair</code>，然后粘贴生成的配对链接。
+            </p>
+            <div>
+              <button
+                type="button"
+                className="fleet-btn fleet-btn-primary"
+                onClick={() => fleetUi.openOverlay("pair")}
+              >
+                立即配对第一台主机
+              </button>
+            </div>
           </div>
-        </div>
+        )
       ) : (
         fleet.nodes.map((node) => {
           const badge = nodeStatusBadge(node);
@@ -168,7 +184,11 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                   );
                 })}
               </div>
-              {node.lastError && <p className="fleet-local-blocker" role="status">{node.lastError}</p>}
+              {node.lastError && (
+                <p className="fleet-local-blocker" role="status">
+                  {node.lastError}
+                </p>
+              )}
               {addingForNode === node.nodeId && (
                 <div className="fleet-inline-form">
                   <input
@@ -215,7 +235,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     className="fleet-btn"
                     onClick={() => {
-                      void fleet.selectNode(node.nodeId).then(connected => {
+                      void fleet.selectNode(node.nodeId).then((connected) => {
                         if (connected) fleetUi.openOverlay("modpack");
                       });
                     }}
@@ -236,7 +256,11 @@ function RosterModal({ onClose }: { onClose: () => void }) {
                 <button
                   type="button"
                   className="fleet-btn fleet-btn-danger"
-                  onClick={() => void fleet.removeNode(node.nodeId)}
+                  onClick={() =>
+                    void fleet
+                      .removeNode(node.nodeId)
+                      .catch(() => setFeedback("未能确认本机凭据清理，已保留登记。"))
+                  }
                 >
                   移除绑定
                 </button>
@@ -245,6 +269,7 @@ function RosterModal({ onClose }: { onClose: () => void }) {
           );
         })
       )}
+      <LocalDiagnostics />
     </ModalShell>
   );
 }

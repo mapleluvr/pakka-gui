@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { startEvent } from "../../integrations/pakka/diagnostics.js";
 import { PocketRemoteError } from "@pakka/client/pocket";
 import {
   connectPakka,
@@ -19,7 +20,7 @@ export function usePakkaConnection(enabled = true) {
   const admitting = useRef(false);
   const mounted = useRef(true);
   const login = useCallback(
-    async (credential?: LoginCredential): Promise<boolean> => {
+    async (credential?: LoginCredential, exchanged?: () => void): Promise<boolean> => {
       if (!enabled || admitting.current) return false;
       admitting.current = true;
       if (credential) retain(false);
@@ -31,8 +32,21 @@ export function usePakkaConnection(enabled = true) {
       setConnection(null);
       const lifetime = new AbortController();
       controller.current = lifetime;
+      let acknowledged = false;
+      const event = startEvent(
+        lifetime.signal,
+        undefined,
+        "login",
+        credential ? "manual" : "other",
+      );
       try {
-        if (credential) await exchangeCredential(location.origin, credential, lifetime.signal);
+        if (credential) {
+          await exchangeCredential(location.origin, credential, lifetime.signal);
+          if (!mounted.current || lifetime.signal.aborted) return false;
+          acknowledged = true;
+          event.mark("returned");
+          exchanged?.();
+        }
         const next = await connectPakka(location.origin, lifetime.signal, (message, restart) => {
           if (!mounted.current || controller.current !== lifetime) return;
           retain(!!restart);
@@ -44,12 +58,19 @@ export function usePakkaConnection(enabled = true) {
         });
         if (!mounted.current || lifetime.signal.aborted) return false;
         retain(false);
+        event.mark("ok");
         current.current = next;
         setConnection(next);
         return true;
       } catch (reason) {
+        event.mark(lifetime.signal.aborted ? "discarded" : "failed", reason);
         if (mounted.current && !lifetime.signal.aborted) {
-          if (
+          if (acknowledged) {
+            setError(
+              "已收到凭据交换的成功响应，连接身份尚未核实。请直接重新连接。" +
+                describeFailure(reason, "read"),
+            );
+          } else if (
             reason instanceof PocketRemoteError &&
             !credential &&
             ["UNAUTHORIZED", "UNAUTHENTICATED", "FORBIDDEN", "HTTP_401", "HTTP_403"].includes(
@@ -63,7 +84,7 @@ export function usePakkaConnection(enabled = true) {
             !credential &&
             reason.code === "UNKNOWN"
           )
-            setError("当前无法确认与 Pakka 的连接，请检查服务后重新连接。");
+            setError(describeFailure(reason, "read"));
           else setError(describeFailure(reason));
         }
         return false;

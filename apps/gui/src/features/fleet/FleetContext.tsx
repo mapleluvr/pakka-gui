@@ -52,6 +52,7 @@ export function useFleet() {
   if (!store) throw Error("FleetProvider 缺失。");
   const state = useSyncExternalStore(store.subscribe, store.snapshot);
   const {
+    retryRoster,
     snapshot: getSnapshot,
     selectionEpoch,
     selectNode,
@@ -86,6 +87,7 @@ export function useFleet() {
   return {
     ...state,
     management: store.management,
+    retryRoster,
     logoutNode,
     getSnapshot,
     selectionEpoch,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRef } from "@pakka/client/pocket";
 import {
   checkGenerationRetryChange,
@@ -13,6 +13,10 @@ import { useWithdraw } from "../ReadingState.js";
 import { storageHost } from "../../../integrations/pakka/workspace.js";
 import type { ContentBindings } from "../TextContent.js";
 
+/** The input ledger, not a retry summary, owns the original target and receipt. */
+export const ReviewOriginal = createContext<(item: Item) => (() => void) | undefined>(
+  () => undefined,
+);
 export type RetryHost = Pick<ContentBindings, "connection" | "ui">;
 export function supported(connection: PakkaConnection) {
   return connection.serviceFeatures.includes("generation-retry.read");

@@ -8,6 +8,7 @@ import {
   POCKET_MAX_BYTES,
   type PocketCollaborationView,
 } from "@pakka/protocol/pocket";
+import { startEvent } from "./diagnostics.js";
 import type { PakkaConnection } from "./connection.js";
 
 /** Accumulate bytes up to one frame, including comments and unterminated lines. */
@@ -83,8 +84,8 @@ function previewStream(
           if (lifetime.signal.aborted) return;
           try {
             feed(chunk);
-          } catch {
-            gap();
+          } catch (error) {
+            gap(error);
           }
         },
         lifetime.signal,
@@ -107,10 +108,10 @@ function previewStream(
     reset();
     signal.removeEventListener("abort", close);
   };
-  const gap = () => {
+  const gap = (reason?: unknown) => {
     if (closed || signal.aborted) return;
     close();
-    lost();
+    lost(reason);
   };
   source.addEventListener("pocket", (event) => {
     if (closed || signal.aborted) return;
@@ -119,11 +120,11 @@ function previewStream(
       if (new TextEncoder().encode(data).byteLength > POCKET_MAX_BYTES)
         throw new Error("观察帧超过容量。");
       receive(JSON.parse(data));
-    } catch {
-      gap();
+    } catch (error) {
+      gap(error);
     }
   });
-  source.onerror = gap;
+  source.onerror = () => gap();
   signal.addEventListener("abort", close, { once: true });
   if (signal.aborted) close();
   return close;
@@ -138,16 +139,28 @@ export function observeConversation(
   lost: (reason?: unknown) => void,
 ): () => void {
   let previous: PocketObservedSnapshot | undefined;
+  const event = startEvent(connection.signal, target, "stream");
+  event.mark("opening");
+  let applying = false,
+    peer = false;
   return previewStream(
     connection,
     target,
     signal,
     (value) => {
+      applying = true;
+      peer =
+        typeof value === "object" &&
+        value !== null &&
+        "serverId" in value &&
+        value.serverId !== connection.serverId;
       const next = applyPocketObservation(previous, value, {
         serverId: connection.serverId,
         target,
       });
+      applying = false;
       if (next && next !== previous) {
+        event.frame();
         // Only a successfully applied patch can attest that the saved slice
         // was untouched. A snapshot (including a new stream) is a fresh base.
         const frame = value as { kind: string; patch?: object };
@@ -160,8 +173,15 @@ export function observeConversation(
         changed(next, sameEntries);
       }
     },
-    lost,
+    (reason) => {
+      event.mark(
+        applying ? (peer ? "peer" : "frame") : reason instanceof SyntaxError ? "decode" : "gap",
+        reason,
+      );
+      lost(reason);
+    },
     () => {
+      if (signal.aborted) event.mark("closed");
       previous = undefined;
     },
   );

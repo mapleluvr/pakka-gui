@@ -191,9 +191,9 @@ export function ConversationSettings({
                   {!config.supportsRequests && (
                     <p>当前来源尚不支持配置回执，配置入口暂不可用。</p>
                   )}
-                  {config.pending && (
+                  {config.pending && !config.busy && (
                     <p role="status">
-                      原配置请求已保留。关闭此窗口后可核对原请求，当前不能重复保存。
+                      关闭后可在输入区查看保存结果。
                     </p>
                   )}
                   {config.error && (

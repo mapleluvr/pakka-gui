@@ -361,3 +361,132 @@ test("offscreen progress stays synchronized without waking the figure reader; re
     assert.equal(await e('!!q("[data-live]")'), false);
   }, fixture);
 });
+
+for (const mode of ["collapsed", "expanded", "tool", "continued"])
+  test(
+    "a 32-entry prepend across a merged activity preserves the reading point: " + mode,
+    async () => {
+      await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+        await e(`(${arrange})();window.mode="${mode}";
+    for(let i=31;i<=33;i++)list[i].messages=[{role:"assistant",content:[{type:"thinking",thinking:"推演记录 "+(i+1)}]}];
+    if(mode==="tool"){
+      list[31].messages=[{role:"assistant",content:[{type:"toolCall",name:"read",id:"call",arguments:{}}]}];
+      list[32].messages=[{role:"toolResult",toolCallId:"call",toolName:"read",isError:false,content:[{type:"text",text:"原结果"}]}];
+      list[30].messages=[{role:"assistant",content:[{type:"thinking",thinking:"工具前"}]}];
+    }
+    const inner=demo.connection.services.request;
+    window.pages=[];
+    demo.connection.services.request=(cmd,opt)=>{
+      if(cmd.op==="resource.history"&&cmd.options?.beforeEntryId){
+        pages.push(cmd.options.beforeEntryId);
+        return new Promise(resolve=>window.prepend=()=>resolve({history:{status:"loaded",snapshot:{entries:list.slice(0,32),entriesTruncated:false}}}));
+      }
+      return inner(cmd,opt);
+    };
+    show(64);frames(8)`);
+        await e(
+          "view.dispatchEvent(new WheelEvent('wheel',{deltaY:1}));view.scrollTop=0;frames(8)",
+        );
+        await e("view.scrollTop=0;frames()");
+        assert.ok(
+          await e("!!q('.activity-strip')"),
+          JSON.stringify(await e("[view.scrollTop,view.innerText.slice(0,240)]")),
+        );
+        await e("pause();frames()");
+        if (mode === "expanded" || mode === "tool")
+          await e("q('.activity-strip').open=true;frames(5)");
+        await e(
+          "view.scrollTop+=q('.activity-strip').getBoundingClientRect().top-view.getBoundingClientRect().top+(mode==='expanded'?47:2);frames()",
+        );
+        await e("pause();pause();frames()");
+        await wait("typeof prepend==='function'");
+        if (mode === "continued")
+          await e("view.scrollTop+=y(36)-view.getBoundingClientRect().top+5;frames()");
+        const before = await e("y(mode==='continued'?36:35)");
+        assert.ok(before > 0);
+        await e("prepend();frames(12)");
+        const after = await e("y(mode==='continued'?36:35)");
+        assert.ok(Math.abs(after - before) < 2, JSON.stringify({ before, after }));
+        assert.deepEqual(await e("pages"), ["k33"]);
+        assert.equal(await e("q('.activity-strip')?.open"), mode === "expanded" || mode === "tool");
+        const point = await e(
+          "({x:view.getBoundingClientRect().left+70,y:view.getBoundingClientRect().top+80})",
+        );
+        await cdp("Input.dispatchMouseEvent", {
+          type: "mouseWheel",
+          ...point,
+          deltaY: -86,
+          deltaX: 0,
+        });
+        await wait("y(mode==='continued'?36:35)>" + (after + 30));
+        assert.equal(await e("demo.writes"), 0);
+      }, fixture);
+    },
+  );
+
+for (const state of ["strip", "edge", "card", "next day", "message"])
+  test(
+    "seventeen merged tools keep the visible point when a leading date moves: " + state,
+    async () => {
+      await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+        await cdp("Emulation.setDeviceMetricsOverride", {
+          width: 1270,
+          height: 860,
+          deviceScaleFactor: 1,
+          mobile: false,
+        });
+        await e(`(${arrange})();window.state="${state}";
+      demo.connection.serviceFeatures.push('resource.window');
+      for(let i=0;i<17;i++){
+        const id='build-'+i;
+        list[i*2+1].messages=[{role:"assistant",content:[{type:"toolCall",id,name:"read",arguments:{}}]}];
+        list[i*2+2].messages=[{role:"toolResult",toolCallId:id,toolName:"read",isError:false,content:[{type:"text",text:"这是第 "+(i+1)+" 项结果。"}]}];
+      }
+      if(state==='message')list[32].messages=[{role:"assistant",content:"当前要读的正文"}];
+      const request=demo.connection.services.request;
+      window.calls=[];
+      demo.connection.services.request=(cmd,opt)=>{
+        if(cmd.op!=='resource.window')return request(cmd,opt);
+        const page=(entries,older)=>({kind:"resource-window",reference:cmd.reference,status:"ok",version:"v",entries,times:entries.map((entry)=>Date.UTC(2026,11,state==='next day'&&entry.id==='k1'?14:15)),gaps:0,newer:!older,older});
+        if(!cmd.anchor)return Promise.resolve(page(list.slice(32,64),true));
+        calls.push(cmd.anchor);
+        return new Promise(resolve=>window.prepend=()=>resolve(page(list.slice(0,32),false)));
+      };
+      window.strip=()=>q('.activity-strip');
+      window.card=()=>q('[data-tool-call-id=build-16]');
+      window.point=()=>state==='card'?card():state==='message'?row(33)?.querySelector('.message'):strip();
+      window.readPoint=()=>[point()?.getBoundingClientRect().top??-1,y(36)].map(v=>v-view.getBoundingClientRect().top);
+      show(64);frames(6)`);
+        await e("pause();view.scrollTop=0;frames()");
+        await wait("!!strip()&&!!q('.record-date')");
+        assert.ok(
+          await e(
+            "(state==='card'?strip():point()).closest('.transcript-row').contains(q('.record-date'))",
+          ),
+        );
+        await e("view.scrollTop=0;pause();frames()");
+        await wait("typeof prepend==='function'");
+        if (state === "card") await e("strip().open=true;frames()");
+        const before = await e(
+          "(async()=>{if(state!=='edge')view.scrollTop+=point().getBoundingClientRect().top-view.getBoundingClientRect().top+3;await frames();return readPoint()})()",
+        );
+        assert.ok(
+          state === "edge" ? before[0] > 85 : Math.abs(before[0] + 3) < 1,
+          JSON.stringify(before),
+        );
+        await e("prepend();frames(14)");
+        const after = await e("readPoint()");
+        assert.ok(Math.abs(after[0] - before[0]) <= 1, JSON.stringify({ before, after }));
+        assert.ok(Math.abs(after[1] - before[1]) <= 1, JSON.stringify({ before, after }));
+        assert.equal(
+          await e("!!point().closest('.transcript-row').querySelector('.record-date')"),
+          state === "next day",
+        );
+        assert.deepEqual(await e("[calls,demo.writes,strip().open]"), [
+          ["k33"],
+          0,
+          state === "card",
+        ]);
+      }, fixture);
+    },
+  );

@@ -77,7 +77,7 @@ export function HistoryBody({
     scroll,
     recovery,
     retryTarget,
-    connected,
+    connected && !searchOpen && !located,
   );
   const { page, rows, mark } = records;
   const entries = page.entries;
@@ -290,6 +290,7 @@ export function HistoryBody({
                 {row.kind === "activity" && (
                   <ActivityStrip
                     group={row}
+                    reveal={records.move?.member}
                     retryTarget={retryTarget}
                     retry={records.retry}
                     onSource={onSource}

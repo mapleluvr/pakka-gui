@@ -6,6 +6,7 @@ export type ReplyIssue = {
   stopped?: true;
   hint?: string;
   http?: number;
+  code?: string;
   detail: string;
   excerpt?: string;
   fingerprint?: Fingerprint;
@@ -81,12 +82,28 @@ function providerDiagnostic(raw: string) {
     code,
     type,
   ]);
-  return { http, message, scope };
+  // Parse before clipping: providers often put the useful code after a
+  // long trace id. Keep the original diagnostic for the details panel.
+  const shortCode = /^[\w-]{1,20}$/.test(code) && !/^unknown$/i.test(code)
+    ? code : /\bcode\s*[:=]\s*([0-9]{1,12})\b/i.exec(message)?.[1];
+  const cause=message.replace(/^\s*unknown\s*:\s*/i,"")
+    .replace(/\[(?:request|trace|correlation|span)[-_ ]?id\s*[:=][^\]\n]*(?:\]|$)/gi,"")
+    .replace(/\b(?:request|trace|correlation|span)[-_ ]?id\s*[:=]\s*[\w./:+-]+/gi,"")
+    .trim();
+  return { http, message, scope, shortCode, cause };
+}
+/** Excerpts and inline previews can be visible without a separate
+ * original-content request. Strip credentials before clipping or copying. */
+function safeDiagnostic(text:string){
+  return text
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi,"[已隐藏]")
+    .replace(/\b(?:bearer|basic)\s+[^\s"',;]+|\bsk-[\w-]{8,}/gi,"[已隐藏]")
+    .replace(/(\b(?:authorization|api[-_ ]?key|(?:access|refresh)[-_ ]?token|password|cookie|secret)\b["']?\s*[:=]\s*["']?)[^"',;\s]+/gi,"$1[已隐藏]");
 }
 /** Interpret only the assistant's dedicated diagnostic, never its answer or a tool result. */
 export function replyIssue(m: PocketMessage): ReplyIssue | undefined {
   const detail = m.errorMessage ?? "";
-  const base = { detail, reference: m.errorReference };
+  const base = { detail:safeDiagnostic(detail), reference: m.errorReference };
   if (m.stopReason === "aborted")
     return {
       ...base,
@@ -105,7 +122,8 @@ export function replyIssue(m: PocketMessage): ReplyIssue | undefined {
       parsed.scope,
       message || (http ? `HTTP ${http}` : ""),
     ),
-    excerpt: brief(message, ""),
+    excerpt: brief(safeDiagnostic(parsed.cause), ""),
+    code: parsed.shortCode,
   };
   if (
     http === 400 &&

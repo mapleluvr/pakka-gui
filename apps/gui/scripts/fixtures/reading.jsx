@@ -1,3 +1,4 @@
+import { PocketRemoteError } from "@pakka/client/pocket";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { useWorkspaceBinding } from "../../src/app/useWorkspaceBinding.js";
@@ -26,6 +27,7 @@ const ref = {
   incarnation: "boot",
 };
 const signal = new AbortController().signal;
+window.refused = () => new PocketRemoteError("FORBIDDEN", "denied");
 const ui = {
   instanceId: "test",
   signal,
@@ -148,7 +150,7 @@ const bindings = (demo.connection = {
           receipt = {
             id: "r-" + demo.writes,
             actorId: "owner",
-            target: ref,
+            target: snapshot.ref,
             requestId: cmd.input.requestId,
             status: "placed",
             entryId: "entry-" + snapshot.entries.length,

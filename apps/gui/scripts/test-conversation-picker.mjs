@@ -508,3 +508,240 @@ test("a confirmed switch publishes model and Thinking together through the histo
     },
   );
 });
+
+function configureFixture() {
+  const { services } = demo.connection;
+  demo.connection.fingerprint = "original";
+  const base = services.request;
+  const original = {
+    sessionId: "demo",
+    conversationId: "reading",
+    profile: "default",
+    key: "a",
+    incarnation: "boot",
+  };
+  const p = (window.configuration = {
+    writes: [],
+    checks: [],
+    frames: [],
+    target: original,
+    selected: { model: "demo/atlas", thinkingLevel: "low" },
+  });
+  services.request = async (cmd, options) => {
+    switch (cmd.op) {
+      case "model-catalog.read":
+        return {
+          page: {
+            status: "ready",
+            revision: "snapshot",
+            nextOffset: null,
+            models: (cmd.query.query ? [cmd.query.query] : ["atlas", "orion"]).map((id) => ({
+              id,
+              provider: "demo",
+              name: id,
+              authentication: "configured",
+              thinkingLevels: ["low", "high"],
+            })),
+          },
+        };
+      case "resource.resolve":
+        return { resolution: { status: "loaded", target: p.target } };
+      case "resource.history": {
+        const { history } = await base(cmd, options);
+        return { history: { ...history, snapshot: { ...history.snapshot, ref: p.target } } };
+      }
+      case "conversation-configuration.read":
+        if (p.noRead) throw Error("disconnected");
+        return {
+          view: {
+            configuration: { ref: cmd.target, current: p.selected, canConfigure: true },
+            presets: [],
+            supportsRequests: true,
+          },
+        };
+      case "conversation-configuration.write": {
+        const change = cmd.change;
+        p.writes.push(change);
+        if (p.deny) throw window.refused();
+        p.target = { ...original, incarnation: "new" + p.writes.length };
+        p.selected = { ...p.selected, ...change.selection.change };
+        p.receipt = { actorId: "owner", original: change, ref: p.target, at: 7 };
+        if (p.hold) {
+          demo.archive([], { ref: p.target });
+          await new Promise((r) => (p.finish = r));
+        }
+        if (p.lose) throw Error("disconnected");
+        return { receipt: p.receipt };
+      }
+      case "conversation-configuration.lookup":
+        p.checks.push(cmd.original);
+        return { receipt: p.missing || p.checks.length <= p.delay ? null : p.receipt };
+      default:
+        return base(cmd, options);
+    }
+  };
+  demo.reopen();
+  const record = () => {
+    const frame = document.querySelector(".composer")?.innerText;
+    if (frame && p.frames.at(-1) !== frame) p.frames.push(frame);
+    requestAnimationFrame(record);
+  };
+  record();
+}
+const configurationPage = {
+  entry: "scripts/fixtures/reading.jsx",
+  ready: "!!document.querySelector('.composer-draft textarea')",
+};
+const editor = "document.querySelector('.composer-draft textarea')";
+async function change({ evaluate, cdp }, command) {
+  await evaluate(editor + ".focus();" + editor + ".select()");
+  await cdp("Input.insertText", { text: command });
+  for (const type of ["keyDown", "keyUp"])
+    await cdp("Input.dispatchKeyEvent", {
+      type,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+    });
+}
+async function prepareConfiguration({ evaluate, wait }) {
+  await evaluate("(" + configureFixture + ")()");
+  await wait("document.querySelector('.composer')?.innerText.toLowerCase().includes('low')");
+}
+test("a configuration receipt may arrive after the new incarnation without flashing a manual check", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate: e, wait } = browser;
+    await prepareConfiguration(browser);
+    await e("configuration.frames=[];configuration.hold=true");
+    await change(browser, "/thinking high");
+    await wait("!!configuration.finish");
+    await new Promise((r) => setTimeout(r, 730));
+    await e("configuration.finish()");
+    await wait("document.querySelector('.composer')?.innerText.toLowerCase().includes('high')");
+    await new Promise((r) => setTimeout(r, 125));
+    assert.deepEqual(
+      await e(
+        "configuration.frames.filter(f=>/未收到完整|核对配置|查看保存结果|结果尚未|结果未确认/.test(f))",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      await e("[configuration.writes.length,configuration.checks.length,demo.writes]"),
+      [1, 0, 0],
+    );
+    assert.equal(await e(editor + ".value"), "", "remove only the original accepted command");
+    assert.equal(
+      await e("configuration.frames.includes('选择模型')"),
+      false,
+      "do not flash an empty model during handoff",
+    );
+  }, configurationPage);
+});
+test("lost configuration result uses bounded original lookups; a confirmed result with a failed read only refreshes", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate: e, wait } = browser;
+    await prepareConfiguration(browser);
+    await e("Object.assign(configuration,{lose:true,delay:1,noRead:true})");
+    await change(browser, "/model demo/orion");
+    await wait("configuration.writes.length===1");
+    await new Promise((r) => setTimeout(r, 850));
+    assert.deepEqual(
+      await e("configuration.checks"),
+      await e("[configuration.writes[0],configuration.writes[0]]"),
+    );
+    assert.match(await e("document.body.innerText"), /已保存/);
+    await e(
+      "configuration.noRead=false;Array.from(document.querySelectorAll('button')).find(b=>b.innerText==='刷新配置').click()",
+    );
+    await wait("document.querySelector('.composer-model-control')?.innerText.includes('orion')");
+    assert.deepEqual(
+      await e("[configuration.writes.length,configuration.checks.length,demo.writes]"),
+      [1, 2, 0],
+    );
+  }, configurationPage);
+});
+test("configuration refusal ends immediately; unknown writes survive reopening only at the original host", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate: e, wait } = browser;
+    await prepareConfiguration(browser);
+    await e("configuration.deny=true");
+    await change(browser, "/thinking high");
+    await wait(
+      "configuration.writes.length===1&&!!document.querySelector('.composer [role=alert]')",
+    );
+    assert.equal(await e("configuration.checks.length"), 0);
+    await e("Object.assign(configuration,{deny:false,lose:true,missing:true})");
+    await change(browser, "/model demo/orion");
+    await wait("configuration.writes.length===2");
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.equal(await e("configuration.checks.length"), 3);
+    assert.match(await e("document.body.innerText"), /查看保存结果/);
+    await e(
+      "demo.archive([],{ref:configuration.target});demo.connection.fingerprint='different';demo.reopen()",
+    );
+    await wait("!document.body.innerText.includes('查看保存结果')");
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(await e("configuration.checks.length"), 3);
+    await e("configuration.missing=false;demo.connection.fingerprint='original';demo.reopen()");
+    await wait("configuration.checks.length===4");
+    assert.deepEqual(
+      await e("configuration.checks"),
+      await e("Array(4).fill(configuration.writes[1])"),
+    );
+    assert.equal(await e("configuration.writes.length"), 2);
+  }, configurationPage);
+});
+
+test("a delayed configuration answer cannot adopt or clear a replacement edit, nor acknowledge another actor", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate: e, wait, cdp } = browser;
+    await prepareConfiguration(browser);
+    await e("Object.assign(configuration,{hold:true,lose:true,missing:true})");
+    await change(browser, "/thinking high");
+    await wait("!!configuration.finish");
+    await e(editor + ".focus();" + editor + ".select()");
+    await cdp("Input.insertText", { text: "保留这份后稿" });
+    await e(
+      "configuration.receipt.actorId='other';configuration.missing=false;configuration.finish()",
+    );
+    await wait("document.body.innerText.includes('查看保存结果')");
+    assert.equal(await e(editor + ".value"), "保留这份后稿");
+    assert.equal(await e("configuration.writes.length"), 1);
+    await e(
+      "configuration.receipt.actorId='owner';Array.from(document.querySelectorAll('button')).find(b=>b.innerText==='查看保存结果').click()",
+    );
+    await wait(
+      "configuration.checks.length===4&&!document.body.innerText.includes('查看保存结果')",
+    );
+    assert.equal(await e(editor + ".value"), "保留这份后稿");
+    assert.equal(await e("demo.writes"), 0);
+  }, configurationPage);
+});
+
+test("a successful lookup after configuration rebind consumes the original slash edit, never a same-text replacement", async () => {
+  await withShellModelBrowser(async (browser) => {
+    const { evaluate: e, wait, cdp } = browser;
+    await prepareConfiguration(browser);
+    await e("Object.assign(configuration,{hold:true,lose:true})");
+    await change(browser, "/thinking high");
+    await wait("!!configuration.finish");
+    await e("configuration.finish();delete configuration.finish");
+    await wait(
+      "configuration.checks.length===1 && document.querySelector('.thinking-control')?.innerText.trim()==='high'",
+    );
+    assert.equal(await e(editor + ".value"), "");
+    const command = "/model demo/orion";
+    await change(browser, command);
+    await wait("!!configuration.finish");
+    await e(editor + ".focus();" + editor + ".select()");
+    await cdp("Input.insertText", { text: "临时后稿" });
+    await e(editor + ".select()");
+    await cdp("Input.insertText", { text: command });
+    await e("configuration.finish()");
+    await wait(
+      "configuration.checks.length===2 && document.querySelector('.composer-model-control')?.innerText.includes('orion')",
+    );
+    assert.equal(await e(editor + ".value"), command);
+    assert.equal(await e("configuration.writes.length"), 2);
+  }, configurationPage);
+});

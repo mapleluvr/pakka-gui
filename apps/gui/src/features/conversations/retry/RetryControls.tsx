@@ -1,5 +1,5 @@
 import type { IssueItem } from "../transcript.js";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { UiIcon } from "@pakka/webui-sdk/icons";
 import type { AgentRef } from "@pakka/client/pocket";
@@ -7,7 +7,14 @@ import type {
   GenerationRetryItem as Item,
   GenerationRetryReason as Reason,
 } from "@pakka/protocol/webui";
-import { ReviewOriginal, useRetryWrite, type RetryHost, type RetryView } from "./service.js";
+import {
+  RetryShortcut,
+  sameTarget,
+  ReviewOriginal,
+  useRetryWrite,
+  type RetryHost,
+  type RetryView,
+} from "./service.js";
 import "./retry.css";
 
 const reasons: Record<Reason, string> = {
@@ -45,6 +52,7 @@ export function RetryTrace({
   render?: (i: IssueItem) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const inspect = useContext(ReviewOriginal)(item);
   const lastError = item.attempts
     .slice()
     .reverse()
@@ -87,6 +95,7 @@ export function RetryTrace({
           );
         })}
       </ol>
+      {inspect && render && <Button label="查看我的输入" variant="ghost" onClick={inspect} />}
       <details className="retry-identities">
         <summary>技术详情</summary>
         <small className="identifier">
@@ -136,7 +145,9 @@ export function RetryControls({
     { kind: "conversation", target },
     item.generationId,
   );
-  const inspect = useContext(ReviewOriginal)(item);
+  const shortcut = useContext(RetryShortcut);
+  const actions = useRef<HTMLDivElement>(null);
+  const used = useRef<string | null>(null);
   const current = view.snapshot.current === item;
   const [, tick] = useState(0);
   const seconds = left(item.dueAt, view),
@@ -146,30 +157,33 @@ export function RetryControls({
     const t = setTimeout(() => tick((n) => n + 1), 1000);
     return () => clearTimeout(t);
   }, [current, seconds, manual, view.stale]);
-  // A dispatched request already has an activity strip. Keep the separate
-  // control surface only while it carries a decision, warning or receipt.
-  if (
-    !pending &&
-    !busy &&
-    (item.state === "done" ||
-      (item.state === "running" &&
-        !view.stale &&
-        !item.actions.length &&
-        status !== "rejected" &&
-        status !== "blocked"))
-  )
-    return null;
   const waiting = item.state === "waiting",
     expired = waiting && seconds === 0;
-  const actionable = view.available && current && !expired && !pending && !busy;
+  const actionable =
+    view.available && current && !expired && !pending && !busy && used.current !== item.revision;
+  useLayoutEffect(() => {
+    if (!shortcut || !actionable || !item.actions.includes("now") || manual !== null) return;
+    const invoke = (ref: AgentRef) => {
+      const box = actions.current;
+      if (!box || !sameTarget(ref, target) || !box.getClientRects().length) return;
+      act("now");
+    };
+    shortcut.current = invoke;
+    return () => {
+      if (shortcut.current === invoke) shortcut.current = null;
+    };
+  });
   function act(action: "now" | "stop") {
     if (
       !actionable ||
+      host.connection.operationSignal?.aborted ||
+      used.current === item.revision ||
       !item.actions.includes(action) ||
       left(item.dueAt, view) === 0 ||
       (action === "now" && manual !== null)
     )
       return;
+    used.current = item.revision;
     void request({
       kind: "action",
       target,
@@ -178,44 +192,35 @@ export function RetryControls({
       revision: item.revision,
       action,
       requestId: crypto.randomUUID(),
-    }).then(view.refresh);
+    }).then((result) => {
+      if (result !== "accepted") used.current = null;
+      view.refresh();
+    });
   }
-  const reason =
-    item.reason && item.reason !== "stopped" && item.reason !== "unknown"
-      ? reasons[item.reason]
+  const phase =
+    current && !view.stale
+      ? waiting
+        ? expired
+          ? "等待主机确认"
+          : seconds + " 秒后第 " + (item.automatic + 1) + "/" + item.limit + " 次"
+        : item.state === "exhausted"
+          ? "自动重试已用完"
+          : null
       : null;
-  const phase = view.stale
-    ? "上次记录 · 正待核对"
-    : waiting
-      ? expired
-        ? "等待主机确认"
-        : seconds + " 秒后第 " + (item.automatic + 1) + "/" + item.limit + " 次"
-      : item.state === "exhausted"
-        ? "自动重试已用完"
-        : item.state === "stopped"
-          ? "重试已停止"
-          : item.state === "unknown"
-            ? "本次生成未完成。模型服务是否处理或计费，主机记录尚不能确认。"
-            : null;
+  const showActions = current && !view.stale && !expired && item.actions.length > 0;
+  if (
+    !pending &&
+    !busy &&
+    !phase &&
+    !showActions &&
+    (!current || manual === null || view.stale) &&
+    status !== "rejected" &&
+    status !== "blocked"
+  )
+    return null;
   return (
     <div className="retry-state">
-      {item.state !== "done" && (item.state !== "running" || view.stale) && (
-        <div className="retry-description">
-          {[phase, reason, !phase && !reason ? "本次生成未完成" : null].filter(Boolean).join(" · ")}
-        </div>
-      )}
-      {(item.state === "unknown" || item.state === "failed" || item.state === "exhausted") &&
-        inspect && <Button label="核对原工作" variant="ghost" onClick={inspect} />}
-      {item.state === "unknown" && (
-        <>
-          {!inspect &&
-            item.receiptId &&
-            host.connection.serviceFeatures.includes("primary-work.read") && (
-              <small>可从「我的输入」查找本人原回执。</small>
-            )}
-          <small>核对只查主机记录，不会重新发送。</small>
-        </>
-      )}
+      {phase && <div className="retry-description">{phase}</div>}
       {current && !view.stale && manual !== null && (
         <small>
           {manual
@@ -224,9 +229,6 @@ export function RetryControls({
               ? "正在核对手动重试资格"
               : "手动重试资格待核对"}
         </small>
-      )}
-      {current && !view.stale && item.reason === "interrupted" && item.actions.includes("now") && (
-        <small>上次请求可能已经处理或计费。重试将发起新请求，可能再次计费。</small>
       )}
       {busy ? (
         <span role="status">正在核对主机决定…</span>
@@ -253,8 +255,8 @@ export function RetryControls({
         <>
           {status === "rejected" && <span role="status">这次操作未获主机接纳。</span>}
           {status === "blocked" && <span role="status">无法保留原请求，未提交。</span>}
-          {current && !view.stale && !expired && item.actions.length > 0 && (
-            <div key={item.revision} className="retry-actions">
+          {showActions && (
+            <div key={item.revision} className="retry-actions" ref={actions}>
               {manual === null && item.actions.includes("now") && (
                 <Button
                   label={waiting ? "立即重试" : "重试"}
@@ -275,14 +277,6 @@ export function RetryControls({
                 />
               )}
             </div>
-          )}
-          {((current && (expired || manual === 0 || view.stale)) || item.state === "unknown") && (
-            <Button
-              label="核对重试状态"
-              variant="ghost"
-              isDisabled={view.checking}
-              onClick={view.refresh}
-            />
           )}
         </>
       )}

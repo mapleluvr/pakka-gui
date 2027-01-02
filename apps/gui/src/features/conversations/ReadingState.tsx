@@ -125,7 +125,14 @@ export function useDisclosure(key: string, items?: readonly { key: string }[]) {
   // When a live update forms a new group around an already-open record,
   // reveal that record; an explicit choice for the group still takes priority.
   const [open, setOpen] = useState(
-    () => memory?.open.get(key) ?? items?.some((item) => memory?.open.get(item.key)) ?? false,
+    () =>
+      memory?.open.get(key) ??
+      items?.some((item) =>
+        key.startsWith("activity/")
+          ? memory?.open.get("activity/" + item.key)
+          : memory?.open.get(item.key),
+      ) ??
+      false,
   );
   return [
     open,

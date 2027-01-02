@@ -22,7 +22,7 @@ const connection = {
       switch (command.op) {
         case "conversation-configuration.write":
           probe.writes++;
-          return { receipt: { original: command.change, ref: updated } };
+          return { receipt: { original: command.change, ref: updated, actorId: "tester", at: 7 } };
         case "resource.resolve":
           return { resolution: { status: "loaded", target: updated } };
         case "conversation-configuration.read": {

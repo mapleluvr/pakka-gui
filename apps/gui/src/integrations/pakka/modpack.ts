@@ -76,7 +76,10 @@ export async function readModpack(connection: PakkaConnection): Promise<NodeModp
   const { host, nodeId, identity } = bound(connection);
   const reply = await host.request(nodeId, "GET", "/pakka-webui/modpack", undefined, identity);
   connection.signal.throwIfAborted();
-  if (reply.status !== 200) throw Error(`读取模组清单失败 (HTTP ${reply.status})`);
+  if (reply.status !== 200)
+    throw Object.assign(Error(`读取模组清单失败 (HTTP ${reply.status})`), {
+      code: "HTTP_" + reply.status,
+    });
   const errors: NodeModpackReport["errors"] = [];
   const manifest = decodeGuiModpackManifest(
     JSON.parse(new TextDecoder().decode(reply.bytes)),

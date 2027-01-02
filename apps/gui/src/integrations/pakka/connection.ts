@@ -1,3 +1,4 @@
+import { startEvent } from "./diagnostics.js";
 import type { PeopleSettings } from "@pakka/protocol/webui";
 import { POCKET_VERSION, type PocketErrorCode } from "@pakka/protocol/pocket";
 import {
@@ -84,7 +85,13 @@ export async function connectPakka(
   };
   let modpack: NodeModpackReport | undefined;
   const origin = node ? new URL(node.activeEndpoint).origin : sameOrigin;
-  const hostFetch: typeof fetch = async (input, init) => {
+  const hostFetch: typeof fetch = async (input, init) => hostRequest(input, init, false);
+  const rpcFetch: typeof fetch = async (input, init) => hostRequest(input, init, true);
+  async function hostRequest(
+    input: RequestInfo | URL,
+    init: RequestInit | undefined,
+    rpc: boolean,
+  ) {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (!node || url.origin !== origin || !url.pathname.startsWith("/pakka-webui/"))
@@ -92,10 +99,14 @@ export async function connectPakka(
     const active = AbortSignal.any([request.signal, signal]);
     const body = request.body ? await request.text() : undefined;
     active.throwIfAborted();
+    // The host cannot cancel dispatched IPC. Let Client check the caller,
+    // deadline, response identity and read adoption. Racing caller abort here
+    // discards even a qualified write receipt. Non-RPC fetch keeps its race.
+    const stop = rpc ? signal : active;
     let abort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
-      abort = () => reject(active.reason);
-      active.addEventListener("abort", abort, { once: true });
+      abort = () => reject(stop.reason);
+      stop.addEventListener("abort", abort, { once: true });
     });
     try {
       const reply = await Promise.race([
@@ -115,16 +126,20 @@ export async function connectPakka(
         expired(code);
       throw error;
     } finally {
-      active.removeEventListener("abort", abort);
+      stop.removeEventListener("abort", abort);
     }
-  };
-  const transport = node ? { externalAuth: true, fetch: hostFetch } : { csrf };
+  }
+  const transport = node ? { externalAuth: true, fetch: rpcFetch } : { csrf };
   const workbench = createPocketClient({
     endpoint: `${origin}/pakka-webui/rpc`,
     ...transport,
   });
   const probe = () => createPocketClient({ endpoint: `${origin}/pakka-webui/rpc`, ...transport });
-  const hello = await workbench.request({ op: "hello" }, { signal });
+  const opening = startEvent(signal, undefined, "handshake", "open");
+  const hello = await workbench.request({ op: "hello" }, { signal }).catch((error) => {
+    opening.fail(error);
+    throw error;
+  });
   if (hello.kind !== "hello") throw new Error("Pakka 身份握手未得到确认。");
   if (node) {
     if (hello.nodeId && hello.nodeId !== node.nodeId) throw Error("FINGERPRINT_MISMATCH");
@@ -142,24 +157,41 @@ export async function connectPakka(
   const [capabilities, initialPeopleSettings] = await Promise.all([
     services.request({ op: "capabilities" }, { signal }),
     services.request({ op: "people.settings" }, { signal }),
-  ]);
+  ]).catch((error) => {
+    opening.fail(error);
+    throw error;
+  });
   if (
     capabilities.capabilities.workbench !== POCKET_VERSION ||
     capabilities.capabilities.extensions !== 3
   )
     throw new Error("前端与 Pakka 服务版本不兼容，请使用配对的版本。");
   signal.throwIfAborted();
-  async function guarded<T>(operation: () => Promise<T>): Promise<T> {
+  opening.mark("ok");
+  async function guarded<T>(operation: () => Promise<T>, caller?: AbortSignal): Promise<T> {
+    const event = startEvent(signal, undefined, "request");
     try {
-      return await operation();
+      const value = await operation();
+      event.mark("returned");
+      return value;
     } catch (reason) {
-      if (!signal.aborted && reason instanceof PocketRemoteError && reason.code === "UNAUTHORIZED")
+      event.fail(reason);
+      if (
+        !signal.aborted &&
+        !caller?.aborted &&
+        reason instanceof PocketRemoteError &&
+        reason.code === "UNAUTHORIZED" &&
+        (!reason.diagnostic || reason.diagnostic.correlation === "matched")
+      ) {
+        event.mark("expired");
         expired();
+      }
       throw reason;
     }
   }
   function checkServer<T extends { readonly serverId: string }>(result: T): T {
     if (!signal.aborted && result.serverId !== hello.serverId) {
+      startEvent(signal, undefined, "owner").mark("replacement");
       expired("Pakka 已重新启动，请重新连接以核对当前身份。", true);
       throw new Error("Pakka 服务身份已变化，原请求仍需核对。");
     }
@@ -181,6 +213,7 @@ export async function connectPakka(
       result.sessionId !== helloSession ||
       result.fingerprint !== helloFingerprint
     ) {
+      startEvent(signal, undefined, "owner").mark("expired");
       expired("UNAUTHENTICATED");
       throw new Error("登录身份已变化。");
     }
@@ -201,32 +234,41 @@ export async function connectPakka(
       ...(materials &&
         capabilities.capabilities.features.includes("materialApi:1") && {
           materials: {
-            head: (input, options) => guarded(() => materials.head(input, options)),
-            publish: (input, options) => guarded(() => materials.publish(input, options)),
-            lookup: (input, options) => guarded(() => materials.lookup(input, options)),
-            read: (handle, options) => guarded(() => materials.read(handle, options)),
-            check: (handle, options) => guarded(() => materials.check(handle, options)),
+            head: (input, options) =>
+              guarded(() => materials.head(input, options), options?.signal),
+            publish: (input, options) =>
+              guarded(() => materials.publish(input, options), options?.signal),
+            lookup: (input, options) =>
+              guarded(() => materials.lookup(input, options), options?.signal),
+            read: (handle, options) =>
+              guarded(() => materials.read(handle, options), options?.signal),
+            check: (handle, options) =>
+              guarded(() => materials.check(handle, options), options?.signal),
             chunk: (handle, range, options) =>
-              guarded(() => materials.chunk(handle, range, options)),
-            revoke: (input, options) => guarded(() => materials.revoke(input, options)),
+              guarded(() => materials.chunk(handle, range, options), options?.signal),
+            revoke: (input, options) =>
+              guarded(() => materials.revoke(input, options), options?.signal),
           },
         }),
       ...(admission && {
-        admission: (target, offers, options) => guarded(() => admission(target, offers, options)),
+        admission: (target, offers, options) =>
+          guarded(() => admission(target, offers, options), options?.signal),
       }),
       assetUrl: extensions.assetUrl,
-      list: (target, options) => guarded(() => extensions.list(target, options)),
-      call: (call, options) => guarded(() => extensions.call(call, options)),
-      operation: (id, options) => guarded(() => extensions.operation(id, options)),
+      list: (target, options) => guarded(() => extensions.list(target, options), options?.signal),
+      call: (call, options) => guarded(() => extensions.call(call, options), options?.signal),
+      operation: (id, options) => guarded(() => extensions.operation(id, options), options?.signal),
       operationByRequest: (request, options) =>
-        guarded(() => extensions.operationByRequest(request, options)),
-      control: (change, options) => guarded(() => extensions.control(change, options)),
+        guarded(() => extensions.operationByRequest(request, options), options?.signal),
+      control: (change, options) =>
+        guarded(() => extensions.control(change, options), options?.signal),
       controlByRequest: (original, options) =>
-        guarded(() => extensions.controlByRequest(original, options)),
+        guarded(() => extensions.controlByRequest(original, options), options?.signal),
     };
   }
   const protectedServices: WebUiServiceClient = {
-    request: (command, options) => guarded(() => services.request(command, options)),
+    request: (command, options) =>
+      guarded(() => services.request(command, options), options?.signal),
   };
   let peopleSettings = initialPeopleSettings.settings;
   let inflightList: Promise<Awaited<ReturnType<PocketClient["request"]>>> | null = null;
@@ -348,7 +390,7 @@ export async function connectPakka(
               }),
             );
           return result;
-        }),
+        }, options?.signal),
       reconnect: (options) =>
         guarded(async () => {
           const client = probe();
@@ -361,7 +403,7 @@ export async function connectPakka(
           )
             throw new Error("对话列表未得到确认。");
           return list;
-        }),
+        }, options?.signal),
     },
     services: protectedServices,
     extensions: createExtensionScope(),
@@ -424,11 +466,29 @@ const localInstructions = new Set([
 export function describeFailure(error: unknown, operation: "read" | "change" = "change"): string {
   const unknown =
     operation === "read"
-      ? "本次读取中断。请检查与主机的连接，再重新读取。"
+      ? "这次读取未得到确认。可在当前连接重新读取。"
       : "未收到完整结果。请重新连接后核对原操作，避免重复提交。";
   if (error instanceof PocketRemoteError) {
     // A permission error during publication does not prove that the write failed.
     if (operation === "change" && error.outcome === "unknown") return unknown;
+    const d = error.diagnostic;
+    if (d && d.reason !== "service") {
+      if (operation === "change" && !d.handedOff && d.reason === "cancelled")
+        return "操作在提交前已取消。";
+      if (operation === "read") {
+        if (d.reason === "cancelled") return "本次读取已取消。";
+        if (d.reason === "deadline") return "等待读取结果超时，请重新读取。";
+        if (d.reason === "binding" || d.reason === "identity")
+          return "本次读取的服务身份未核实，请核对当前连接。";
+        if (d.reason === "request" || d.reason === "result")
+          return "回复与本次读取不符，未采用。请重新读取。";
+        if (d.httpStatus && d.httpStatus >= 400)
+          return `收到 HTTP ${d.httpStatus}，未确认本次读取结果。请核对访问条件后重新读取。`;
+        if (d.reason === "invalid-response") return "回复格式不符，本次未采用。请重新读取。";
+        if (d.reason === "body") return "未能读完回复，请重新读取。";
+        if (d.reason === "transport") return "读取时传输中断，请重新读取。";
+      }
+    }
     const messages: Record<PocketErrorCode, string> = {
       UNAUTHORIZED: "登录已失效。请重新登录或配对当前主机。",
       FORBIDDEN: "当前身份没有此操作的权限。",
@@ -446,6 +506,8 @@ export function describeFailure(error: unknown, operation: "read" | "change" = "
   if (error instanceof Error && error.name === "AbortError")
     return operation === "read" ? "读取已取消，可重新读取。" : unknown;
   const code = error instanceof Error ? error.message : error;
+  if (operation === "read" && (code === "HTTP_401" || code === "HTTP_403"))
+    return "读取时访问受限，请核对当前权限后重新读取。";
   if (code === "UNAUTHENTICATED" || code === "HTTP_401")
     return "登录已失效。请重新登录或配对当前主机。";
   if (code === "FINGERPRINT_MISMATCH" || code === "INVALID_PING")

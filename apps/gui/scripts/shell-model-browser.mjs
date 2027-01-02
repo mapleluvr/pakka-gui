@@ -55,7 +55,8 @@ async function blankBrowser(chrome, temp) {
             .trim();
           if (/^\d+$/.test(first)) return Number(first);
         } catch (error) {
-          if (error.code !== "ENOENT") throw error;
+          // Windows may briefly deny reads while Chromium writes this file.
+          if (error.code !== "ENOENT" && error.code !== "EBUSY") throw error;
         }
         await new Promise((r) => setTimeout(r, 80));
       }
@@ -154,7 +155,9 @@ export async function withShellModelBrowser(run, options = {}) {
     }
   });
   const port = await listenTestHttp(server);
-  const temp = path.resolve(app, "../../docs/.temp");
+  const temp = path.resolve(
+    process.env.PAKKA_GUI_TEST_TEMP ?? path.resolve(app, "../../docs/.temp"),
+  );
   await mkdir(temp, { recursive: true });
   let ws, browser;
   try {

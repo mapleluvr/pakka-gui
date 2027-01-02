@@ -59,8 +59,13 @@ const conditions: Record<Found["eligibility"]["reason"], string> = {
   settled: "本次工作已结束。",
   unavailable: "主机暂时无法判断。",
 };
-function stopPoint(attempt: Attempt) {
-  return `第 ${attempt.position} 次 · ${attemptState[attempt.status]}${attempt.reason ? " · " + reasons[attempt.reason] : ""}`;
+function stopPoint(attempt: Attempt, inGeneration = false) {
+  const label = inGeneration
+    ? `整项工作第 ${attempt.position} 次请求`
+    : `第 ${attempt.position} 次`;
+  const outcome =
+    inGeneration && attempt.status === "unknown" ? "上游处理未确认" : attemptState[attempt.status];
+  return `${label} · ${outcome}${attempt.reason ? " · " + reasons[attempt.reason] : ""}`;
 }
 
 // The host authorizes the original receipt. The currently loaded incarnation can be different.
@@ -295,7 +300,16 @@ function WorkRetries({
         {data.items.length === 1 && " · " + generationState[data.items[0]!.state]}
       </summary>
       {data.items.map((item) => (
-        <RetryTrace key={item.generationId} item={item} />
+        <RetryTrace
+          key={item.generationId}
+          item={item}
+          work={(attemptId) => {
+            const matching = page.attempts.filter((a) => a.attemptId === attemptId);
+            return matching.length === 1
+              ? stopPoint(matching[0]!, true)
+              : "本页未匹配到唯一的原尝试";
+          }}
+        />
       ))}
     </details>
   );
@@ -405,6 +419,9 @@ function WorkEvidence({
         <p>
           共 {page.attemptCount} 次尝试 · {page.groupCount} 组工具
         </p>
+        {page.unresolved && (
+          <p>工作记录无法确认全部请求的处理或计费情况。工具回执仅说明收到了结果。</p>
+        )}
         {last && (
           <p>
             {earlier ? "本页最后：" : ""}

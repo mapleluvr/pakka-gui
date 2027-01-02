@@ -60,16 +60,23 @@ export function ShellTopBar({
     <Button
       className="shell-host-pill"
       variant="ghost"
-      aria-label={node ? `切换 Pakka 主机（当前 ${name}）` : "配对 Pakka 主机"}
-      tooltip={name || "配对 Pakka 主机"}
-      onClick={() => fleetUi.openOverlay(node ? "roster" : "pair")}
+      aria-label={
+        fleet.rosterIssue
+          ? "主机与连接 · 本机登记待核对"
+          : node
+            ? `切换 Pakka 主机（当前 ${name}）`
+            : "配对 Pakka 主机"
+      }
+      tooltip={fleet.rosterIssue || name || "配对 Pakka 主机"}
+      onClick={() => fleetUi.openOverlay(node || fleet.rosterIssue ? "roster" : "pair")}
       label={name || "配对 Pakka 主机"}
     >
       <span className="shell-host-pill-inner">
         {node && <span className="fleet-dot" data-tone={nodeHealthTone(node)} />}
         <span className="shell-host-name">{name || "+ 配对"}</span>
         <span className="shell-host-short">{node ? shortNodeBadge(name) : "+ 配对"}</span>
-        {node?.rttMs != null && (
+        {fleet.rosterIssue && <span aria-hidden="true">· 待核</span>}
+        {!fleet.rosterIssue && node?.rttMs != null && (
           <span className="shell-host-latency">· {Math.round(node.rttMs)}ms</span>
         )}
       </span>

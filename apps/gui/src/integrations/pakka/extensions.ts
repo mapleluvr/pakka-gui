@@ -14,6 +14,8 @@ import {
   type ExtensionRegistration,
 } from "@pakka/protocol/extensions";
 import type { AgentRef } from "@pakka/protocol/pocket";
+import { startEvent, type Trigger } from "./diagnostics.js";
+import { PocketRemoteError } from "@pakka/client/pocket";
 import { viewHref } from "../../host/links.js";
 import { presentations } from "../../features/conversations/figures/presentations.js";
 import { registryFor } from "../../features/materials/registry.js";
@@ -89,6 +91,49 @@ export interface PakkaExtensions {
   dispose(): void;
 }
 
+// One reversible admission gate per publication, including derived targets.
+// Reads in flight lose their adoption signal. Already handed-off writes retain
+// their own receipts. No operation is queued for replay on thaw.
+function publicationGate() {
+  let reads = new AbortController();
+  function guard(binding: ExtensionServiceBinding): ExtensionServiceBinding {
+    const api: ExtensionServiceBinding = {
+      ...binding,
+      forConversation: (target, options) => guard(binding.forConversation(target, options)),
+      call: (action, value, options) =>
+        reads.signal.aborted
+          ? Promise.reject(
+              new PocketRemoteError(
+                "UNSUPPORTED",
+                "denied",
+                options?.requestId ?? crypto.randomUUID(),
+              ),
+            )
+          : binding.call(action, value, options),
+      operation: (id, options) =>
+        read((signal) => binding.operation(id, { ...options, signal }), options?.signal),
+      operationByRequest: (id, options) =>
+        read((signal) => binding.operationByRequest(id, { ...options, signal }), options?.signal),
+    };
+    return Object.freeze(api);
+  }
+  async function read<T>(load: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
+    const active = signal ? AbortSignal.any([reads.signal, signal]) : reads.signal;
+    active.throwIfAborted();
+    const result = await load(active);
+    active.throwIfAborted();
+    return result;
+  }
+  return {
+    guard,
+    blocked: () => reads.signal.aborted,
+    pause: () => reads.abort(),
+    resume: () => {
+      if (reads.signal.aborted) reads = new AbortController();
+    },
+  };
+}
+
 /** Authorized app or explicit Conversation contributions. Importing trusted code is not a browser sandbox. */
 export function attachPakkaExtensions(
   connection: PakkaConnection,
@@ -97,6 +142,7 @@ export function attachPakkaExtensions(
   reports = new ModpackReports((report) => connection.onModpackUpdate?.(report)),
 ): PakkaExtensions {
   const reportScope = Symbol();
+  const reportScopeOwner = scope?.target ?? {};
   const lifetime = new AbortController();
   const signal = requestSignal(
     AbortSignal.any([lifetime.signal, ...(scope ? [scope.signal] : [])]),
@@ -105,6 +151,66 @@ export function attachPakkaExtensions(
   const pluginId = (id: string) =>
     scope ? `conversation:${scope.instanceId}:${id}` : extensionUiId(id);
   const publications = new Map<string, string>();
+  const gates = new Map<string, ReturnType<typeof publicationGate>>();
+  let discoveryEvent: string | undefined;
+  let discoveryDenied = false;
+  function clearDiscovery() {
+    if (discoveryEvent) registry.dismiss(discoveryEvent);
+    discoveryEvent = undefined;
+    discoveryDenied = false;
+  }
+  function pauseDiscovery(reason: unknown, source: "模组清单" | "插件列表") {
+    if (signal.aborted || connection.isStopping?.()) return;
+    const terminal =
+      (reason instanceof PocketRemoteError &&
+        reason.diagnostic?.stage === "correlate" &&
+        (reason.diagnostic.reason === "identity" || reason.diagnostic.reason === "binding")) ||
+      [
+        "FORBIDDEN",
+        "UNAUTHORIZED",
+        "UNAUTHENTICATED",
+        "CONVERSATION_UNAVAILABLE",
+        "HTTP_401",
+        "HTTP_403",
+      ].includes((reason as { code?: string })?.code ?? "") ||
+      (reason instanceof Error &&
+        [
+          "模组清单身份不符。",
+          "UNAUTHENTICATED",
+          "FINGERPRINT_MISMATCH",
+          "HTTP_401",
+          "HTTP_403",
+        ].includes(reason.message));
+    for (const gate of gates.values()) gate.pause();
+    startEvent(connection.signal, reportScopeOwner, "plugins").mark(
+      terminal ? "denied" : "paused",
+      reason,
+    );
+    for (const [id, generation] of [...publications]) {
+      try {
+        if (terminal || !gates.has(id) || !registry.pause) remove(id);
+        else registry.pause(pluginId(id), true);
+      } catch (cleanup) {
+        report(id, generation, cleanup);
+      }
+    }
+    checks?.invalidate(reason);
+    reports.release(reportScope);
+    if (terminal && !discoveryDenied) {
+      clearDiscovery();
+      discoveryDenied = true;
+    }
+    discoveryEvent ??= registry.notice({
+      key: JSON.stringify([scope?.instanceId, "discovery"]),
+      tone: "warning",
+      message:
+        "插件发现：" +
+        source +
+        (terminal
+          ? "访问资格或身份未通过核对，已关闭相关页面。"
+          : "暂时无法核实，相关插件已暂停。窗口可见时将自动核对。"),
+    });
+  }
   const children = new Set<PakkaExtensions>();
   const restored = new Map<string, { resource: string; loading: Promise<void>; release(): void }>();
   const failures = new Map<string, string>();
@@ -127,6 +233,7 @@ export function attachPakkaExtensions(
   }
   function remove(id: string) {
     publications.delete(id);
+    gates.delete(id);
     registry.remove(pluginId(id));
   }
   async function publish(
@@ -295,18 +402,25 @@ export function attachPakkaExtensions(
           ];
         }),
       });
-      const service = bindExtensionService(client, {
-        extensionId: row.manifest.id,
-        personId: connection.person.id,
-        serverId: connection.serverId,
-        signal: active,
-        ...(scope ? { target: scope.target } : {}),
-        backend: () => backend.get(row.manifest.id),
-      });
-      const bindings = checks
+      const gate = publicationGate();
+      const service = gate.guard(
+        bindExtensionService(client, {
+          extensionId: row.manifest.id,
+          personId: connection.person.id,
+          serverId: connection.serverId,
+          signal: active,
+          ...(scope ? { target: scope.target } : {}),
+          backend: () => backend.get(row.manifest.id),
+        }),
+      );
+      const admission = checks?.bind(row.manifest.id, module.modOffers, active);
+      const bindings = admission
         ? Object.freeze({
             ...service,
-            admission: checks.bind(row.manifest.id, module.modOffers, active),
+            admission: Object.freeze({
+              ...admission,
+              refresh: () => (gate.blocked() ? Promise.resolve() : admission.refresh()),
+            }),
           })
         : service;
       const materialView = (module.materialSource as { view?: unknown } | undefined)?.view;
@@ -338,19 +452,75 @@ export function attachPakkaExtensions(
         presentations(connection).register(row.manifest.id, module.answerFigures, active);
       }
       publications.set(row.manifest.id, row.generation);
+      // Handoff sources, cross-plugin actions and figure drawers also
+      // publish to independent registries. Retire those as one unit.
+      if (
+        !handoff &&
+        !module.selectionActions &&
+        !module.answerFigures &&
+        !residents.length &&
+        views.every((v) => v.slot === "page" || v.slot === "settings" || v.slot === "custom")
+      )
+        gates.set(row.manifest.id, gate);
     } catch (reason) {
       release();
       throw reason;
     }
   }
-  async function synchronize() {
-    const [pack, rows] = await Promise.all([
+  async function synchronize(trigger: Trigger) {
+    // Stop old handles on the first failed source. Still consume the sibling's
+    // definite removals within this round; a failed list cannot mask a disable.
+    async function discover<T>(source: "模组清单" | "插件列表", load: () => Promise<T>) {
+      const event = startEvent(
+        connection.signal,
+        reportScopeOwner,
+        source === "模组清单" ? "modpack" : "plugins",
+        trigger,
+      );
+      try {
+        const result = await load();
+        event.mark(signal.aborted ? "discarded" : "returned");
+        return result;
+      } catch (error) {
+        event.mark(signal.aborted ? "discarded" : "failed", error);
+        pauseDiscovery(error, source);
+        throw error;
+      }
+    }
+    const [manifest, registrations] = await Promise.allSettled([
       connection.hostBridge && connection.nodeId
-        ? readModpack(connection)
+        ? discover("模组清单", () => readModpack(connection))
         : Promise.resolve(undefined),
-      client.list(scope?.target, { signal }),
+      discover("插件列表", () => client.list(scope?.target, { signal })),
     ]);
     signal.throwIfAborted();
+    if (manifest.status === "rejected" || registrations.status === "rejected") {
+      for (const [id, generation] of [...publications]) {
+        const excluded =
+          registrations.status === "fulfilled" &&
+          !registrations.value.some(
+            (r) =>
+              r.facet === "webui" &&
+              r.manifest.id === id &&
+              r.generation === generation &&
+              r.phase === "ready",
+          );
+        const pack = manifest.status === "fulfilled" ? manifest.value : undefined;
+        const withdrawn =
+          pack &&
+          (!pack.manifest.extensions.some((e) => e.id === id && e.generation === generation) ||
+            !pack.negotiation.extensions.some((e) => e.id === id && e.verdict === "compatible"));
+        if (excluded || withdrawn) remove(id);
+      }
+      throw manifest.status === "rejected"
+        ? manifest.reason
+        : registrations.status === "rejected"
+          ? registrations.reason
+          : Error();
+    }
+    clearDiscovery();
+    const pack = manifest.value,
+      rows = registrations.value;
     const compatible = new Map<string, GuiModpackEntry>();
     if (pack) {
       for (const error of pack.errors)
@@ -381,7 +551,7 @@ export function attachPakkaExtensions(
         )
         .map((row) => [row.manifest.id, row]),
     );
-    for (const [id, generation] of publications) {
+    for (const [id, generation] of [...publications]) {
       const current = webui.get(id);
       if (!current || current.phase !== "ready" || current.generation !== generation) {
         try {
@@ -414,12 +584,19 @@ export function attachPakkaExtensions(
       );
     }
     await checks?.refresh();
+    signal.throwIfAborted();
+    for (const [id, gate] of gates)
+      if (gate.blocked()) {
+        gate.resume();
+        registry.pause(pluginId(id), false);
+        startEvent(connection.signal, reportScopeOwner, "plugins", trigger).mark("resumed");
+      }
     if (pack && !signal.aborted) {
       pack.loadedIds = [...publications.keys()];
       reports.update(reportScope, pack);
     }
   }
-  function refresh(includeChildren = true) {
+  function refresh(includeChildren = true, trigger: Trigger = "other") {
     if (signal.aborted) return Promise.resolve();
     // A control may have completed after the active discovery request began.
     // Each caller waits for its own read; older results cannot satisfy that synchronization.
@@ -430,20 +607,7 @@ export function attachPakkaExtensions(
       .then(async () => {
         if (!signal.aborted) {
           try {
-            await synchronize();
-          } catch (error) {
-            if (!connection.isStopping?.()) {
-              checks?.invalidate(error);
-              reports.release(reportScope);
-              for (const [id, generation] of [...publications]) {
-                try {
-                  remove(id);
-                } catch (cleanup) {
-                  report(id, generation, cleanup);
-                }
-              }
-            }
-            throw error;
+            await synchronize(trigger);
           } finally {
             scope?.changed?.();
           }
@@ -458,9 +622,11 @@ export function attachPakkaExtensions(
     refreshing = current;
     return current;
   }
-  const update = () => {
+  const update = (event?: Event) => {
     if (!refreshing && document.visibilityState === "visible" && !connection.isStopping?.())
-      void refresh(false).catch((reason) => report("插件发现", connection.serverId, reason));
+      void refresh(false, event ? "focus" : "timer").catch(() => {
+        /* This scope owns the notice for the failing stage. */
+      });
   };
   const timer = window.setInterval(update, 10000);
   window.addEventListener("focus", update);
@@ -595,6 +761,7 @@ export function attachPakkaExtensions(
     },
     dispose() {
       lifetime.abort();
+      clearDiscovery();
       reports.release(reportScope);
       for (const event of failures.values()) registry.dismiss(event);
       failures.clear();

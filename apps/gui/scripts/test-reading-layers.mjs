@@ -208,9 +208,14 @@ test("scrolling forward crosses a real gap once and joins the retained live tail
       show(88);frames(6)`);
     assert.ok(Math.abs((await e("y(4)")) - top) < 2);
     assert.equal(await e("next.length"), 0);
-    await e(
-      `window.more=()=>view.dispatchEvent(new WheelEvent('wheel',{deltaY:80}));view.scrollTop=view.scrollHeight;frames(8)`,
-    );
+    // Virtualized rows can gain height after the first scroll. Establish
+    // the actual edge before sending the two gestures, even in a short viewport.
+    await e(`window.more=()=>view.dispatchEvent(new WheelEvent('wheel',{deltaY:80}));
+      (async()=>{for(let i=0;i<5;i++){
+        view.scrollTop=view.scrollHeight;await frames(8);
+        if(view.scrollHeight-view.scrollTop-view.clientHeight<=1)break;
+      }})()`);
+    assert.ok(await e("view.scrollHeight-view.scrollTop-view.clientHeight<=1 && !next.length"));
     await e(`more();more();frames(5)`);
     assert.deepEqual(await e("next"), ["k32"]);
     const edge = await e("y(32)");

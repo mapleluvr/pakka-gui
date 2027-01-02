@@ -1078,3 +1078,136 @@ test("reader ownership and cross-tab delivered-byte ceiling are independent of s
   b.dispose();
   assert.equal(b.get().size, 0);
 });
+
+test("a bare HTTP error, deadline, malformed response, wrong peer and local cancellation are distinct", async (t) => {
+  globalThis.location = new URL("https://gui.test");
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const host = rpcHost(),
+    life = new AbortController(),
+    expired = [];
+  t.after(() => {
+    life.abort();
+    delete globalThis.location;
+    delete globalThis.window;
+  });
+  const { connectPakka, describeFailure } = await load("integrations/pakka/connection.ts");
+  const connection = await connectPakka(origin, life.signal, (...args) => expired.push(args), {
+    nodeId,
+    nodeName: "Node",
+    activeEndpoint: origin,
+    host,
+  });
+  const command = { op: "people.settings" };
+  const read = async (signal) => {
+    const error = await connection.services.request(command, { signal }).then(
+      () => assert.fail(),
+      (e) => e,
+    );
+    return describeFailure(error, "read");
+  };
+  const request = host.request;
+  host.request = () =>
+    Promise.resolve({ status: 401, bytes: new TextEncoder().encode("raw-private") });
+  assert.match(await read(), /401.*未确认/);
+  host.request = () =>
+    Promise.resolve({ status: 200, bytes: new TextEncoder().encode("raw-private") });
+  assert.match(await read(), /格式/);
+  host.request = async (...args) => {
+    const value = await request(...args);
+    const parsed = JSON.parse(new TextDecoder().decode(value.bytes));
+    parsed.serverId = "another";
+    return { ...value, bytes: new TextEncoder().encode(JSON.stringify(parsed)) };
+  };
+  assert.match(await read(), /服务身份/);
+  let sent = 0;
+  host.request = async () => {
+    sent++;
+    throw Error("private");
+  };
+  assert.match(await read(AbortSignal.abort()), /取消/);
+  assert.equal(sent, 0);
+  assert.match(await read(AbortSignal.timeout(0)), /传输|等待/);
+  assert.equal(sent, 1);
+  assert.deepEqual(expired, []);
+});
+
+test("local diagnostics are bounded, omit even fabricated exception data and only disclose process counters", async () => {
+  const { startEvent, diagnosticSnapshot, clearDiagnostics } = await load(
+    "integrations/pakka/diagnostics.ts",
+  );
+  const binding = {},
+    scope = {};
+  const fake = {
+    code: "FORBIDDEN-private",
+    requestId: "private",
+    message: "https://private",
+    diagnostic: {
+      channel: "webui",
+      stage: "body",
+      reason: "private",
+      handedOff: "private",
+      cancellation: "private",
+      correlation: "private",
+      httpStatus: "private",
+      token: "private",
+    },
+  };
+  for (let i = 0; i < 135; i++) startEvent(binding, scope, "inputs", "timer").fail(fake);
+  const snap = diagnosticSnapshot();
+  assert.equal(snap.events.length, 96);
+  assert.equal(snap.discarded, 39);
+  assert.doesNotMatch(JSON.stringify(snap), /private|https|token|requestId/);
+  assert.equal(new Set(snap.events.map((e) => e.scope)).size, 1);
+  clearDiagnostics();
+  assert.equal(diagnosticSnapshot().events.length, 0);
+});
+
+test("bridge returns a matched logout after caller cancellation, but never adopts a late read or login loss", async (t) => {
+  globalThis.location = new URL("https://gui.test");
+  globalThis.window = Object.assign(new EventTarget(), { setInterval, clearInterval });
+  const host = rpcHost(),
+    life = new AbortController(),
+    expired = [];
+  t.after(() => {
+    life.abort();
+    delete globalThis.location;
+    delete globalThis.window;
+  });
+  const { connectPakka } = await load("integrations/pakka/connection.ts");
+  const c = await connectPakka(origin, life.signal, () => expired.push(true), {
+    nodeId,
+    nodeName: "Node",
+    activeEndpoint: origin,
+    host,
+  });
+  const sent = [];
+  for (const mode of ["logout", "read", "expired", "current"]) {
+    const caller = new AbortController();
+    host.request = async (_n, _m, _p, body) => {
+      const { requestId, command } = JSON.parse(body);
+      sent.push(command.op);
+      if (mode !== "current") caller.abort();
+      const reply =
+        mode === "logout"
+          ? { result: { kind: "updated" } }
+          : mode === "read"
+            ? { result: { kind: "list", conversations: [] } }
+            : { error: { code: "UNAUTHORIZED", outcome: "denied", message: "fixture" } };
+      return {
+        status: reply.error ? 401 : 200,
+        bytes: new TextEncoder().encode(
+          JSON.stringify({ requestId, version: 3, serverId: "boot", ...reply }),
+        ),
+      };
+    };
+    const read = c.workbench.request(
+      { op: mode === "logout" ? "session.logout" : "list" },
+      { signal: caller.signal },
+    );
+    if (mode === "logout") assert.equal((await read).kind, "updated");
+    else await assert.rejects(read);
+    await new Promise((r) => setTimeout(r, 1));
+    assert.equal(expired.length, mode === "current" ? 1 : 0);
+  }
+  assert.deepEqual(sent, ["session.logout", "list", "list", "list"]);
+});

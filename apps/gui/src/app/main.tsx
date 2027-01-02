@@ -331,11 +331,7 @@ function Root() {
         },
       });
     void attached.refresh().catch(() => {
-      if (!connection.signal.aborted && !connection.isStopping?.())
-        registry.notice({
-          tone: "warning",
-          message: "插件发现未能完成，可手动刷新。",
-        });
+      /* Per-scope discovery owns recovery and notices. */
     });
     return () => {
       if (extensions.current === attached) extensions.current = null;

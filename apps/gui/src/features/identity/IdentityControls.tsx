@@ -21,7 +21,7 @@ export function useIdentityControls(props: {
   busy: boolean;
   error: string | null;
   initialCredential?: LoginCredential;
-  login(credential?: LoginCredential): Promise<boolean>;
+  login(credential?: LoginCredential, exchanged?: () => void): Promise<boolean>;
   logout(): Promise<void>;
 }) {
   const formId = useId();
@@ -99,11 +99,14 @@ export function useIdentityControls(props: {
                 event.preventDefault();
                 if (props.busy || !token.trim()) return;
                 void props
-                  .login({
-                    kind,
-                    token: token.trim(),
-                    ...(kind === "invite" ? { name: name.trim() } : {}),
-                  })
+                  .login(
+                    {
+                      kind,
+                      token: token.trim(),
+                      ...(kind === "invite" ? { name: name.trim() } : {}),
+                    },
+                    () => setToken((current) => (current.trim() === token.trim() ? "" : current)),
+                  )
                   .then((done) => {
                     if (done) {
                       setToken("");
@@ -155,9 +158,25 @@ export function useIdentityControls(props: {
                 />
               )}
               {props.error && (
-                <p role="alert" className="error-text">
-                  {props.error}
-                </p>
+                <>
+                  <p role="alert" className="error-text">
+                    {props.error}
+                  </p>
+                  <Button
+                    label="重新连接"
+                    type="button"
+                    variant="ghost"
+                    isDisabled={props.busy}
+                    onClick={() =>
+                      void props.login().then((done) => {
+                        if (done) {
+                          setOpen(false);
+                          setToken("");
+                        }
+                      })
+                    }
+                  />
+                </>
               )}
             </form>
           </LayoutContent>
@@ -171,12 +190,7 @@ export function useIdentityControls(props: {
                 form={formId}
                 isDisabled={props.busy || !token.trim()}
               />
-              <Button
-                label="取消"
-                variant="ghost"
-                type="button"
-                onClick={() => setOpen(false)}
-              />
+              <Button label="取消" variant="ghost" type="button" onClick={() => setOpen(false)} />
             </div>
           </LayoutFooter>
         }

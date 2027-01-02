@@ -16,6 +16,7 @@ import { useDisclosure, useLastSync } from "./ReadingState.js";
 
 export function ActivityStrip({
   group,
+  reveal,
   retryTarget,
   retry,
   onFork,
@@ -24,6 +25,7 @@ export function ActivityStrip({
   ...bindings
 }: ContentBindings & {
   group: ActivityGroup;
+  reveal?: string;
   retryTarget?: AgentRef;
   retry: RetryView;
   onSource?: SourceAction;
@@ -31,7 +33,9 @@ export function ActivityStrip({
   filtering: boolean;
 }) {
   const [open, setOpen] = useDisclosure(group.key, group.items);
-  const [limit, setLimit] = useState(16);
+  const [limit, setLimit] = useState(() =>
+    Math.max(16, group.items.findIndex((i) => i.key === reveal) + 1),
+  );
   function menu(entryId?: string, sourceItems: ReturnType<typeof sourceActions> = []) {
     if ((!entryId || !onFork) && !sourceItems.length) return;
     return (
@@ -56,8 +60,22 @@ export function ActivityStrip({
   // Keep diagnostics with the exact attempt, including while a retry is in
   // flight. Unmatched failures and tool errors keep their own cards.
   const traces = group.items.filter((row) => row.kind === "recovery");
+  // Surface only the last failure of an unfinished generation. Earlier
+  // attempts and recovered failures remain in their per-attempt disclosures.
+  const failures = new Set<IssueItem>();
+  for (const row of traces) {
+    const generation = row.generation;
+    if (!["unknown", "failed", "exhausted"].includes(generation.state)) continue;
+    const last = generation.attempts.at(-1);
+    if (!last?.entryId || last.state === "done" || last.state === "started") continue;
+    const issue = group.items.find(
+      (item): item is IssueItem =>
+        item.kind === "replyIssue" && item.recovered === true && item.entryId === last.entryId,
+    );
+    if (issue) failures.add(issue);
+  }
   const recovered = new Map<string, IssueItem[]>();
-  const folded = new Set<IssueItem>();
+  const folded = new Set(failures);
   if (open)
     for (const row of traces) {
       const sources = new Set(
@@ -65,7 +83,11 @@ export function ActivityStrip({
       );
       const issues = group.items.filter(
         (i): i is IssueItem =>
-          i.kind === "replyIssue" && !!i.entryId && !!i.recovered && sources.has(i.entryId),
+          i.kind === "replyIssue" &&
+          !!i.entryId &&
+          !!i.recovered &&
+          !failures.has(i) &&
+          sources.has(i.entryId),
       );
       for (const issue of issues) folded.add(issue);
       recovered.set(row.key, issues);
@@ -96,6 +118,7 @@ export function ActivityStrip({
       return (
         <ReplyIssueCard
           issue={item.issue}
+          summarized={group.phase === "Failed" && failures.has(item)}
           identity={item.key}
           actions={menu(item.entryId)}
           {...bindings}
@@ -195,6 +218,9 @@ export function ActivityStrip({
           </div>
         )}
       </details>
+      {Array.from(failures, (i) => (
+        <div key={i.key}>{render(i)}</div>
+      ))}
       {last === null &&
         retryTarget &&
         group.items.map(

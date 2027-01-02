@@ -17,7 +17,33 @@ import { BodySettled, useLastSync } from "./ReadingState.js";
 import { ReadingIcon } from "./ReadingIcons.js";
 import { createPortal } from "react-dom";
 
-export type Anchor = { key: string; offset: number };
+export type Anchor = {
+  key: string;
+  offset: number;
+  member?: string;
+  inner?: number;
+  content?: number;
+};
+function rowIndex(target: Anchor, rows: readonly TranscriptRow[], keys: readonly string[]) {
+  if (target.member) {
+    const group = rows.findIndex(
+      (row) => row.kind === "activity" && row.items.some((item) => item.key === target.member),
+    );
+    if (group >= 0) return group;
+  }
+  return keys.indexOf(target.key);
+}
+function members(row: HTMLElement) {
+  return Array.from(row.querySelectorAll<HTMLElement>("[data-activity-key]"));
+}
+// Date separators and timestamps belong to the current page. They can
+// move to an earlier row when more of the same day arrives. Preserve the
+// content inset even at scrollTop=0, where this is a negative offset.
+function content(row: HTMLElement) {
+  return row.querySelector<HTMLElement>(
+    ".history-entry > :is(.activity-strip, .message, .reply-issue)",
+  );
+}
 /** TanStack owns the reader geometry; visible rows and the focused row retain DOM. */
 export function TranscriptWindow({
   rows,
@@ -115,11 +141,22 @@ export function TranscriptWindow({
       for (const row of node.current?.querySelectorAll<HTMLElement>("[data-transcript-key]") ??
         []) {
         const rect = row.getBoundingClientRect();
-        if (rect.bottom >= top && row.dataset.transcriptKey)
-          return { key: row.dataset.transcriptKey, offset: top - rect.top };
+        if (rect.bottom <= top || !row.dataset.transcriptKey) continue;
+        const point: Anchor = { key: row.dataset.transcriptKey, offset: top - rect.top };
+        const body = content(row);
+        if (body) point.content = top - body.getBoundingClientRect().top;
+        const group = rows[Number(row.dataset.index)];
+        if (group?.kind === "activity") {
+          // The presentation key names the first member. Prepending can
+          // change that key and move an open card within the new group.
+          const member = members(row).find((el) => el.getBoundingClientRect().bottom > top);
+          point.member = member?.dataset.activityKey ?? group.items[0]?.key;
+          if (member) point.inner = top - member.getBoundingClientRect().top;
+        }
+        return point;
       }
     },
-    [scroll],
+    [scroll, rows],
   );
   useLayoutEffect(() => {
     if (!locateKey && !move) {
@@ -188,7 +225,7 @@ export function TranscriptWindow({
     const viewport = scroll.current;
     if (!target?.handoff && reserve) setReserve(0);
     if (!target || !viewport || !visible) return;
-    const index = keys.indexOf(target.key);
+    const index = rowIndex(target, rows, keys);
     if (index < 0) return;
     const row = node.current?.querySelector<HTMLElement>('[data-index="' + index + '"]');
     if (!row) {
@@ -200,8 +237,13 @@ export function TranscriptWindow({
     }
     // The old offset may be thousands of pixels beyond a cold preview.
     // Expose that row first so its own observer can complete the read.
-    const rect = row.getBoundingClientRect();
-    const inside = target.offset >= rect.height ? 0 : target.offset;
+    const member =
+      target.inner !== undefined &&
+      members(row).find((el) => el.dataset.activityKey === target.member);
+    const body = target.content !== undefined && content(row);
+    const rect = (member || body || row).getBoundingClientRect();
+    const local = member ? target.inner! : body ? target.content! : target.offset;
+    const inside = local >= rect.height ? 0 : local;
     const offset = rect.top - viewport.getBoundingClientRect().top + inside;
     // Finishing a turn releases the busy strip. At the bottom the scroll
     // range can shrink by exactly that height; reserve only the missing room.

@@ -938,7 +938,7 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
         if (cmd === "gui_local_start_and_pair") {
           if (state.defaultState === "stopped") throw "LOCAL_WRITER_EXITED_41532";
           state.defaultState = "running";
-          state.startedCwd = args.initialCwd || "D:/Projects/demo-workspace";
+          state.startedCwd = args.initialCwd ?? null;
           return {
             profile: profiles()[0],
             action: "spawned",
@@ -1051,26 +1051,37 @@ test("Real Chromium E2E: production dist renders desktop local launcher, initial
   const modalCheck = await evalJs(`
     (async () => {
       const btn = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("在本机启动 Pakka"));
+      const waitFor = async (step, find) => {
+        const deadline = performance.now() + 8000;
+        while (performance.now() < deadline) {
+          const result = find();
+          if (result) return result;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        throw new Error("Timed out waiting for " + step);
+      };
       btn.click();
-      await new Promise((r) => setTimeout(r, 150));
-      const dialog = document.querySelector("dialog[aria-label='本机 Pakka 实例托管']");
-      if (!dialog || !dialog.open) throw new Error("LocalHostModal did not open");
+      const dialog = await waitFor("LocalHostModal to open", () =>
+        document.querySelector("dialog[open][aria-label='本机 Pakka 实例托管']"));
+      const enabled = label => [...dialog.querySelectorAll("button:enabled")].find(b => b.textContent?.includes(label));
+      const startBtn = await waitFor("initial workspace action", () => enabled("选工作目录并启动"));
       const text = dialog.innerText;
       if (!text.includes("Node.js v24.11.0")) throw new Error("Missing Node version: " + text);
       if (!text.includes("恢复待核对")) throw new Error("Missing recovery hold badge");
       if (!text.includes("99999999-8888-7777-6666-555555555555")) throw new Error("Missing blocked sessionId");
 
-      const startBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("选工作目录并启动"));
       const rect = startBtn.getBoundingClientRect();
       const startReachable = startBtn.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       startBtn.click();
-      await new Promise((r) => setTimeout(r, 80));
-      const pickBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("浏览文件夹"));
+      const pickBtn = await waitFor("initial directory picker", () => enabled("浏览文件夹"));
       pickBtn.click();
-      await new Promise((r) => setTimeout(r, 80));
-      const confirmBtn = [...dialog.querySelectorAll("button")].find((b) => b.textContent?.includes("确认启动并连接"));
+      const confirmBtn = await waitFor("selected workspace and confirmation", () =>
+        dialog.querySelector(".fleet-local-init-box input")?.value === "D:/Projects/demo-workspace" &&
+        enabled("确认启动并连接"));
       confirmBtn.click();
-      await new Promise((r) => setTimeout(r, 200));
+      await waitFor("launch result and running profile", () =>
+        window.__E2E_LOCAL__.defaultState === "running" &&
+        dialog.innerText.includes("运行中 · PID 9090") && enabled("优雅停止"));
 
       return {
         startReachable,

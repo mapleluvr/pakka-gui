@@ -41,6 +41,7 @@ export function Thinking({
   return (
     <details
       className="thought-row"
+      data-activity-key={identity}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -178,6 +179,7 @@ export function ToolCard({
   return (
     <details
       className="tool-card"
+      data-activity-key={identity}
       open={open}
       data-tool-call-id={tool.callId}
       data-source-conversation={source}

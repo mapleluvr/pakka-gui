@@ -589,7 +589,7 @@ test("manual Retry-After is a separate read deadline, never an auto dispatch", a
       "delete task.manualAt;task.reason='interrupted';task.actions=['now'];task.revision='manual';",
     );
     await wait("!!button('重试')");
-    assert.match(await e("one('.retry-state').innerText"), /可能.*计费/);
+    assert.doesNotMatch(await e("one('.retry-state').innerText"), /计费/);
     assert.ok(await e("readings>" + n));
     assert.equal(await e("writes.length"), 0);
     await e(
@@ -615,13 +615,16 @@ test("only an exact work attempt joins the generation record and the original re
  return call(c,o)};
  retry({state:"unknown",reason:"unknown",automatic:1,limit:3,retries:1,dueAt:null,actions:[],
  attempts:[{trigger:"initial",attemptId:"elsewhere",entryId:null,state:"unknown",reason:null},{trigger:"automatic",attemptId:"attempt-12",entryId:"fail",state:"failed",reason:"auth"}]});demo.reopen()`);
-    await wait("!!document.querySelector('.retry-state')");
-    const body = await e('document.querySelector(".retry-state").innerText');
-    assert.match(body, /未完成/);
-    assert.doesNotMatch(body, /派发情况待确认/);
-    await e(
-      '[...document.querySelectorAll("button")].find(b=>b.textContent==="核对原工作").click()',
+    await wait("!!one('.reply-issue')");
+    assert.doesNotMatch(
+      await e("one('.transcript').innerText"),
+      /派发情况待确认|核对原工作|核对重试状态|计费/,
     );
+    await e("one('.activity-strip').open=true");
+    await wait("!!one('.retry-trace')");
+    await e("one('.retry-trace').open=true");
+    await wait("!!button('查看我的输入')");
+    await e("choose('查看我的输入')");
     await wait('!!document.querySelector(".work-retries")');
     await e('document.querySelector(".work-retries").open=true');
     const rows = await e('[...document.querySelectorAll(".work-retries li")].map(l=>l.innerText)');
@@ -635,5 +638,197 @@ test("only an exact work attempt joins the generation record and the original re
       [["receipt", "then-1"]],
     );
     assert(!(await e("calls.some(c=>c.op.endsWith('write'))")));
+  }, reading);
+});
+
+async function enter(cdp, options = {}) {
+  for (const type of ["keyDown", "keyUp"])
+    await cdp("Input.dispatchKeyEvent", {
+      type,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      ...options,
+    });
+}
+test("empty Enter shares the current wait action, excluding modifiers, repeat, IME, a modal and whitespace", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await retryPage(e, wait, "waiting()");
+    await wait("!!button('立即重试') && !button('立即重试').disabled");
+    await e("window.editor=one('.composer-draft textarea');editor.focus()");
+    await enter(cdp, { modifiers: 2 });
+    await enter(cdp, { autoRepeat: true });
+    await e(
+      "editor.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',isComposing:true}))",
+    );
+    await e(
+      "window.modal=document.body.appendChild(document.createElement('dialog'));modal.show();editor.focus()",
+    );
+    await enter(cdp);
+    await e("modal.remove();editor.focus()");
+    await cdp("Input.insertText", { text: " " });
+    await enter(cdp);
+    assert.deepEqual(await e("[writes.length,demo.writes,editor.value]"), [0, 0, " "]);
+    await e("editor.select()");
+    await cdp("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "Backspace",
+      windowsVirtualKeyCode: 8,
+    });
+    await wait("editor.value===''");
+    await enter(cdp);
+    await enter(cdp);
+    await delay(180);
+    assert.deepEqual(await e("writes.map(c=>[c.action,c.generationId,c.revision,c.workId])"), [
+      ["now", "g", "attempt0", "work"],
+    ]);
+    assert.equal(await e("demo.writes"), 0);
+  }, reading);
+});
+test("empty Enter keeps an unresolved write and does not act on stale, historic or expired records", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await retryPage(e, wait, "retry()");
+    await wait("!!button('重试')");
+    await e(
+      "window.focusEditor=()=>one('.composer-draft textarea').focus();focusEditor();window.noRead=true;window.dispatchEvent(new Event('focus'))",
+    );
+    await wait("!!button('核对重试记录')");
+    await enter(cdp);
+    await e("noRead=false;waiting(-5);choose('核对重试记录');focusEditor()");
+    await wait("!!one('.retry-state')&&!button('立即重试')");
+    await enter(cdp);
+    await e(
+      "const r=demo.connection.services.request;window.historic=true;demo.connection.services.request=async(c,o)=>{const a=await r(c,o);return historic&&c.op==='generation-retry.read'?{...a,current:null}:a};retry({state:'failed',dueAt:null,actions:['now']});window.dispatchEvent(new Event('focus'))",
+    );
+    await delay(140);
+    await enter(cdp);
+    assert.equal(await e("writes.length"), 0);
+    await e("historic=false;window.lost=true;window.dispatchEvent(new Event('focus'))");
+    await wait("!!button('重试')&&!button('重试').disabled");
+    await e("focusEditor()");
+    await enter(cdp);
+    await delay(180);
+    assert.equal(await e("writes.length"), 1);
+    await wait("!!button('核对重试结果')");
+    await e("focusEditor()");
+    await enter(cdp);
+    assert.deepEqual(await e("[writes.length,lookups.length,demo.writes]"), [1, 3, 0]);
+    assert.deepEqual(await e("lookups"), await e("Array(3).fill(writes[0])"));
+  }, reading);
+});
+test("an unresolved generation shows one original error, with no work or billing boilerplate", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait }) => {
+    await retryPage(e, wait, "retry({state:'unknown',reason:'unknown',actions:[]})");
+    await wait("!!one('.activity-strip')");
+    await e("one('.activity-strip').open=true");
+    await delay(150);
+    const text = await e("one('.transcript').innerText");
+    assert.doesNotMatch(text, /本次生成未完成|核对原工作|核对重试状态|计费|核对只查/);
+    assert.match(text, /temporarily unavailable/);
+  }, reading);
+});
+
+test("a real local attachment, an open selector and a hidden editor exclude the empty Enter shortcut", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait, cdp }) => {
+    await retryPage(e, wait, "retry()");
+    await wait("!!button('重试')");
+    await e(`const {sessionId,conversationId,key,profile,incarnation}=agent;
+    window.materialKey=JSON.stringify(["pakka-materials.v1","demo","owner",JSON.stringify([sessionId,conversationId,key,profile,incarnation])]);
+    localStorage.setItem(materialKey,JSON.stringify({stamp:"saved",history:[{state:"accepted",requestId:"r",id:"m"}],items:[{id:"m",handle:{target:agent,actorId:"owner",mode:"snapshot"},copy:"草稿附件"}]}));
+    demo.reopen()`);
+    await wait("!!one('.draft-materials')&&!!button('重试')");
+    await e("one('.composer-draft textarea').focus()");
+    await enter(cdp);
+    assert.match(await e("one('.draft-materials').innerText"), /草稿材料 · 1/);
+    assert.equal(await e("writes.length"), 0, "attached");
+    await e("localStorage.removeItem(materialKey);demo.reopen()");
+    await wait("!one('.draft-materials')&&!!button('重试')");
+    await e(
+      "one('.composer-draft textarea').focus();window.selector=document.body.appendChild(document.createElement('div'));selector.role='listbox';selector.innerText='选择'",
+    );
+    await enter(cdp);
+    assert.equal(await e("writes.length"), 0, "selector");
+    await e("selector.remove();one('.composer').hidden=true");
+    await enter(cdp);
+    assert.deepEqual(await e("[writes.length,demo.writes]"), [0, 0]);
+  }, reading);
+});
+test("provider excerpts and inline details keep the service reason without exposing a request credential", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait }) => {
+    await retryPage(
+      e,
+      wait,
+      `failure.messages[0].errorMessage='HTTP 503: Service temporarily unavailable Authorization: Bearer fixture-sensitive-value';retry()`,
+    );
+    await wait("!!one('.reply-issue')");
+    await e("one('.reply-issue-details').open=true");
+    await wait("one('.reply-issue-details').innerText.includes('Service temporarily unavailable')");
+    const shown = await e("one('.reply-issue').innerText");
+    assert.match(shown, /Service temporarily unavailable/);
+    assert.doesNotMatch(shown, /fixture-sensitive/);
+  }, reading);
+});
+
+for (const lost of [true, false])
+  test(
+    "regrouping at Done settles " +
+      (lost ? "a dropped" : "a delayed") +
+      " retry receipt without another action",
+    async () => {
+      await withShellModelBrowser(async ({ evaluate: e, cdp, wait }) => {
+        await retryPage(e, wait, "retry()");
+        await wait("!!button('重试')&&!button('重试').disabled");
+        await e(`const prev=demo.connection.services.request;
+      window.flash=[];
+      const watch=()=>{if(button("核对重试结果"))flash.push(1);requestAnimationFrame(watch)};
+      watch();
+      demo.connection.services.request=async(cmd,opt)=>{
+        const answer=await prev(cmd,opt);
+        if(cmd.op==='generation-retry.write'){
+          await new Promise(resolve=>setTimeout(resolve,310));
+          if(${lost})throw Error('lost');
+        }
+        return answer;
+      };
+      one('.composer-draft textarea').focus()`);
+        await enter(cdp);
+        await wait("one('.activity-strip')?.innerText.includes('2 retries')");
+        await delay(620);
+        assert.deepEqual(await e("[writes.length,lookups.length,demo.writes,flash.length]"), [
+          1,
+          lost ? 1 : 0,
+          0,
+          0,
+        ]);
+        if (lost) assert.deepEqual(await e("lookups"), await e("writes"));
+        assert.equal(await e("!!button('核对重试结果')"), false);
+      }, reading);
+    },
+  );
+
+test("the failure heading leads with the cause and short code; trace evidence remains copyable, missing causes still have a status", async () => {
+  await withShellModelBrowser(async ({ evaluate: e, wait }) => {
+    const raw = "unknown: Service temporarily unavailable. [trace_id=synthetic-only code=20000]";
+    await retryPage(
+      e,
+      wait,
+      "failure.messages[0].errorMessage=" + JSON.stringify(raw) + ";retry()",
+    );
+    await wait("one('.activity-strip')?.dataset.phase==='Failed'&&!!one('.reply-issue')");
+    const heading = await e("one('.reply-issue').innerText");
+    assert.match(heading, /Service temporarily unavailable\.[\s\S]*20000/);
+    assert.doesNotMatch(heading, /unknown:|trace_id|synthetic|回复失败/);
+    assert.equal(await e("one('.reply-issue').ariaLabel"), "回复失败");
+    await e("one('.reply-issue-details').open=true");
+    await wait("!!button('复制错误记录预览')");
+    await e("choose('复制错误记录预览')");
+    await wait("copies.length===1");
+    assert.equal(await e("copies[0]"), raw);
+    await e("failure.messages[0].errorMessage='unknown: [trace_id=synthetic-only]';retry()");
+    await wait("one('.reply-issue-heading')?.innerText.includes('回复失败')");
+    assert.doesNotMatch(await e("one('.reply-issue-heading').innerText"), /unknown|trace/);
+    await e("demo.connection.serviceFeatures=[];demo.reopen()");
+    await wait("!one('.activity-strip') && !!one('.reply-issue')");
+    assert.match(await e("one('.reply-issue-heading').innerText"), /回复失败/);
   }, reading);
 });

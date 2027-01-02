@@ -102,7 +102,7 @@ export function useRecordPages(
     retryTarget,
     ids,
     JSON.stringify([active?.busy, active?.message?.stopReason, revision]),
-    connected && !current.context,
+    connected && !current.context && !mark,
   );
   const rows = useMemo(
     () => transcriptRows(page.entries, active, conversation, retry.snapshot.items),

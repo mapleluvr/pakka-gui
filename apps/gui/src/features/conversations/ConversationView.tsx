@@ -13,7 +13,7 @@ import { conversationReference } from "../../integrations/pakka/resources.js";
 import type { PakkaConnection } from "../../integrations/pakka/connection.js";
 import { ConversationPanelHost } from "./ConversationPanel.js";
 import { RetrySettings } from "./retry/RetrySettings.js";
-import { ReviewOriginal, supported as supportsRetries } from "./retry/service.js";
+import { RetryShortcut, ReviewOriginal, supported as supportsRetries } from "./retry/service.js";
 import { HistoryBody } from "./HistoryBody.js";
 import { ReadingIcon } from "./ReadingIcons.js";
 import { ReplyHost } from "./figures/reply.js";
@@ -89,6 +89,7 @@ export function ConversationView({
   const readingWidth = useReadingWidth();
   const reference = useMemo(() => conversationReference(ui.resource), [ui]);
   const [before, setBefore] = useState<string | undefined>();
+  const retryNow = useRef<((target: AgentRef) => void) | null>(null);
   const openWork = useRef<(id: string) => void>(null);
   const [inputs, setInputs] = useState<ConversationInputHistory | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -426,86 +427,88 @@ export function ConversationView({
               >
                 {page && (
                   <>
-                    <ReviewOriginal
-                      value={(item) => {
-                        if (
-                          paused ||
-                          !item.receiptId ||
-                          resolution?.status !== "loaded" ||
-                          !bindings.serviceFeatures.includes("primary-work.read")
-                        )
-                          return;
-                        const receipt = inputs?.items.find(
-                          ({ receipt: r }) =>
-                            r.id === item.receiptId &&
-                            r.entryId === item.inputEntryId &&
-                            r.actorId === bindings.person.id &&
-                            r.target.sessionId === reference.sessionId &&
-                            r.target.conversationId === reference.conversationId,
-                        )?.receipt;
-                        if (receipt) return () => openWork.current?.(receipt.id);
-                      }}
-                    >
-                      <HistoryBody
-                        key={JSON.stringify([workspaceOwner(wire), reference, before])}
-                        paintTail={paintTail}
-                        recovery={recovery}
-                        followRevision={before ? 0 : followRevision}
-                        scroll={scroll}
-                        controls={readingControls}
-                        searchTarget={searchTarget}
-                        onSource={
-                          online && resolution?.status === "loaded"
-                            ? (mode, r, text) => sourceAction.current?.(mode, r, text)
-                            : undefined
-                        }
-                        located={located}
-                        clearLocated={() => setLocated(null)}
-                        canStart={
-                          history?.status === "loaded" &&
-                          online &&
-                          !before &&
-                          !page.entriesTruncated &&
-                          !running &&
-                          !error &&
-                          !loading
-                        }
-                        entries={page.entries}
-                        boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
-                        exitOlder={
-                          before
-                            ? () => {
-                                setBefore(undefined);
-                                setLocated(null);
-                                setFollowRevision((n) => n + 1);
-                              }
-                            : undefined
-                        }
-                        inputs={resolution?.status === "loaded" ? inputs : null}
-                        retryTarget={
-                          resolution?.status === "loaded" ? resolution.target : undefined
-                        }
-                        connected={!before && observation === "live" && !loading && !error}
-                        processingLive={
-                          !before && observation === "live" && !loading && !error && running
-                        }
-                        live={
-                          history?.status === "loaded" && !before
-                            ? history.snapshot.live
-                            : undefined
-                        }
-                        onFork={
-                          online &&
-                          resolution?.status === "loaded" &&
-                          bindings.person.role === "admin"
-                            ? setForkEntry
-                            : undefined
-                        }
-                        ui={ui}
-                        connection={bindings}
-                        conversation={reference}
-                      />
-                    </ReviewOriginal>
+                    <RetryShortcut value={retryNow}>
+                      <ReviewOriginal
+                        value={(item) => {
+                          if (
+                            paused ||
+                            !item.receiptId ||
+                            resolution?.status !== "loaded" ||
+                            !bindings.serviceFeatures.includes("primary-work.read")
+                          )
+                            return;
+                          const receipt = inputs?.items.find(
+                            ({ receipt: r }) =>
+                              r.id === item.receiptId &&
+                              r.entryId === item.inputEntryId &&
+                              r.actorId === bindings.person.id &&
+                              r.target.sessionId === reference.sessionId &&
+                              r.target.conversationId === reference.conversationId,
+                          )?.receipt;
+                          if (receipt) return () => openWork.current?.(receipt.id);
+                        }}
+                      >
+                        <HistoryBody
+                          key={JSON.stringify([workspaceOwner(wire), reference, before])}
+                          paintTail={paintTail}
+                          recovery={recovery}
+                          followRevision={before ? 0 : followRevision}
+                          scroll={scroll}
+                          controls={readingControls}
+                          searchTarget={searchTarget}
+                          onSource={
+                            online && resolution?.status === "loaded"
+                              ? (mode, r, text) => sourceAction.current?.(mode, r, text)
+                              : undefined
+                          }
+                          located={located}
+                          clearLocated={() => setLocated(null)}
+                          canStart={
+                            history?.status === "loaded" &&
+                            online &&
+                            !before &&
+                            !page.entriesTruncated &&
+                            !running &&
+                            !error &&
+                            !loading
+                          }
+                          entries={page.entries}
+                          boundary={page.entriesTruncated ? page.olderBeforeId : undefined}
+                          exitOlder={
+                            before
+                              ? () => {
+                                  setBefore(undefined);
+                                  setLocated(null);
+                                  setFollowRevision((n) => n + 1);
+                                }
+                              : undefined
+                          }
+                          inputs={resolution?.status === "loaded" ? inputs : null}
+                          retryTarget={
+                            resolution?.status === "loaded" ? resolution.target : undefined
+                          }
+                          connected={!before && observation === "live" && !loading && !error}
+                          processingLive={
+                            !before && observation === "live" && !loading && !error && running
+                          }
+                          live={
+                            history?.status === "loaded" && !before
+                              ? history.snapshot.live
+                              : undefined
+                          }
+                          onFork={
+                            online &&
+                            resolution?.status === "loaded" &&
+                            bindings.person.role === "admin"
+                              ? setForkEntry
+                              : undefined
+                          }
+                          ui={ui}
+                          connection={bindings}
+                          conversation={reference}
+                        />
+                      </ReviewOriginal>
+                    </RetryShortcut>
                   </>
                 )}
               </ReadingState>
@@ -525,6 +528,11 @@ export function ConversationView({
         <footer className="compose-pane">
           <div className="conversation-compose">
             <Composer
+              retryNow={
+                !before && !located && !retryOpen && !usageOpen && !forkEntry
+                  ? (ref) => retryNow.current?.(ref)
+                  : undefined
+              }
               conversationTitle={title}
               feedbackTarget={feedbackTarget}
               settingsTarget={settingsTarget}

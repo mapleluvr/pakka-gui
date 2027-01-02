@@ -1,4 +1,12 @@
-import { createContext, useCallback, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { AgentRef } from "@pakka/client/pocket";
 import {
   checkGenerationRetryChange,
@@ -12,6 +20,11 @@ import { readDenied, recheckReading } from "../answer-read.js";
 import { useWithdraw } from "../ReadingState.js";
 import { storageHost } from "../../../integrations/pakka/workspace.js";
 import type { ContentBindings } from "../TextContent.js";
+
+// Only the current actionable activity mounts the composer's shortcut.
+export const RetryShortcut = createContext<RefObject<((target: AgentRef) => void) | null> | null>(
+  null,
+);
 
 /** The input ledger, not a retry summary, owns the original target and receipt. */
 export const ReviewOriginal = createContext<(item: Item) => (() => void) | undefined>(
@@ -59,6 +72,66 @@ function sameChange(a: Change, b: Change) {
   );
 }
 
+type Decision = "accepted" | "rejected" | "unknown";
+type Action = Extract<Change, { kind: "action" }>;
+type Settlement = { id: string; result: Promise<Decision> };
+// A row can disappear while its write is on the wire (e.g. Done folds
+// the failed attempt into earlier tools). Join that decision across rows.
+// Keep the automatic lookup budget with this reader, not a virtual row.
+const decisions = new WeakMap<PakkaConnection, Map<string, Settlement>>();
+function settleAction(
+  host: RetryHost,
+  key: string,
+  value: Action,
+  mode: "write" | "recover" | "manual",
+) {
+  const { connection, ui } = host;
+  const records = decisions.get(connection) ?? new Map<string, Settlement>();
+  decisions.set(connection, records);
+  const existing = records.get(key);
+  if (mode === "recover" && existing?.id === value.requestId) return existing.result;
+  async function settle(): Promise<Decision> {
+    const lifetime = requestSignal(ui.signal, connection);
+    if (mode === "write") {
+      try {
+        const receipt = await connection.services.request(
+          { op: "generation-retry.write", change: value },
+          { signal: AbortSignal.any([lifetime, AbortSignal.timeout(12000)]) },
+        );
+        if (sameChange(value, receipt.change) && receipt.status !== "unknown")
+          return receipt.status;
+      } catch {
+        /* Lost responses are settled by the original request only. */
+      }
+    }
+    const signal = AbortSignal.any([lifetime, AbortSignal.timeout(5000)]);
+    for (const delay of [0, 180, 480]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (signal.aborted || document.hidden) break;
+      const pending = readPending(key, original);
+      if (!pending || pending === "unreadable" || !sameChange(value, pending)) break;
+      try {
+        const receipt = await connection.services.request(
+          { op: "generation-retry.lookup", change: value },
+          { signal },
+        );
+        if (!signal.aborted && sameChange(value, receipt.change) && receipt.status !== "unknown")
+          return receipt.status;
+      } catch (reason) {
+        if (readDenied(reason)) break;
+      }
+    }
+    return "unknown";
+  }
+  const result = settle();
+  records.set(key, { id: value.requestId, result });
+  void result.then((status) => {
+    if (status !== "unknown" && records.get(key)?.result === result) records.delete(key);
+    if (records.size > 128) records.delete(records.keys().next().value!);
+  });
+  return result;
+}
+
 // The key outlives an instance binding; the request contains the exact original
 // binding. Only a lookup can resolve a surviving reservation.
 export function useRetryWrite({ connection, ui }: RetryHost, scope: Scope, generation?: string) {
@@ -75,16 +148,19 @@ export function useRetryWrite({ connection, ui }: RetryHost, scope: Scope, gener
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<"accepted" | "rejected" | "unknown" | "blocked">();
   const active = useRef<AbortController | null>(null);
-  useEffect(() => {
-    setPending(readPending(key, original));
+  useLayoutEffect(() => {
+    const prior = readPending(key, original);
+    setPending(prior);
     setBusy(false);
     setStatus(undefined);
+    if (generation && prior && prior !== "unreadable" && prior.kind === "action")
+      void request(undefined, true);
     return () => {
       active.current?.abort();
       active.current = null;
     };
   }, [key, connection, ui]);
-  async function request(change?: Change) {
+  async function request(change?: Change, recover = false) {
     if (active.current || ui.signal.aborted || connection.signal.aborted || document.hidden) return;
     const c = new AbortController();
     active.current = c;
@@ -123,6 +199,23 @@ export function useRetryWrite({ connection, ui }: RetryHost, scope: Scope, gener
       setBusy(true);
       setPending(value);
       setStatus(undefined);
+      if (value.kind === "action") {
+        const decision = await settleAction(
+          { connection, ui },
+          key,
+          value,
+          change ? "write" : recover ? "recover" : "manual",
+        );
+        const remaining =
+          decision === "unknown"
+            ? readPending(key, original)
+            : clearPending(key, value.requestId, original);
+        if (!c.signal.aborted) {
+          setPending(remaining);
+          setStatus(decision);
+        }
+        return decision;
+      }
       const receipt = await connection.services.request(
         { op: change ? "generation-retry.write" : "generation-retry.lookup", change: value },
         { signal },
@@ -155,7 +248,13 @@ export type RetrySnapshot = {
   partial: boolean;
 };
 const empty: RetrySnapshot = { items: [], clock: 0, partial: false };
-type Result = { scope: string; value: RetrySnapshot; stale?: boolean };
+type Result = {
+  snapshotKey?: string;
+  connection?: PakkaConnection;
+  scope: string;
+  value: RetrySnapshot;
+  stale?: boolean;
+};
 
 export function useRetries(
   bindings: ContentBindings,
@@ -175,6 +274,7 @@ export function useRetries(
       ? JSON.stringify([connection.identity, connection.nodeId, connection.person.id, target])
       : "";
   const key = JSON.stringify(ids);
+  const snapshotKey = JSON.stringify([key, stamp, activity, allowed]);
   const retry = useCallback(() => {
     round.current = 0;
     refresh((x) => x + 1);
@@ -240,7 +340,12 @@ export function useRetries(
           for (const item of result.items)
             if (!generations.has(item.generationId)) generations.set(item.generationId, item);
         }
-        setPage({ scope, value: { items: [...generations.values()], current, clock, partial } });
+        setPage({
+          scope,
+          snapshotKey,
+          connection,
+          value: { items: [...generations.values()], current, clock, partial },
+        });
         // Both deadlines wake a read. Only the host can grant an action.
         const deadlines = [current?.dueAt, current?.manualAt].filter((n): n is number => n != null);
         const now = clock + performance.now();
@@ -278,7 +383,13 @@ export function useRetries(
   return {
     snapshot: shown?.value ?? empty,
     stale: !!shown?.stale,
-    available: !!shown && !shown.stale && allowed && !checking,
+    available:
+      !!shown &&
+      shown.connection === connection &&
+      shown.snapshotKey === snapshotKey &&
+      !shown.stale &&
+      allowed &&
+      !checking,
     checking: !!scope && checking,
     refresh: retry,
   };

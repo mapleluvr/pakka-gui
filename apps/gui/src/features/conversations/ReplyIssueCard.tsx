@@ -8,17 +8,21 @@ export function ReplyIssueCard({
   issue,
   identity,
   actions,
+  summarized,
   ...bindings
 }: ContentBindings & {
   issue: ReplyIssue;
   identity: string;
   actions?: ReactNode;
+  summarized?:boolean;
 }) {
   const [open, setOpen] = useDisclosure(identity);
   const stopped = issue.stopped;
+  const headline=summarized&&issue.excerpt;
+  const code=issue.code&&issue.code!==String(issue.http)&&!issue.excerpt?.includes(issue.code)?issue.code:null;
   return (
     <section
-      className="reply-issue"
+      className="reply-issue" data-activity-key={identity}
       aria-label={issue.title}
       data-stopped={stopped || undefined}
     >
@@ -50,14 +54,15 @@ export function ReplyIssueCard({
             </>
           )}
         </svg>
-        <h3>{issue.title}</h3>
+        <h3>{headline||issue.title}</h3>
+        {code&&<span className="reply-issue-code">{code}</span>}
         {issue.http && (
           <span className="reply-issue-code">HTTP {issue.http}</span>
         )}
         {actions && <div className="reply-issue-actions">{actions}</div>}
       </header>
-      <p>{issue.reason}</p>
-      {issue.hint && <p className="reply-issue-hint">{issue.hint}</p>}
+      {!headline&&<p>{issue.excerpt||issue.reason}</p>}
+      {issue.hint && (!issue.excerpt || (issue.http??0)<500)&& <p className="reply-issue-hint">{issue.hint}</p>}
       {(issue.detail || issue.reference) && (
         <details
           className="reply-issue-details"

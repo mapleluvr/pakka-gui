@@ -40,8 +40,18 @@ export function readerPort(source: PakkaConnection, paused = false) {
         send(options?.signal, (s) => source.workbench.reconnect({ ...options, signal: s })),
     },
     services: {
-      request: (cmd, options) =>
-        send(options?.signal, (s) => source.services.request(cmd, { ...options, signal: s })),
+      request: (cmd, options) => {
+        // Changing the model itself ends observation of the old incarnation.
+        // Require the live port at dispatch. The original node still owns
+        // settlement of this write; retiring the reader cancels only reads.
+        if (cmd.op === "conversation-configuration.write") {
+          signal.throwIfAborted();
+          return source.services.request(cmd, options);
+        }
+        return send(options?.signal, (s) =>
+          source.services.request(cmd, { ...options, signal: s }),
+        );
+      },
     },
   };
   return { source, port, pause: () => lifetime.abort() };

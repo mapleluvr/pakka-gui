@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { composerDraft, draftBuffer } from "../fleet/drafts.js";
+import { type DraftBuffer, draftBuffer } from "../fleet/drafts.js";
 import { Attachments } from "../materials/Attachments.js";
 import { useMaterialDraft } from "../materials/useMaterialDraft.js";
 import { useFleet } from "../fleet/FleetContext.js";
@@ -38,50 +38,28 @@ import { useConversationInput, type InputMode } from "./useConversationInput.js"
 
 import { inputModeLabel, inputModeDescription, sendLabel } from "./input-labels.js";
 
-export function Composer(props: Parameters<typeof ScopedComposer>[0]) {
+function overlayOpen() {
+  // Astryx retains the closed listboxes and menus for measurement.
+  const selectors =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]';
+  return Array.from(document.querySelectorAll(selectors)).some(
+    (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden",
+  );
+}
+type ComposerProps = Omit<Parameters<typeof ScopedComposer>[0], "config" | "buffer">;
+export function Composer(props: ComposerProps) {
+  const { connection, target } = props;
   return (
-    <ScopedComposer
-      key={JSON.stringify([
-        workspaceOwner(props.connection),
-        props.connection.nodeId,
-        props.connection.person.id,
-        props.target.sessionId,
-        props.target.conversationId,
-        props.target.key,
-        props.target.profile,
-        props.target.incarnation,
-      ])}
+    <ConfiguredComposer
+      key={JSON.stringify([workspaceOwner(connection), target.sessionId, target.conversationId])}
       {...props}
     />
   );
 }
-function ScopedComposer({
-  conversationTitle,
-  ui,
-  connection,
-  target,
-  changed,
-  onSubmitted,
-  disabled,
-  running,
-  feedbackTarget,
-  settingsTarget,
-  stopTarget,
-}: {
-  conversationTitle?: string;
-  feedbackTarget: HTMLElement | null;
-  settingsTarget: HTMLElement | null;
-  stopTarget(element: HTMLDivElement | null): void;
-  ui: UiContext;
-  connection: PakkaConnection;
-  target: AgentRef;
-  changed(): void;
-  onSubmitted?(): void;
-  disabled: boolean;
-  running: boolean;
-}) {
-  const config = useConversationConfiguration(ui, connection, target, changed);
-  const extensionCommand = useExtensionCommand(ui, connection, target, changed);
+// The write belongs to this conversation even when history publishes its
+// new incarnation first. Input, draft actions and open pickers remain scoped.
+function ConfiguredComposer(props: ComposerProps) {
+  const { ui, connection, target, changed } = props;
   const { workspaces } = useFleet();
   const key = useMemo(
     () => ({
@@ -104,12 +82,54 @@ function ScopedComposer({
     ],
   );
   const buffer = useMemo(() => draftBuffer(workspaces, key), [workspaces, key]);
+  const config = useConversationConfiguration(ui, connection, target, changed, buffer);
+  return (
+    <ScopedComposer
+      key={JSON.stringify([target.key, target.profile, target.incarnation])}
+      {...props}
+      config={config}
+      buffer={buffer}
+    />
+  );
+}
+function ScopedComposer({
+  retryNow,
+  config,
+  buffer,
+  conversationTitle,
+  ui,
+  connection,
+  target,
+  changed,
+  onSubmitted,
+  disabled,
+  running,
+  feedbackTarget,
+  settingsTarget,
+  stopTarget,
+}: {
+  retryNow?(ref: AgentRef): void;
+  config: ReturnType<typeof useConversationConfiguration>;
+  buffer: DraftBuffer;
+  conversationTitle?: string;
+  feedbackTarget: HTMLElement | null;
+  settingsTarget: HTMLElement | null;
+  stopTarget(element: HTMLDivElement | null): void;
+  ui: UiContext;
+  connection: PakkaConnection;
+  target: AgentRef;
+  changed(): void;
+  onSubmitted?(): void;
+  disabled: boolean;
+  running: boolean;
+}) {
+  const extensionCommand = useExtensionCommand(ui, connection, target, changed);
   const subscribe = useCallback(
     (notify: () => void) => buffer.subscribe((shared) => (shared ? flushSync(notify) : notify())),
     [buffer],
   );
   const edit = useSyncExternalStore(subscribe, buffer.version);
-  const draft = composerDraft(workspaces, key);
+  const draft = buffer.text();
   const delivery = useConversationInput(ui, connection, target, changed, buffer);
   const materials = useMaterialDraft(
     connection,
@@ -173,10 +193,8 @@ function ScopedComposer({
       setError(problem);
       return;
     }
-    if (await config.configure({ model: modelKey(item) })) {
-      if (command) setDraft((current) => (current === draft ? "" : current));
+    if (await config.configure({ model: modelKey(item) }, command ? edit : undefined))
       closePicker();
-    }
   }
   const setThinkingOpen = useCallback((open: boolean) => {
     setPicker((previous) => {
@@ -203,10 +221,8 @@ function ScopedComposer({
       return;
     }
     setError(null);
-    if (await config.configure({ thinkingLevel: level })) {
-      if (command) setDraft((current) => (current === draft ? "" : current));
+    if (await config.configure({ thinkingLevel: level }, command ? edit : undefined))
       setThinkingOpen(false);
-    }
   }
   async function submit(selectedMode: InputMode = mode) {
     if (
@@ -366,7 +382,7 @@ function ScopedComposer({
     !draft.trim() ||
     !!delivery.pending ||
     !!extensionCommand.pending;
-  const selectedModel = config.configuration?.current?.model?.trim();
+  const selectedModel = config.display?.model?.trim();
   const modelLabel = selectedModel || "选择模型";
   const separator = modelLabel.indexOf("/");
   return (
@@ -391,21 +407,25 @@ function ScopedComposer({
           />,
           settingsTarget,
         )}
-      {config.unconfirmed && !config.busy && (
+      {!disabled && !config.busy && (config.pending || config.refreshNeeded) && (
         <div role="status" className="flow compact">
-          <p className="identifier">
+          <span>
             {config.pending === "unreadable"
-              ? "本地配置原请求不可读，请保留记录；当前已阻止继续提交。"
-              : `配置原请求 ${config.pending?.requestId} 的结果尚未确认，当前已阻止重复保存。`}
-          </p>
-          <Button
-            label="核对配置原请求"
-            variant="ghost"
-            isDisabled={disabled || config.busy || config.pending === "unreadable"}
-            onClick={() => {
-              void config.reconcile();
-            }}
-          />
+              ? "无法核实本页保留的配置请求。请在原连接中查看。"
+              : config.pending
+                ? "尚未确认配置是否保存。"
+                : config.refreshNeeded === "saved"
+                  ? "配置已保存，显示尚未更新。"
+                  : "未能读取配置。"}
+          </span>
+          {config.pending !== "unreadable" && (
+            <Button
+              label={config.pending ? "查看保存结果" : "刷新配置"}
+              variant="ghost"
+              isDisabled={disabled}
+              onClick={() => void config.reconcile()}
+            />
+          )}
         </div>
       )}
       {running &&
@@ -502,6 +522,29 @@ function ScopedComposer({
                 !event.nativeEvent.isComposing &&
                 event.nativeEvent.keyCode !== 229
               ) {
+                if (draft === "" && event.currentTarget.value === "") {
+                  event.preventDefault();
+                  if (
+                    event.isTrusted &&
+                    document.activeElement === event.currentTarget &&
+                    event.currentTarget.getClientRects().length > 0 &&
+                    !event.currentTarget.closest('[hidden], [inert], [aria-hidden="true"]') &&
+                    !busy &&
+                    !config.unconfirmed &&
+                    !picker &&
+                    !expanded &&
+                    !composerSignal.aborted &&
+                    !delivery.pending &&
+                    !extensionCommand.pending &&
+                    !commandPending.current &&
+                    edit === buffer.version() &&
+                    !buffer.needsAdoption() &&
+                    !materials.blocked() &&
+                    !overlayOpen()
+                  )
+                    retryNow?.(config.currentTarget());
+                  return;
+                }
                 // While busy, keep ordinary drafts editable. Only an explicit
                 // mode or a dedicated button can submit a second message.
                 if (running && mode === "prompt") return;
@@ -538,8 +581,8 @@ function ScopedComposer({
             </button>
             <ThinkingPicker
               owner={input}
-              levels={config.model?.thinkingLevels ?? []}
-              current={config.configuration?.current?.thinkingLevel}
+              levels={config.displayedLevels ?? []}
+              current={config.display?.thinkingLevel}
               disabled={!configurable}
               open={picker === "thinking"}
               onOpenChange={setThinkingOpen}
@@ -718,10 +761,10 @@ function ScopedComposer({
           currentModel={config.configuration?.current?.model}
           changing={config.busy}
           currentIssue={
-            config.pending === "unreadable"
-              ? "本地配置原请求不可读，请保留记录。当前对话已暂停配置更改。"
-              : config.unconfirmed
-                ? "配置结果尚未确认。关闭后，在输入区点「核对配置原请求」。"
+            config.busy
+              ? null
+              : config.pending
+                ? "请关闭选单，在输入区查看保存结果。"
                 : (config.error ?? (running ? "对话运行中，结束后可切换模型。" : null))
           }
           connection={connection}
